@@ -1,51 +1,63 @@
 import unicodedata
+from datetime import datetime
 from itertools import pairwise
+from typing import Annotated, Literal, Optional
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator
 from pydantic_core import PydanticCustomError
-from datetime import datetime
-from typing import Annotated, Literal, Optional
 
 from app.core.url_security import is_public_https_url
 
 # Sizes of the `leads.url` column and of the `title`, `source` and `author` columns.
 URL_MAX_LENGTH = 255
+WEBSITE_URL_MAX_LENGTH = 512
 TEXT_MAX_LENGTH = 255
+CONTEXT_MAX_LENGTH = 700
 TAG_MAX_LENGTH = 50
 TAGS_MAX_COUNT = 20
 
-# Unicode categories no lead text may hold: control (a NUL, a terminal escape, a tab or line break inside the text),
-# format (direction overrides, zero-width characters, the byte order mark, the soft hyphen) and the two separators
-# that many programs take for a line break (U+2028, U+2029).
 REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
-
-# The two format characters that real text is spelled with: the joiner makes one emoji of several (a family, a flag),
-# the non-joiner is part of Persian and Indic words. Neither reorders text, breaks a line or tells a terminal anything.
-# Each only between two other characters, where it does that work: so no text is made of them alone and looks empty,
-# and none is padded with a run of them. Every other format character stays refused.
 JOINERS = ("\N{ZERO WIDTH JOINER}", "\N{ZERO WIDTH NON-JOINER}")
 
+
 def refuse_control_characters(text: str) -> str:
-    # Stored text is shown in the dashboard and may be printed to a log or a terminal: a direction override shows it
-    # reversed, a zero-width character makes it look empty, a line break forges a log line. Refused, not removed:
-    # taking a character out can change what the text says.
-    misplaced = text.startswith(JOINERS) or text.endswith(JOINERS) or any(one in JOINERS and other in JOINERS for one, other in pairwise(text))
-    if misplaced or any(character not in JOINERS and unicodedata.category(character) in REFUSED_CATEGORIES for character in text):
-        # No values in the message or its context: they would be repeated in the answer.
-        raise PydanticCustomError("text_has_control_characters", "Text should not contain control or invisible formatting characters")
+    misplaced = (
+        text.startswith(JOINERS)
+        or text.endswith(JOINERS)
+        or any(one in JOINERS and other in JOINERS for one, other in pairwise(text))
+    )
+    if misplaced or any(
+        character not in JOINERS and unicodedata.category(character) in REFUSED_CATEGORIES
+        for character in text
+    ):
+        raise PydanticCustomError(
+            "text_has_control_characters",
+            "Text should not contain control or invisible formatting characters",
+        )
     return text
 
-# Runs after the string's own checks, so it sees the text without its outer spaces and line ends (the first and the
-# last character it judges are the ones that get stored), and never a text above the size limit.
+
+def _sanitize_context_text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    if not text:
+        return None
+    cleaned = "".join(
+        ch for ch in text if ch in JOINERS or unicodedata.category(ch) not in REFUSED_CATEGORIES
+    ).strip()
+    return cleaned[:CONTEXT_MAX_LENGTH] or None
+
+
 PLAIN = AfterValidator(refuse_control_characters)
 
 Text = Annotated[str, StringConstraints(min_length=1, max_length=TEXT_MAX_LENGTH), PLAIN]
+ContextText = Annotated[str, StringConstraints(max_length=CONTEXT_MAX_LENGTH), PLAIN]
 Author = Annotated[str, StringConstraints(max_length=TEXT_MAX_LENGTH), PLAIN]
 Tag = Annotated[str, StringConstraints(min_length=1, max_length=TAG_MAX_LENGTH), PLAIN]
 
+
 class LeadCreate(BaseModel):
-    # Lengths are checked after the outer spaces are removed.
-    # Unknown fields are refused: a dropped field would look accepted to the caller.
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     title: Text
@@ -53,16 +65,37 @@ class LeadCreate(BaseModel):
     source: Text
     author: Optional[Author] = None
     tech_stack: list[Tag] = Field(default=[], max_length=TAGS_MAX_COUNT)
+    website_url: Optional[str] = None
+    raw_context: Optional[ContextText] = None
 
     @field_validator("author")
     @classmethod
     def empty_author_is_none(cls, author: str | None) -> str | None:
         return author or None
 
+    @field_validator("raw_context", mode="before")
+    @classmethod
+    def clean_raw_context(cls, value: object) -> str | None:
+        return _sanitize_context_text(value)
+
+    @field_validator("website_url", mode="before")
+    @classmethod
+    def clean_website_url(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        candidate = str(value).strip()
+        if not candidate or len(candidate) > WEBSITE_URL_MAX_LENGTH:
+            return None
+        if not is_public_https_url(candidate):
+            return None
+        try:
+            return refuse_control_characters(candidate)
+        except PydanticCustomError:
+            return None
+
     @field_validator("url")
     @classmethod
     def url_uses_https(cls, url: HttpUrl) -> HttpUrl:
-        # A stored URL is shown as a link: over plain `http` the page behind it can be read or swapped on the way.
         if url.scheme != "https":
             raise PydanticCustomError("url_not_https", "URL should use the https scheme")
         return url
@@ -70,10 +103,7 @@ class LeadCreate(BaseModel):
     @field_validator("url")
     @classmethod
     def url_has_no_credentials(cls, url: HttpUrl) -> HttpUrl:
-        # A stored URL is shown as a link: a password would be published, and a user name
-        # such as `github.com@` makes another host look like GitHub.
         if url.username is not None or url.password is not None:
-            # No values in the message or its context: they would be repeated in the answer.
             raise PydanticCustomError("url_has_credentials", "URL should not contain a user name or password")
         return url
 
@@ -87,7 +117,6 @@ class LeadCreate(BaseModel):
     @field_validator("url")
     @classmethod
     def url_fits_the_column(cls, url: HttpUrl) -> HttpUrl:
-        # Measured after percent-encoding, because that is the text that gets stored.
         if len(str(url)) > URL_MAX_LENGTH:
             raise PydanticCustomError(
                 "url_too_long",
@@ -135,7 +164,10 @@ class LeadResponse(BaseModel):
     assigned_to_id: Optional[int] = None
     estimated_value: Optional[int] = None
     notes: Optional[str] = None
+    company_name: Optional[str] = None
+    website_url: Optional[str] = None
     contact_email: Optional[str] = None
+    contact_social_url: Optional[str] = None
     email_source: Optional[str] = None
     mx_verified: bool = False
     mx_checked_at: Optional[datetime] = None
@@ -150,6 +182,7 @@ class LeadUpdate(BaseModel):
     assigned_to_id: Optional[int] = Field(default=None, ge=1)
     estimated_value: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), PLAIN]] = None
+
 
 class TeamMemberCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
@@ -225,6 +258,7 @@ class ScanRunResponse(BaseModel):
     error_type: Optional[str] = None
     started_at: datetime
     finished_at: Optional[datetime] = None
+
 
 ShortIcpText = Annotated[str, StringConstraints(min_length=1, max_length=200), PLAIN]
 ALLOWED_RADAR_SOURCES = Literal[

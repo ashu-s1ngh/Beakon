@@ -62,10 +62,16 @@ class Lead(Base):
     )
     estimated_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw_context: Mapped[str | None] = mapped_column(Text, nullable=True)
+    company_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    website_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    contact_social_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     email_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mx_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     mx_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    enrichment_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    triaged_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime | None] = mapped_column(
         UTCDateTime(),
@@ -109,6 +115,7 @@ class ScanRun(Base):
     error_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
     started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
 
 class RadarConfig(Base):
     __tablename__ = "radar_configs"

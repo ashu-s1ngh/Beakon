@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 import logging
 import math
 
@@ -18,6 +19,7 @@ from app.schemas.lead import (
     RadarConfigResponse,
     RadarConfigUpdate,
 )
+from app.services.enrichment import research_lead_website
 from app.services.export import leads_to_csv
 from app.services.github import KEYWORD_PATTERN, GitHubProvider, RateLimitError, TokenRefusedError
 from app.services.leads import build_lead, save_new_leads
@@ -29,9 +31,9 @@ from app.services.providers import (
     get_provider,
     list_sources,
 )
-from app.services.radar import apply_radar_scoring, build_radar_search_keyword, build_radar_search_keywords
+from app.services.radar import apply_radar_scoring, build_radar_search_keywords
 from app.services.scorer import ProgressionEngine
-from app.services.enrichment import research_lead_website
+from app.services.triage import auto_triage_new_leads
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,7 @@ router = APIRouter(prefix="/leads", tags=["Leads"])
 
 sync_cooldown = Cooldown(settings.SYNC_COOLDOWN_SECONDS)
 source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}
+
 SYNC_TOO_SOON = "Sync was started a moment ago. Try again shortly."
 SYNC_RATE_LIMITED = "GitHub rate limit reached. Try again later."
 SOURCE_PATTERN = r"^[a-z_]{2,20}$"
@@ -62,6 +65,7 @@ async def _get_or_create_radar(db: AsyncSession) -> RadarConfig:
         await db.commit()
         await db.refresh(config)
     return config
+
 
 async def _record_scan_run(
     db: AsyncSession,
@@ -201,6 +205,7 @@ async def get_similar_leads(lead_id: int, db: AsyncSession = Depends(get_db)):
 @router.post("/{lead_id}/research")
 async def research_lead(
     lead_id: int,
+    force: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     actor: Actor = Depends(require_write_access),
 ):
@@ -208,35 +213,49 @@ async def research_lead(
     if lead is None:
         raise HTTPException(status_code=404, detail="Lead not found")
 
+    radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
+
     try:
-        result = await research_lead_website(lead.url)
+        result = await research_lead_website(lead, radar_cfg, force=force)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
 
-    if result["contact_email"]:
+    if result.get("website_url"):
+        lead.website_url = result["website_url"][:512]
+    if result.get("contact_email"):
         lead.contact_email = result["contact_email"][:255]
-        lead.email_source = result["email_source"]
-    lead.mx_verified = bool(result["mx_verified"])
+        lead.email_source = result.get("email_source")
+    if result.get("contact_social_url"):
+        lead.contact_social_url = result["contact_social_url"][:512]
+    lead.mx_verified = bool(result.get("mx_verified"))
     lead.mx_checked_at = datetime.now(timezone.utc)
 
     existing_rationale = list(lead.score_rationale or [])
-    for gap in result["detected_gaps"]:
+    for gap in result.get("detected_gaps", []):
         if gap not in existing_rationale:
             existing_rationale.append(gap[:120])
     lead.score_rationale = existing_rationale[:8]
 
-    radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
     if radar_cfg is not None:
         apply_radar_scoring([lead], radar_cfg, ProgressionEngine())
+
+    cache_payload = dict(result)
+    cache_payload.pop("cached", None)
+    lead.enrichment_json = json.dumps(cache_payload, ensure_ascii=False)
 
     await db.commit()
     await db.refresh(lead)
     return {
         "lead": LeadResponse.model_validate(lead),
+        "company_name": lead.company_name,
+        "website_url": lead.website_url,
+        "contact_social_url": lead.contact_social_url,
         "company_summary": result["company_summary"],
         "detected_gaps": result["detected_gaps"],
+        "outreach_pitch": result.get("outreach_pitch", ""),
         "mx_label": result["mx_label"],
         "pages_checked": result["pages_checked"],
+        "cached": bool(result.get("cached", False)),
     }
 
 
@@ -349,9 +368,10 @@ async def sync_github_leads(
             radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
         if radar_cfg is not None:
             apply_radar_scoring(saved, radar_cfg, ProgressionEngine())
-            await db.commit()
-            for item in saved:
-                await db.refresh(item)
+        await auto_triage_new_leads(db, radar_cfg)
+        await db.commit()
+        for item in saved:
+            await db.refresh(item)
     await _record_scan_run(
         db,
         source=source,

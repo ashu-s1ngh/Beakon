@@ -1,21 +1,76 @@
 import json
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlparse, urlsplit
 
 import aiohttp
+from pydantic import BaseModel, Field
 
 from app.core.url_security import is_public_https_url
+from app.db.models import Lead, RadarConfig
+import time
+from app.services.llm import generate_structured_json
 from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirects, strip_html
+
+_last_web_search_at: float = 0.0
+WEB_SEARCH_COOLDOWN_SECONDS = 8.0
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 MAILTO_RE = re.compile(r'href=["\']mailto:([^"\'?#]+)', re.IGNORECASE)
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 VIDEO_RE = re.compile(r"<video\b|youtube\.com/embed|youtu\.be/|vimeo\.com/|loom\.com/|wistia\.", re.IGNORECASE)
+URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
+SOCIAL_RE = re.compile(
+    r"https://(?:www\.)?(?:x\.com|twitter\.com|linkedin\.com/(?:in|company))/[a-zA-Z0-9_.-]+",
+    re.IGNORECASE,
+)
+
+EXCLUDED_DOMAINS = frozenset({
+    "news.ycombinator.com",
+    "reddit.com",
+    "www.reddit.com",
+    "old.reddit.com",
+    "redd.it",
+    "github.com",
+    "www.github.com",
+    "producthunt.com",
+    "www.producthunt.com",
+    "techcrunch.com",
+    "twitter.com",
+    "x.com",
+    "linkedin.com",
+    "www.linkedin.com",
+    "youtube.com",
+    "www.youtube.com",
+    "medium.com",
+    "substack.com",
+})
 
 IGNORED_EMAIL_DOMAINS = frozenset({"example.com", "example.org", "sentry.io", "wixpress.com", "schema.org"})
 IGNORED_EMAIL_PREFIXES = ("noreply@", "no-reply@", "donotreply@", "support@wix", "privacy@")
 ASSET_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
 PREFERRED_PREFIXES = ("founder", "hello", "hi", "contact", "team", "sales", "growth", "ceo")
+
+
+class DossierAudit(BaseModel):
+    company_summary: str = Field(description="1-2 sentence summary of what the company does.")
+    detected_gaps: list[str] = Field(
+        description="2-4 concrete growth, content, video, or automation gaps visible on their site."
+    )
+    outreach_pitch: str = Field(
+        description="Under 55 words. Specific, peer-to-peer cold email/DM referencing their signal and a concrete gap."
+    )
+
+
+def _is_candidate_company_url(url: str | None) -> bool:
+    if not url or not is_public_https_url(url):
+        return False
+    host = (urlparse(url).hostname or "").lower()
+    return bool(host) and host not in EXCLUDED_DOMAINS
+
+
+def _normalize_root(url: str) -> str:
+    parsed = urlsplit(url)
+    return f"https://{parsed.netloc}"
 
 
 def _pick_best_email(candidates: list[str], site_host: str) -> str | None:
@@ -63,66 +118,286 @@ async def check_domain_mx(session: aiohttp.ClientSession, domain: str) -> bool:
         return False
 
 
-async def research_lead_website(lead_url: str) -> dict:
-    """Inspect a lead's public HTTPS pages on-demand for contact email, MX status, and gaps."""
-    if not is_public_https_url(lead_url):
+async def _step_a_resolve_from_post(session: aiohttp.ClientSession, lead: Lead) -> str | None:
+    if _is_candidate_company_url(lead.website_url):
+        return lead.website_url
+
+    if _is_candidate_company_url(lead.url):
+        return lead.url
+
+    if "news.ycombinator.com/item" in (lead.url or ""):
+        qs = parse_qs(urlparse(lead.url).query)
+        item_id = (qs.get("id") or [None])[0]
+        if item_id:
+            try:
+                raw = await fetch_with_safe_redirects(session, f"https://hn.algolia.com/api/v1/items/{item_id}")
+                if raw:
+                    data = json.loads(raw.decode("utf-8", errors="ignore"))
+                    if _is_candidate_company_url(data.get("url")):
+                        return data["url"]
+                    for child in data.get("children", [])[:5]:
+                        if child.get("author") == lead.author:
+                            for match in URL_RE.findall(child.get("text") or ""):
+                                if _is_candidate_company_url(match):
+                                    return match
+            except Exception:
+                pass
+
+    if "reddit.com/r/" in (lead.url or ""):
+        try:
+            json_url = lead.url.rstrip("/") + ".json"
+            raw = await fetch_with_safe_redirects(session, json_url)
+            if raw:
+                payload = json.loads(raw.decode("utf-8", errors="ignore"))
+                post = payload[0]["data"]["children"][0]["data"]
+                if _is_candidate_company_url(post.get("url")):
+                    return post["url"]
+                for match in URL_RE.findall(post.get("selftext") or ""):
+                    if _is_candidate_company_url(match):
+                        return match
+        except Exception:
+            pass
+
+    return None
+
+
+async def _step_b_resolve_from_author(
+    session: aiohttp.ClientSession, lead: Lead
+) -> tuple[str | None, str | None, str | None]:
+    author = (lead.author or "").strip()
+    if not author or author in {"[deleted]", "Unknown", "None"}:
+        return None, None, None
+
+    source = (lead.source or "").lower()
+    bio_text = ""
+    website = None
+    email = None
+    social = None
+
+    try:
+        if "show hn" in source or "hacker" in source:
+            raw = await fetch_with_safe_redirects(
+                session, f"https://hacker-news.firebaseio.com/v0/user/{author}.json"
+            )
+            if raw:
+                data = json.loads(raw.decode("utf-8", errors="ignore")) or {}
+                bio_text = data.get("about") or ""
+
+        elif "github" in source:
+            raw = await fetch_with_safe_redirects(session, f"https://api.github.com/users/{author}")
+            if raw:
+                u = json.loads(raw.decode("utf-8", errors="ignore")) or {}
+                blog = (u.get("blog") or "").strip()
+                if blog and not blog.startswith("http"):
+                    blog = f"https://{blog}"
+                if _is_candidate_company_url(blog):
+                    website = blog
+                if u.get("email"):
+                    email = str(u["email"]).strip().lower()
+                if u.get("twitter_username"):
+                    social = f"https://x.com/{u['twitter_username']}"
+                bio_text = f"{u.get('bio') or ''} {u.get('company') or ''}"
+
+        elif "reddit" in source:
+            raw = await fetch_with_safe_redirects(
+                session, f"https://www.reddit.com/user/{author}/about.json"
+            )
+            if raw:
+                data = json.loads(raw.decode("utf-8", errors="ignore")) or {}
+                sub = data.get("data", {}).get("subreddit", {})
+                bio_text = f"{sub.get('public_description') or ''} {sub.get('title') or ''}"
+    except Exception:
+        pass
+
+    if bio_text:
+        if not website:
+            for match in URL_RE.findall(bio_text):
+                if _is_candidate_company_url(match):
+                    website = match
+                    break
+        if not email:
+            emails = EMAIL_RE.findall(bio_text)
+            if emails:
+                email = emails[0].lower()
+        if not social:
+            socials = SOCIAL_RE.findall(bio_text)
+            if socials:
+                social = socials[0]
+
+    return website, email, social
+
+
+async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead) -> str | None:
+    global _last_web_search_at
+    now_mono = time.monotonic()
+    if _last_web_search_at and (now_mono - _last_web_search_at) < WEB_SEARCH_COOLDOWN_SECONDS:
+        return None
+    _last_web_search_at = now_mono
+
+    query_target = lead.company_name or f"{lead.author} {lead.title[:60]}"
+    query = f"{query_target} official website"
+    try:
+        async with session.post(
+            "https://html.duckduckgo.com/html/",
+            data={"q": query},
+            allow_redirects=False,
+        ) as resp:
+            if resp.status != 200:
+                return None
+            html_text = await resp.text(errors="ignore")
+            for encoded in re.findall(r"uddg=([^&\"']+)", html_text):
+                candidate = unquote(encoded)
+                if _is_candidate_company_url(candidate):
+                    return _normalize_root(candidate)
+    except Exception:
+        pass
+    return None
+
+
+async def research_lead_website(
+    lead: Lead,
+    radar_config: RadarConfig | None = None,
+    *,
+    force: bool = False,
+) -> dict:
+    """
+    4-step waterfall company discovery + contact extraction + cached AI dossier audit.
+    """
+    if not is_public_https_url(lead.url):
         raise ValueError("Lead URL must be a public HTTPS URL")
+    if lead.enrichment_json and not force:
+        try:
+            cached = json.loads(lead.enrichment_json)
+            cached["cached"] = True
+            return cached
+        except Exception:
+            pass
 
-    parts = urlsplit(lead_url)
-    base_url = f"https://{parts.netloc}"
-    site_host = (parts.hostname or "").lower().removeprefix("www.")
-    pages_to_check = [lead_url]
-    for path in ("/contact", "/about"):
-        candidate = urljoin(base_url, path)
-        if candidate not in pages_to_check:
-            pages_to_check.append(candidate)
-
-    headers = {"User-Agent": "LeadSense/1.0", "Accept": "text/html,application/xhtml+xml"}
+    headers = {"User-Agent": "LeadSense/1.0", "Accept": "text/html,application/json,application/xhtml+xml"}
     mailto_hits: list[str] = []
     text_hits: list[str] = []
     pages_checked: list[str] = []
+    collected_text: list[str] = []
     homepage_html = ""
-    summary = ""
+    fallback_summary = ""
 
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
-        for page_url in pages_to_check:
-            try:
-                raw = await fetch_with_safe_redirects(session, page_url)
-            except Exception:
-                continue
-            if not raw:
-                continue
-            html = raw.decode("utf-8", errors="ignore")
-            pages_checked.append(page_url)
-            if page_url == lead_url:
-                homepage_html = html
-                title_match = TITLE_RE.search(html)
-                if title_match:
-                    summary = strip_html(title_match.group(1))[:200]
-            mailto_hits.extend(MAILTO_RE.findall(html))
-            text_hits.extend(EMAIL_RE.findall(strip_html(html)))
+    async with aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
+        headers=headers,
+    ) as session:
+        website = await _step_a_resolve_from_post(session, lead)
 
-        contact_email = _pick_best_email(mailto_hits, site_host) or _pick_best_email(text_hits, site_host)
-        email_source = "mailto" if contact_email and contact_email in [m.lower() for m in mailto_hits] else ("website" if contact_email else None)
+        prof_site, prof_email, prof_social = await _step_b_resolve_from_author(session, lead)
+        website = website or prof_site
+        discovered_email = lead.contact_email or prof_email
+        discovered_social = lead.contact_social_url or prof_social
 
-        mx_domain = contact_email.split("@", 1)[1] if contact_email else site_host
+        if not website:
+            website = await _step_c_search_company_web(session, lead)
+
+        site_host = ""
+        if website and is_public_https_url(website):
+            root = _normalize_root(website)
+            website = root
+            site_host = (urlsplit(root).hostname or "").lower().removeprefix("www.")
+            pages_to_check = [root]
+            for path in ("/contact", "/about", "/team"):
+                candidate = urljoin(root, path)
+                if candidate not in pages_to_check:
+                    pages_to_check.append(candidate)
+
+            for page_url in pages_to_check:
+                try:
+                    raw = await fetch_with_safe_redirects(session, page_url)
+                except Exception:
+                    continue
+                if not raw:
+                    continue
+                html = raw.decode("utf-8", errors="ignore")
+                pages_checked.append(page_url)
+                if page_url == root:
+                    homepage_html = html
+                    title_match = TITLE_RE.search(html)
+                    if title_match:
+                        fallback_summary = strip_html(title_match.group(1))[:200]
+                mailto_hits.extend(MAILTO_RE.findall(html))
+                cleaned_page = strip_html(html)
+                text_hits.extend(EMAIL_RE.findall(cleaned_page))
+                if not discovered_social:
+                    socials = SOCIAL_RE.findall(html)
+                    if socials:
+                        discovered_social = socials[0]
+                if cleaned_page:
+                    collected_text.append(" ".join(cleaned_page.split())[:1500])
+
+        best_site_email = _pick_best_email(mailto_hits, site_host) or _pick_best_email(text_hits, site_host)
+        contact_email = best_site_email or discovered_email
+        if best_site_email:
+            email_source = (
+                "mailto"
+                if best_site_email in [m.strip().lower() for m in mailto_hits]
+                else "website"
+            )
+        elif prof_email and contact_email == prof_email:
+            email_source = "author_profile"
+        else:
+            email_source = lead.email_source
+
+        mx_domain = contact_email.split("@", 1)[1] if (contact_email and "@" in contact_email) else site_host
         mx_verified = await check_domain_mx(session, mx_domain) if mx_domain else False
 
-    detected_gaps: list[str] = []
+    fallback_gaps: list[str] = []
     if homepage_html:
         if not VIDEO_RE.search(homepage_html):
-            detected_gaps.append("No hero product video detected")
+            fallback_gaps.append("No hero product video detected")
         if "/changelog" not in homepage_html.lower():
-            detected_gaps.append("No public changelog link on homepage")
+            fallback_gaps.append("No public changelog link on homepage")
     elif not pages_checked:
-        detected_gaps.append("Website unreachable during check")
+        fallback_gaps.append("Website unresolved or unreachable during check")
+
+    offer_text = radar_config.offer if radar_config else "Product videos & creative strategy"
+    site_corpus = "\n---\n".join(collected_text)[:3500] or (lead.raw_context or lead.title)
+
+    audit = await generate_structured_json(
+        prompt=(
+            f"Company: {lead.company_name or lead.author}\n"
+            f"Signal ({lead.source}): {lead.title}\n"
+            f"Context: {lead.raw_context or 'N/A'}\n"
+            f"Website: {website or 'Not found'}\n"
+            f"Our Offer: {offer_text}\n\n"
+            f"Website Text Snapshot:\n{site_corpus}"
+        ),
+        schema=DossierAudit,
+        system_instruction=(
+            "You are a sharp B2B agency strategist. Identify concrete gaps from the company's "
+            "website/signal and write a natural, non-salesy outreach pitch strictly under 55 words."
+        ),
+        use_research_model=True,
+    )
+
+    merged_gaps = list(fallback_gaps)
+    if audit:
+        for gap in audit.detected_gaps:
+            if gap not in merged_gaps:
+                merged_gaps.append(gap)
+
+    fallback_pitch = (
+        f"Hey {lead.author or 'there'}, saw your launch for "
+        f"{lead.company_name or lead.title[:45]} - would love to share a quick idea on "
+        "sharpening your product messaging and conversion flow."
+    )
 
     return {
+        "company_name": lead.company_name,
+        "website_url": website,
         "contact_email": contact_email,
         "email_source": email_source,
+        "contact_social_url": discovered_social,
         "mx_verified": mx_verified,
         "mx_label": "Domain accepts email (MX)" if mx_verified else "MX not verified",
-        "company_summary": summary,
-        "detected_gaps": detected_gaps,
+        "company_summary": audit.company_summary if audit else (fallback_summary or lead.title[:200]),
+        "detected_gaps": merged_gaps,
+        "outreach_pitch": audit.outreach_pitch if audit else fallback_pitch,
         "pages_checked": pages_checked,
+        "cached": False,
     }

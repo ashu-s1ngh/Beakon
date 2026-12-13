@@ -31,16 +31,16 @@ async def _fetch_rss_items(
     tags: list[str],
     keyword: str,
 ) -> list[LeadCreate]:
-    # Launch and VC funding feeds are already high-intent buying signals;
-    # keep all valid items regardless of literal keyword match and let
-    # apply_radar_scoring() rank ICP matches higher.
     _ = keyword
     leads: list[LeadCreate] = []
     headers = {
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
         "User-Agent": "LeadSense/1.0",
     }
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
+    async with aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
+        headers=headers,
+    ) as session:
         for feed_url in feeds:
             if not is_public_https_url(feed_url):
                 continue
@@ -70,9 +70,20 @@ async def _fetch_rss_items(
                         link = str(link_el.attrib.get("href") or "").strip()
                 if not title or not link or not is_public_https_url(link):
                     continue
-                author = strip_html(
-                    item.findtext("author") or item.findtext(f"{ATOM_NS}author/{ATOM_NS}name") or ""
-                ) or source_label
+                author = (
+                    strip_html(
+                        item.findtext("author") or item.findtext(f"{ATOM_NS}author/{ATOM_NS}name") or ""
+                    )
+                    or source_label
+                )
+                raw_summary = (
+                    item.findtext("description")
+                    or item.findtext(f"{ATOM_NS}summary")
+                    or item.findtext(f"{ATOM_NS}content")
+                    or ""
+                )
+                clean_summary = " ".join(strip_html(raw_summary).split())[:700] or None
+
                 try:
                     leads.append(
                         LeadCreate(
@@ -81,6 +92,7 @@ async def _fetch_rss_items(
                             source=source_label,
                             author=clip_text(author),
                             tech_stack=list(tags),
+                            raw_context=clean_summary,
                         )
                     )
                 except ValidationError:

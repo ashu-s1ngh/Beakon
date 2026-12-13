@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     # startup errors and logs while still naming the field and the fault.
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=True, extra="ignore", hide_input_in_errors=True)
 
+    # app/core/config.py (add inside your Settings class)
+    GEMINI_API_KEY: SecretStr = SecretStr("")
+    GROQ_API_KEY: SecretStr = SecretStr("")
+    GEMINI_TRIAGE_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_RESEARCH_MODEL: str = "gemini-3.8-flash"
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+
     # SQLAlchemy's own error for an address it cannot read repeats the piece it stopped at, and with the `@host` left
     # out that piece is the password; the engine is built when the app is imported, so it would be printed at start-up.
     # Here the address is refused in fixed words, `from None` keeps SQLAlchemy's error from being chained behind

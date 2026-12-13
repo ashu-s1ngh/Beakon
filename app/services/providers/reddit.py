@@ -1,24 +1,36 @@
 import json
 import logging
 import re
+from urllib.parse import urlparse
 
 import aiohttp
 from pydantic import ValidationError
 
+from app.core.url_security import is_public_https_url
 from app.schemas.lead import LeadCreate
 from app.services.providers.base import (
     ProviderError,
-    RateLimitError,
     TIMEOUT_SECONDS,
     clip_text,
-    read_limited_body,
     fetch_with_safe_redirects,
+    strip_html,
 )
 
 logger = logging.getLogger(__name__)
 SUBREDDITS = ("SaaS", "startups", "Entrepreneur")
 PER_SUB = 10
 KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#_-]{0,49}$")
+REDDIT_HOSTS = {"reddit.com", "www.reddit.com", "old.reddit.com", "redd.it", "i.redd.it", "v.redd.it"}
+
+
+def _extract_external_url(raw_url: str | None) -> str | None:
+    candidate = str(raw_url or "").strip()
+    if not candidate or not is_public_https_url(candidate):
+        return None
+    host = (urlparse(candidate).hostname or "").lower()
+    if not host or host in REDDIT_HOSTS:
+        return None
+    return candidate
 
 
 class RedditProvider:
@@ -30,7 +42,10 @@ class RedditProvider:
 
         leads: list[LeadCreate] = []
         headers = {"Accept": "application/json", "User-Agent": "LeadSense/1.0"}
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
+            headers=headers,
+        ) as session:
             for sub in SUBREDDITS:
                 url = f"https://www.reddit.com/r/{sub}/search.json"
                 params = {"q": keyword, "restrict_sr": "on", "sort": "new", "limit": PER_SUB}
@@ -64,6 +79,10 @@ class RedditProvider:
                         continue
                     author = str(post.get("author") or "").strip() or "Unknown"
                     post_url = f"https://www.reddit.com{permalink}"
+                    external_url = _extract_external_url(post.get("url"))
+                    selftext = strip_html(str(post.get("selftext") or ""))
+                    raw_context = " ".join(selftext.split())[:700] or None
+
                     try:
                         leads.append(
                             LeadCreate(
@@ -72,6 +91,8 @@ class RedditProvider:
                                 source="Reddit",
                                 author=clip_text(author),
                                 tech_stack=[keyword, "reddit", "b2b", "saas"],
+                                website_url=external_url,
+                                raw_context=raw_context,
                             )
                         )
                     except ValidationError:
