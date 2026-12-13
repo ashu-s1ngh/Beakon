@@ -82,7 +82,7 @@
         return map[String(raw || 'new').toLowerCase()] || 'New';
     }
 
-    function mapBackendLead(row) {
+    function mapBackendLead(row, prev = null) {
         const comfort = Number(row.comfort_score ?? 0);
         const stack = Array.isArray(row.tech_stack) ? row.tech_stack : [];
         const rationale = Array.isArray(row.score_rationale) ? row.score_rationale : [];
@@ -93,15 +93,27 @@
             : Math.min(100, Math.max(0, Math.round((comfort / 5) * 100)));
         const status = normalizeStatus(row.status);
         const archived = String(row.status || '').toLowerCase() === 'archived';
-        const company = row.author || hostLabel(row.url);
+        const companyName = row.company_name ? String(row.company_name).trim() : null;
+        const author = row.author ? String(row.author).trim() : null;
+        const sourceUrl = safeUrl(row.url);
+        const websiteUrl = row.website_url ? safeUrl(row.website_url) : null;
+        const resolvedSite = websiteUrl && websiteUrl !== '#' ? websiteUrl : null;
+        const company = companyName || author || hostLabel(resolvedSite || row.url);
 
         return {
             id: String(row.id),
             company,
+            companyName,
+            author,
             tagline: row.title || 'Untitled opportunity',
-            shortDesc: stack.length ? stack.slice(0, 3).join(' · ') : hostLabel(row.url),
-            website: safeUrl(row.url),
-            websiteLabel: hostLabel(row.url),
+            shortDesc: resolvedSite
+                ? hostLabel(resolvedSite)
+                : (stack.length ? stack.slice(0, 3).join(' · ') : hostLabel(row.url)),
+            sourceUrl,
+            sourceLabel: hostLabel(row.url),
+            websiteUrl: resolvedSite,
+            website: resolvedSite || sourceUrl,
+            websiteLabel: resolvedSite ? hostLabel(resolvedSite) : hostLabel(row.url),
             category: row.category || 'ai_dev',
             confidenceTier: row.confidence_tier || 'medium_fit',
             signal: row.title || 'Untitled opportunity',
@@ -112,15 +124,23 @@
             status,
             archived,
             pinned: ['In outreach', 'Replied', 'Booked', 'Won'].includes(status),
-            contactName: row.author || 'Unknown author',
+            contactName: author || company,
             contactEmail: row.contact_email || null,
+            contactSocialUrl: row.contact_social_url ? safeUrl(row.contact_social_url) : null,
+            emailSource: row.email_source || null,
             mxVerified: Boolean(row.mx_verified),
             techStack: stack,
             rationale,
             createdAt: row.created_at || null,
+            companySummary: prev?.companySummary || null,
+            detectedGaps: prev?.detectedGaps || [],
+            pagesChecked: prev?.pagesChecked || [],
+            dossierLoaded: Boolean(prev?.dossierLoaded),
+            dossierCached: Boolean(prev?.dossierCached),
             emailSubject: `quick note on ${company}`,
-            emailPitch: `hey ${company},\n\nsaw "${row.title || 'your recent update'}" and wanted to reach out.\n\nopen to a quick chat?`,
-            dmPitch: `hey ${company} — saw "${row.title || 'your recent update'}" and wanted to connect.`,
+            emailPitch: prev?.aiPitch || `hey ${company},\n\nsaw "${row.title || 'your recent update'}" and wanted to reach out.\n\nopen to a quick chat?`,
+            dmPitch: prev?.aiPitch || `hey ${company} — saw "${row.title || 'your recent update'}" and wanted to connect.`,
+            aiPitch: prev?.aiPitch || null,
         };
     }
 
@@ -226,7 +246,7 @@
         $('archive-count-badge').textContent = String(archivedLeads.length);
 
         const highIntentCount = activeLeads.filter((l) => l.score >= 80).length;
-        const readyContactCount = activeLeads.filter((l) => Boolean(l.contactEmail)).length;
+        const readyContactCount = activeLeads.filter((l) => Boolean(l.contactEmail || l.contactSocialUrl)).length;
         const bookedCount = activeLeads.filter((l) => l.status === 'Booked' || l.status === 'Won').length;
 
         if (isArchive) {
@@ -254,7 +274,7 @@
             $('queue-kpis').innerHTML = `
                 <article class="kpi-card"><p class="kpi-label">Active leads</p><div class="kpi-bottom"><p class="kpi-value">${activeLeads.length}</p><span class="kpi-meta-muted">From database</span></div></article>
                 <article class="kpi-card"><p class="kpi-label">High intent</p><div class="kpi-bottom"><p class="kpi-value">${highIntentCount}</p><span class="kpi-meta">Score 80+</span></div></article>
-                <article class="kpi-card"><p class="kpi-label">Verified email</p><div class="kpi-bottom"><p class="kpi-value">${readyContactCount}</p><span class="kpi-meta-muted">With contact</span></div></article>
+                <article class="kpi-card"><p class="kpi-label">Contact ready</p><div class="kpi-bottom"><p class="kpi-value">${readyContactCount}</p><span class="kpi-meta-muted">Email or social</span></div></article>
                 <article class="kpi-card"><p class="kpi-label">Booked</p><div class="kpi-bottom"><p class="kpi-value">${bookedCount}</p><span class="kpi-meta">Converted</span></div></article>
             `;
         }
@@ -265,7 +285,7 @@
             if (state.sourceFilter !== 'all' && lead.source !== state.sourceFilter) return false;
             if (!isArchive && lead.score < state.minScore) return false;
             if (!q) return true;
-            return [lead.company, lead.signal, lead.source, ...lead.techStack]
+            return [lead.company, lead.companyName, lead.author, lead.websiteLabel, lead.signal, lead.source, ...lead.techStack]
                 .some((f) => String(f ?? '').toLowerCase().includes(q));
         });
 
@@ -291,14 +311,17 @@
         } else {
             $('queue-table-body').innerHTML = pageRows.map((lead) => {
                 if (isArchive) {
+                    const authorTag = (lead.companyName && lead.author && lead.companyName.toLowerCase() !== lead.author.toLowerCase())
+                        ? ` <span class="text-xs font-normal text-slate-400">(@${escapeHtml(lead.author)})</span>`
+                        : '';
                     return `
                         <tr class="lead-row">
-                            <td><p class="row-title">${escapeHtml(lead.company)}</p><p class="row-sub">${escapeHtml(lead.shortDesc)}</p></td>
+                            <td><p class="row-title">${escapeHtml(lead.company)}${authorTag}</p><p class="row-sub">${escapeHtml(lead.shortDesc)}</p></td>
                             <td><p class="row-title font-medium">${escapeHtml(lead.signal)}</p><p class="row-sub">${escapeHtml(formatDate(lead.createdAt))}</p></td>
                             <td><span class="pill pill-neutral">${escapeHtml(lead.source)}</span></td>
-                            <td><span class="pill pill-neutral">${escapeHtml(lead.score)}</span></td>
-                            <td><span class="text-xs text-slate-500">${escapeHtml(formatDate(lead.createdAt))}</span></td>
-                            <td class="text-right"><button type="button" class="btn-soft-violet" data-restore-id="${escapeHtml(lead.id)}">Restore ↗</button></td>
+                            <td><span class="pill pill-green">${escapeHtml(lead.score)}</span></td>
+                            <td><span class="pill ${statusBadgeClass(lead.status)}">${escapeHtml(lead.status)}</span></td>
+                            <td class="text-right"><button type="button" class="quota-link text-indigo-600" data-open-lead="${escapeHtml(lead.id)}">View lead →</button></td>
                         </tr>
                     `;
                 }
@@ -334,6 +357,12 @@
         $('dossier-company').textContent = lead.company;
         $('dossier-score-pill').textContent = `${lead.score} score (${lead.comfortScore}/5)`;
         $('dossier-status-pill').textContent = lead.status;
+
+        const forceBtn = $('dossier-force-research-btn');
+        if (forceBtn) {
+            forceBtn.classList.toggle('hidden', !lead.dossierLoaded);
+        }
+
         const bookedBtn = $('dossier-booked-btn');
         if (bookedBtn) {
             const isBooked = lead.status === 'Booked';
@@ -345,13 +374,54 @@
         $('dossier-tagline').textContent = lead.tagline;
 
         const siteEl = $('dossier-website');
-        siteEl.href = safeUrl(lead.website);
-        siteEl.textContent = lead.website !== '#' ? `${lead.websiteLabel} ↗` : 'Unavailable';
+        if (lead.websiteUrl && lead.websiteUrl !== '#') {
+            siteEl.href = safeUrl(lead.websiteUrl);
+            siteEl.textContent = `${hostLabel(lead.websiteUrl)} ↗`;
+            siteEl.classList.remove('text-slate-400');
+        } else {
+            siteEl.href = safeUrl(lead.sourceUrl);
+            siteEl.textContent = 'Not resolved yet';
+            siteEl.classList.add('text-slate-400');
+        }
 
         $('dossier-size').textContent = lead.category;
         $('dossier-industry').textContent = lead.confidenceTier;
         $('dossier-source').textContent = lead.source;
-        $('dossier-protection-note').textContent = `Discovered ${formatDate(lead.createdAt)}`;
+
+        const auditMeta = lead.dossierLoaded
+            ? ` · ${lead.pagesChecked.length} page(s) checked${lead.dossierCached ? ' (cached)' : ''}`
+            : '';
+        $('dossier-protection-note').textContent = `Discovered ${formatDate(lead.createdAt)}${auditMeta}`;
+
+        const signalLinkEl = $('dossier-signal-link');
+        if (signalLinkEl) {
+            signalLinkEl.href = safeUrl(lead.sourceUrl);
+            signalLinkEl.textContent = `Original signal (${lead.sourceLabel}) ↗`;
+        }
+
+        const summaryEl = $('dossier-company-summary');
+        if (summaryEl) {
+            if (lead.companySummary) {
+                summaryEl.textContent = lead.companySummary;
+                summaryEl.classList.remove('hidden');
+            } else {
+                summaryEl.textContent = '';
+                summaryEl.classList.add('hidden');
+            }
+        }
+
+        const gapsEl = $('dossier-detected-gaps');
+        if (gapsEl) {
+            if (lead.detectedGaps && lead.detectedGaps.length) {
+                gapsEl.innerHTML = lead.detectedGaps
+                    .map((gap) => `<div class="gap-item">• ${escapeHtml(gap)}</div>`)
+                    .join('');
+                gapsEl.classList.remove('hidden');
+            } else {
+                gapsEl.innerHTML = '';
+                gapsEl.classList.add('hidden');
+            }
+        }
 
         $('dossier-gap-title').textContent = lead.rationale.length ? 'Matched scoring signals' : 'Matched lead criteria';
         $('dossier-gap-body').textContent = lead.rationale.length
@@ -373,10 +443,21 @@
         `;
 
         $('dossier-contact-name').textContent = lead.contactName;
-        $('dossier-contact-role').textContent = `Source: ${lead.source}`;
+        $('dossier-contact-role').textContent = lead.companyName && lead.companyName !== lead.contactName
+            ? `${lead.companyName} · ${lead.source}`
+            : `Source: ${lead.source}`;
+
+        const sourceTag = lead.emailSource ? ` · via ${escapeHtml(lead.emailSource)}` : '';
         $('dossier-email-status').innerHTML = lead.contactEmail
-            ? `<span class="pill pill-green">${lead.mxVerified ? '✓ Domain accepts email (MX)' : 'Public email found'}</span><p class="mt-2 text-sm font-medium text-slate-800">${escapeHtml(lead.contactEmail)}</p>`
+            ? `<span class="pill pill-green">${lead.mxVerified ? '✓ Domain accepts email (MX)' : 'Public email found'}${sourceTag}</span><p class="mt-2 text-sm font-medium text-slate-800">${escapeHtml(lead.contactEmail)}</p>`
             : `<span class="pill pill-neutral">${lead.mxVerified ? 'Domain accepts email (MX) · No public email' : 'No email extracted yet'}</span>`;
+
+        const socialEl = $('dossier-social-status');
+        if (socialEl) {
+            socialEl.innerHTML = lead.contactSocialUrl && lead.contactSocialUrl !== '#'
+                ? `<a href="${escapeHtml(safeUrl(lead.contactSocialUrl))}" target="_blank" rel="noopener noreferrer" class="pill pill-violet">DM profile: ${escapeHtml(hostLabel(lead.contactSocialUrl))} ↗</a>`
+                : '';
+        }
 
         updatePitchBox(lead);
     }
@@ -601,7 +682,8 @@
                 allRows.push(...rows);
                 if (rows.length < pageSize) break;
             }
-            state.leads = allRows.map(mapBackendLead);
+            const prevById = new Map(state.leads.map((l) => [l.id, l]));
+            state.leads = allRows.map((row) => mapBackendLead(row, prevById.get(String(row.id)) || null));
             if (!state.currentLeadId && state.leads.length) {
                 state.currentLeadId = state.leads[0].id;
             }
@@ -675,8 +757,8 @@
                 return null;
             }
             const updatedRow = await resp.json();
-            const mapped = mapBackendLead(updatedRow);
-            const idx = state.leads.findIndex((l) => l.id === mapped.id);
+            const idx = state.leads.findIndex((l) => l.id === String(updatedRow.id));
+            const mapped = mapBackendLead(updatedRow, idx !== -1 ? state.leads[idx] : null);
             if (idx !== -1) {
                 state.leads[idx] = mapped;
             }
@@ -979,24 +1061,22 @@
             showToast('Ready to copy from the pitch box.');
         }
     });
-    $('regenerate-pitch-btn')?.addEventListener('click', () => {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        lead.emailPitch = `hey ${lead.company},\n\nnoticed "${lead.signal}" via ${lead.source} and wanted to share a quick idea.\n\nworth a 2-minute look?`;
-        renderDossier();
-        showToast('Regenerated plain-text pitch.');
-    });
-
-    $('dossier-research-btn')?.addEventListener('click', async () => {
+    async function runLeadResearch(force = false) {
         const lead = state.leads.find((l) => l.id === state.currentLeadId);
         if (!lead) return;
         const btn = $('dossier-research-btn');
-        btn.disabled = true;
-        btn.textContent = 'Researching...';
+        const forceBtn = $('dossier-force-research-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = force ? 'Re-running audit...' : 'Researching...';
+        }
+        if (forceBtn) forceBtn.disabled = true;
+
         try {
-            const resp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/research`, {
+            const suffix = force ? '?force=true' : '';
+            const resp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/research${suffix}`, {
                 method: 'POST',
-                signal: AbortSignal.timeout(20000),
+                signal: AbortSignal.timeout(25000),
             });
             if (!resp.ok) {
                 const err = await resp.json().catch(() => ({}));
@@ -1004,18 +1084,40 @@
                 return;
             }
             const data = await resp.json();
-            const mapped = mapBackendLead(data.lead);
-            const idx = state.leads.findIndex((l) => l.id === mapped.id);
+            const idx = state.leads.findIndex((l) => l.id === String(data.lead.id));
+            const mapped = mapBackendLead(data.lead, idx !== -1 ? state.leads[idx] : lead);
+            mapped.companySummary = data.company_summary || mapped.companySummary;
+            mapped.detectedGaps = Array.isArray(data.detected_gaps) ? data.detected_gaps : mapped.detectedGaps;
+            mapped.pagesChecked = Array.isArray(data.pages_checked) ? data.pages_checked : mapped.pagesChecked;
+            mapped.dossierLoaded = true;
+            mapped.dossierCached = Boolean(data.cached);
+            if (data.outreach_pitch) {
+                mapped.aiPitch = data.outreach_pitch;
+                mapped.emailPitch = data.outreach_pitch;
+                mapped.dmPitch = data.outreach_pitch;
+            }
             if (idx !== -1) state.leads[idx] = mapped;
+            updateGlobalCounts();
             renderDossier();
-            showToast(mapped.contactEmail ? `Found ${mapped.contactEmail} (${data.mx_label})` : `Checked site · ${data.mx_label}`);
+            if (data.cached) {
+                showToast('Loaded cached research dossier.');
+            } else {
+                showToast(mapped.contactEmail ? `Found ${mapped.contactEmail} (${data.mx_label})` : `Audit complete · ${data.mx_label}`);
+            }
         } catch {
             showToast('Could not reach FastAPI server for research.');
         } finally {
-            btn.disabled = false;
-            btn.textContent = '🔍 Research lead';
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '🔍 Research lead';
+            }
+            if (forceBtn) forceBtn.disabled = false;
         }
-    });
+    }
+
+    $('dossier-research-btn')?.addEventListener('click', () => runLeadResearch(false));
+    $('dossier-force-research-btn')?.addEventListener('click', () => runLeadResearch(true));
+    $('regenerate-pitch-btn')?.addEventListener('click', () => runLeadResearch(true));
     
     $('dossier-booked-btn')?.addEventListener('click', async () => {
         const lead = state.leads.find((l) => l.id === state.currentLeadId);

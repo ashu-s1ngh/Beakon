@@ -1068,3 +1068,20 @@ ul { list-style: none; }
 .underline-offset-2 { text-underline-offset: 2px; }
 .hover\:underline:hover { text-decoration: underline; }
 .hover\:bg-slate-100:hover { background-color: #f1f5f9; }
+
+/* Dossier AI Audit Gaps */
+.gap-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.gap-item {
+    background: #fafbfe;
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
