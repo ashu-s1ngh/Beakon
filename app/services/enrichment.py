@@ -307,24 +307,47 @@ async def research_lead_website(
                     pages_to_check.append(candidate)
 
             for page_url in pages_to_check:
+                raw = None
                 try:
                     raw = await fetch_with_safe_redirects(session, page_url)
                 except Exception:
+                    raw = None
+                html = raw.decode("utf-8", errors="ignore") if raw else ""
+                cleaned_page = strip_html(html) if html else ""
+
+                # Fallback to Jina Reader for JS-rendered SPAs (React/Next.js/Framer) or 403s
+                if page_url in (root, urljoin(root, "/contact")) and len(cleaned_page) < 400:
+                    try:
+                        jina_prefix = "https://" + "r.jina.ai/"
+                        jina_raw = await fetch_with_safe_redirects(
+                            session,
+                            f"{jina_prefix}{page_url}",
+                            rate_limit_message="Jina Reader rate limit reached",
+                        )
+                        if jina_raw:
+                            jina_text = " ".join(jina_raw.decode("utf-8", errors="ignore").split())
+                            if len(jina_text) > len(cleaned_page):
+                                cleaned_page = jina_text
+                    except Exception:
+                        pass
+
+                if not html and not cleaned_page:
                     continue
-                if not raw:
-                    continue
-                html = raw.decode("utf-8", errors="ignore")
+
                 pages_checked.append(page_url)
                 if page_url == root:
-                    homepage_html = html
-                    title_match = TITLE_RE.search(html)
-                    if title_match:
-                        fallback_summary = strip_html(title_match.group(1))[:200]
-                mailto_hits.extend(MAILTO_RE.findall(html))
-                cleaned_page = strip_html(html)
+                    homepage_html = html or cleaned_page
+                    if html:
+                        title_match = TITLE_RE.search(html)
+                        if title_match:
+                            fallback_summary = strip_html(title_match.group(1))[:200]
+                    if not fallback_summary and cleaned_page:
+                        fallback_summary = cleaned_page[:200]
+                if html:
+                    mailto_hits.extend(MAILTO_RE.findall(html))
                 text_hits.extend(EMAIL_RE.findall(cleaned_page))
                 if not discovered_social:
-                    socials = SOCIAL_RE.findall(html)
+                    socials = SOCIAL_RE.findall(html or cleaned_page)
                     if socials:
                         discovered_social = socials[0]
                 if cleaned_page:

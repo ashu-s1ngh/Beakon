@@ -100,6 +100,27 @@
         const resolvedSite = websiteUrl && websiteUrl !== '#' ? websiteUrl : null;
         const company = companyName || author || hostLabel(resolvedSite || row.url);
 
+        let parsedEnrichment = null;
+        if (row.enrichment_json) {
+            try {
+                const raw = JSON.parse(row.enrichment_json);
+                if (raw && typeof raw === 'object') parsedEnrichment = raw;
+            } catch {
+                parsedEnrichment = null;
+            }
+        }
+        const hydratedSummary = parsedEnrichment?.company_summary || prev?.companySummary || null;
+        const hydratedGaps = Array.isArray(parsedEnrichment?.detected_gaps)
+            ? parsedEnrichment.detected_gaps
+            : (prev?.detectedGaps || []);
+        const hydratedPages = Array.isArray(parsedEnrichment?.pages_checked)
+            ? parsedEnrichment.pages_checked
+            : (prev?.pagesChecked || []);
+        const hydratedPitch = (typeof parsedEnrichment?.outreach_pitch === 'string' && parsedEnrichment.outreach_pitch.trim())
+            ? parsedEnrichment.outreach_pitch.trim()
+            : (prev?.aiPitch || null);
+        const hasDossier = Boolean(parsedEnrichment || prev?.dossierLoaded);
+
         return {
             id: String(row.id),
             company,
@@ -132,15 +153,15 @@
             techStack: stack,
             rationale,
             createdAt: row.created_at || null,
-            companySummary: prev?.companySummary || null,
-            detectedGaps: prev?.detectedGaps || [],
-            pagesChecked: prev?.pagesChecked || [],
-            dossierLoaded: Boolean(prev?.dossierLoaded),
-            dossierCached: Boolean(prev?.dossierCached),
-            emailSubject: `quick note on ${company}`,
-            emailPitch: prev?.aiPitch || `hey ${company},\n\nsaw "${row.title || 'your recent update'}" and wanted to reach out.\n\nopen to a quick chat?`,
-            dmPitch: prev?.aiPitch || `hey ${company} — saw "${row.title || 'your recent update'}" and wanted to connect.`,
-            aiPitch: prev?.aiPitch || null,
+            companySummary: hydratedSummary,
+            detectedGaps: hydratedGaps,
+            pagesChecked: hydratedPages,
+            dossierLoaded: hasDossier,
+            dossierCached: Boolean(parsedEnrichment ? true : prev?.dossierCached),
+            emailSubject: prev?.emailSubject || `quick note on ${company}`,
+            emailPitch: hydratedPitch || prev?.emailPitch || `hey ${company},\n\nsaw "${row.title || 'your recent update'}" and wanted to reach out.\n\nopen to a quick chat?`,
+            dmPitch: hydratedPitch || prev?.dmPitch || `hey ${company} — saw "${row.title || 'your recent update'}" and wanted to connect.`,
+            aiPitch: hydratedPitch,
         };
     }
 
@@ -841,7 +862,7 @@
         for (const src of sources) {
             try {
                 const kw = 'radar';
-                const resp = await fetch(`${API_BASE}/leads/sync?source=${encodeURIComponent(src)}&keyword=${encodeURIComponent(kw)}`, {
+                const resp = await fetch(`${API_BASE}/leads/sync?source=${encodeURIComponent(src)}&keyword=${encodeURIComponent(kw)}&triage=false`, {
                     method: 'POST',
                     signal: AbortSignal.timeout(20000),
                 });
@@ -852,6 +873,16 @@
                 }
             } catch {
                 // Continue remaining sources if one times out
+            }
+        }
+        if (anyOk && totalNew > 0) {
+            try {
+                await fetch(`${API_BASE}/leads/triage`, {
+                    method: 'POST',
+                    signal: AbortSignal.timeout(25000),
+                });
+            } catch {
+                // Triage is best-effort
             }
         }
         if (!anyOk) {
@@ -956,10 +987,15 @@
         }
         const queueOutreachBtn = e.target.closest('[data-queue-outreach]');
         if (queueOutreachBtn) {
-            fetch(`${API_BASE}/leads/${encodeURIComponent(queueOutreachBtn.dataset.queueOutreach)}/outreach`, {
+            const leadId = queueOutreachBtn.dataset.queueOutreach;
+            const lead = state.leads.find((l) => String(l.id) === String(leadId));
+            const payload = { step_number: 1, channel: 'email' };
+            if (lead?.emailSubject) payload.subject = lead.emailSubject.slice(0, 255);
+            if (lead?.aiPitch || lead?.emailPitch) payload.body = (lead.aiPitch || lead.emailPitch).slice(0, 2000);
+            fetch(`${API_BASE}/leads/${encodeURIComponent(leadId)}/outreach`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ step_number: 1, channel: 'email' }),
+                body: JSON.stringify(payload),
                 signal: AbortSignal.timeout(5000),
             }).then(async (resp) => {
                 if (!resp.ok) {
@@ -1053,6 +1089,50 @@
     $('back-to-queue-btn')?.addEventListener('click', () => navigate('queue'));
     $('pitch-tab-email')?.addEventListener('click', () => { state.pitchMode = 'email'; renderDossier(); });
     $('pitch-tab-dm')?.addEventListener('click', () => { state.pitchMode = 'dm'; renderDossier(); });
+    function parsePitchBox(lead, rawText) {
+        if (state.pitchMode === 'email') {
+            const match = rawText.match(/^Subject:\s*(.+?)\r?\n\r?\n([\s\S]*)$/i);
+            if (match) {
+                lead.emailSubject = match[1].trim() || lead.emailSubject;
+                lead.emailPitch = match[2];
+                return lead.emailPitch;
+            }
+            lead.emailPitch = rawText;
+            return rawText;
+        }
+        lead.dmPitch = rawText;
+        return rawText;
+    }
+
+    $('dossier-pitch-box')?.addEventListener('input', (e) => {
+        const lead = state.leads.find((l) => l.id === state.currentLeadId);
+        if (!lead) return;
+        const rawText = e.target.value;
+        const bodyText = parsePitchBox(lead, rawText);
+        lead.aiPitch = bodyText;
+        const words = rawText.trim().split(/\s+/).filter(Boolean).length;
+        $('dossier-pitch-meta').textContent = `${words} words · Plain text · No tracking pixels`;
+        const to = lead.contactEmail ? encodeURIComponent(lead.contactEmail) : '';
+        $('open-gmail-btn').href = safeUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(lead.emailSubject)}&body=${encodeURIComponent(lead.emailPitch)}`);
+    });
+
+    $('dossier-pitch-box')?.addEventListener('change', async (e) => {
+        const lead = state.leads.find((l) => l.id === state.currentLeadId);
+        if (!lead) return;
+        const bodyText = parsePitchBox(lead, e.target.value).trim();
+        lead.aiPitch = bodyText;
+        if (!bodyText) return;
+        try {
+            await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ outreach_pitch: bodyText.slice(0, 2000) }),
+                signal: AbortSignal.timeout(5000),
+            });
+        } catch {
+            // Keep local edits even if server save fails
+        }
+    });
     $('copy-dm-btn')?.addEventListener('click', async () => {
         try {
             await navigator.clipboard.writeText($('dossier-pitch-box').value);

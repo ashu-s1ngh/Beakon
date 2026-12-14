@@ -171,6 +171,7 @@ class LeadResponse(BaseModel):
     email_source: Optional[str] = None
     mx_verified: bool = False
     mx_checked_at: Optional[datetime] = None
+    enrichment_json: Optional[str] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -182,6 +183,7 @@ class LeadUpdate(BaseModel):
     assigned_to_id: Optional[int] = Field(default=None, ge=1)
     estimated_value: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), PLAIN]] = None
+    outreach_pitch: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), PLAIN]] = None
 
 
 class TeamMemberCreate(BaseModel):

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -122,9 +123,17 @@ async def create_lead_outreach(
         if member is None:
             raise HTTPException(status_code=404, detail="Team member not found")
 
-    target_name = lead.author or lead.title[:40]
+    target_name = lead.company_name or lead.author or lead.title[:40]
+    ai_pitch = None
+    if lead.enrichment_json:
+        try:
+            enrichment = json.loads(lead.enrichment_json)
+            if isinstance(enrichment, dict) and isinstance(enrichment.get("outreach_pitch"), str):
+                ai_pitch = enrichment["outreach_pitch"].strip() or None
+        except Exception:
+            ai_pitch = None
     subject = payload.subject or f"quick note on {target_name}"[:255]
-    body = payload.body or f"hey {target_name}, saw \"{lead.title}\" and wanted to reach out."
+    body = payload.body or ai_pitch or f"hey {target_name}, saw \"{lead.title}\" and wanted to reach out."
 
     log = OutreachLog(
         lead_id=lead.id,

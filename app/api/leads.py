@@ -271,6 +271,16 @@ async def update_lead(
         raise HTTPException(status_code=404, detail="Lead not found")
 
     updates = lead_in.model_dump(exclude_unset=True)
+    if "outreach_pitch" in updates:
+        pitch_val = updates.pop("outreach_pitch")
+        try:
+            cached = json.loads(db_lead.enrichment_json) if db_lead.enrichment_json else {}
+            if not isinstance(cached, dict):
+                cached = {}
+        except Exception:
+            cached = {}
+        cached["outreach_pitch"] = pitch_val or ""
+        db_lead.enrichment_json = json.dumps(cached, ensure_ascii=False)
     for field, value in updates.items():
         setattr(db_lead, field, value)
 
@@ -293,11 +303,23 @@ async def delete_lead(
     await db.commit()
     return Response(status_code=204)
 
+@router.post("/triage")
+async def triage_pending_leads(
+    db: AsyncSession = Depends(get_db),
+    actor: Actor = Depends(require_write_access),
+):
+    radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
+    triaged = await auto_triage_new_leads(db, radar_cfg, batch_size=25)
+    if triaged > 0:
+        await db.commit()
+    return {"triaged": triaged}
 
 @router.post("/sync", response_model=list[LeadResponse])
 async def sync_github_leads(
     keyword: str = Query("fastapi", pattern=KEYWORD_PATTERN),
-    source: str = Query("github", pattern=SOURCE_PATTERN),
+    source: str = Query("github", 
+    pattern=SOURCE_PATTERN),
+    triage: bool = Query(True),
     db: AsyncSession = Depends(get_db),
     actor: Actor = Depends(require_write_access),
 ):
@@ -368,7 +390,8 @@ async def sync_github_leads(
             radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
         if radar_cfg is not None:
             apply_radar_scoring(saved, radar_cfg, ProgressionEngine())
-        await auto_triage_new_leads(db, radar_cfg)
+        if triage:
+            await auto_triage_new_leads(db, radar_cfg)
         await db.commit()
         for item in saved:
             await db.refresh(item)
@@ -382,3 +405,4 @@ async def sync_github_leads(
         saved_count=len(saved),
     )
     return saved
+

@@ -46,7 +46,7 @@ async def auto_triage_new_leads(
     Classifies up to `batch_size` untriaged leads in ONE batched LLM call.
     Protected by a 60s cooldown so rapid sync clicks never burn free quota.
     """
-    
+
     stmt = (
         select(Lead)
         .where(Lead.triaged_at.is_(None))
@@ -61,7 +61,6 @@ async def auto_triage_new_leads(
     now_mono = time.monotonic()
     if _last_triage_at and (now_mono - _last_triage_at) < TRIAGE_COOLDOWN_SECONDS:
         return 0
-    _last_triage_at = now_mono
 
     payload = [
         {
@@ -96,11 +95,10 @@ async def auto_triage_new_leads(
         use_research_model=False,
     )
 
-    now = datetime.now(timezone.utc)
     if result is None:
-        for lead in leads:
-            lead.triaged_at = now
         return 0
+    _last_triage_at = now_mono
+    now = datetime.now(timezone.utc)
 
     by_id = {item.id: item for item in result.items}
     engine = ProgressionEngine()

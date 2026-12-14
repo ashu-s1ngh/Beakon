@@ -11,6 +11,7 @@ from app.services.leads import save_new_leads
 from app.services.providers import ProviderError as SourceProviderError, get_provider
 from app.services.radar import apply_radar_scoring, build_radar_search_keywords
 from app.services.scorer import ProgressionEngine
+from app.services.triage import auto_triage_new_leads
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +69,10 @@ async def auto_sync_github_gigs():
     try:
         async with session_factory() as db:
             saved_leads = await save_new_leads(db, fetched_leads)
-            if saved_leads and radar_cfg is not None:
-                apply_radar_scoring(saved_leads, radar_cfg, ProgressionEngine())
+            if saved_leads:
+                if radar_cfg is not None:
+                    apply_radar_scoring(saved_leads, radar_cfg, ProgressionEngine())
+                await auto_triage_new_leads(db, radar_cfg)
             db.add(
                 ScanRun(
                     source=",".join(sources)[:64],

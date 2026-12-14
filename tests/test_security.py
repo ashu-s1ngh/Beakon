@@ -2617,6 +2617,7 @@ def test_job_module_imports_only_these_five_wherever_an_import_stands():
         "from app.services.providers import ProviderError as SourceProviderError, get_provider",
         "from app.services.radar import apply_radar_scoring, build_radar_search_keywords",
         "from app.services.scorer import ProgressionEngine",
+        "from app.services.triage import auto_triage_new_leads",
     ])
 
 
