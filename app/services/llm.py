@@ -25,7 +25,7 @@ async def generate_structured_json(
     *,
     system_instruction: str,
     use_research_model: bool = False,
-    timeout: float = 20.0,
+    timeout: float = 10.0,
 ) -> T | None:
     """
     Tries Gemini free tier first, falls back to Groq free tier,

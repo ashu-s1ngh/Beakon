@@ -184,6 +184,7 @@ class LeadUpdate(BaseModel):
     estimated_value: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     notes: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), PLAIN]] = None
     outreach_pitch: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), PLAIN]] = None
+    contact_email: Optional[Annotated[str, StringConstraints(min_length=3, max_length=255), PLAIN]] = None
 
 
 class TeamMemberCreate(BaseModel):
@@ -271,6 +272,7 @@ ALLOWED_RADAR_SOURCES = Literal[
 class RadarConfigUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
+    agency_mode: Literal["video_creative", "ai_software"] = "video_creative"
     industry: ShortIcpText = "B2B SaaS, AI tools"
     company_size: Annotated[str, StringConstraints(min_length=1, max_length=100), PLAIN] = "2-50 employees"
     offer: ShortIcpText = "Product videos & creative strategy"
@@ -290,6 +292,7 @@ class RadarConfigResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    agency_mode: str = "video_creative"
     industry: str
     company_size: str
     offer: str

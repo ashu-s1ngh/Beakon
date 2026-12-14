@@ -31,7 +31,7 @@ from app.services.providers import (
     get_provider,
     list_sources,
 )
-from app.services.radar import apply_radar_scoring, build_radar_search_keywords
+from app.services.radar import AGENCY_MODE_PRESETS, apply_radar_scoring, build_radar_search_keywords
 from app.services.scorer import ProgressionEngine
 from app.services.triage import auto_triage_new_leads
 
@@ -142,6 +142,11 @@ async def get_radar_config(db: AsyncSession = Depends(get_db)):
     return await _get_or_create_radar(db)
 
 
+@router.get("/radar/presets")
+async def get_radar_presets():
+    return AGENCY_MODE_PRESETS
+
+
 @router.put("/radar", response_model=RadarConfigResponse)
 async def update_radar_config(
     payload: RadarConfigUpdate,
@@ -230,7 +235,11 @@ async def research_lead(
     lead.mx_verified = bool(result.get("mx_verified"))
     lead.mx_checked_at = datetime.now(timezone.utc)
 
-    existing_rationale = list(lead.score_rationale or [])
+    prior_rationale = list(lead.score_rationale or [])
+    ai_notes = [r for r in prior_rationale if r.startswith("AI fit:") or r.startswith("AI triage:")]
+    low_intent_flagged = any(r.startswith("AI triage: low buyer intent") for r in prior_rationale)
+
+    existing_rationale = list(prior_rationale)
     for gap in result.get("detected_gaps", []):
         if gap not in existing_rationale:
             existing_rationale.append(gap[:120])
@@ -238,6 +247,16 @@ async def research_lead(
 
     if radar_cfg is not None:
         apply_radar_scoring([lead], radar_cfg, ProgressionEngine())
+        if low_intent_flagged:
+            current_100 = lead.comfort_score * 20
+            capped_100 = min(25, max(5, int(current_100 * 0.35)))
+            lead.comfort_score = max(1, min(5, round(capped_100 / 20)))
+            lead.confidence_tier = "low_fit"
+            cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("Radar score:") and not r.startswith("AI triage:")]
+            lead.score_rationale = [f"Radar score: {capped_100}/100", *ai_notes, *cleaned][:8]
+        elif ai_notes:
+            cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("AI fit:") and not r.startswith("AI triage:")]
+            lead.score_rationale = [cleaned[0], *ai_notes, *cleaned[1:]][:8] if cleaned else ai_notes[:8]
 
     cache_payload = dict(result)
     cache_payload.pop("cached", None)
@@ -253,6 +272,10 @@ async def research_lead(
         "company_summary": result["company_summary"],
         "detected_gaps": result["detected_gaps"],
         "outreach_pitch": result.get("outreach_pitch", ""),
+        "founder_name": result.get("founder_name"),
+        "founder_role": result.get("founder_role"),
+        "contact_emails": result.get("contact_emails", []),
+        "socials": result.get("socials", []),
         "mx_label": result["mx_label"],
         "pages_checked": result["pages_checked"],
         "cached": bool(result.get("cached", False)),
@@ -305,6 +328,12 @@ async def update_lead(
         raise HTTPException(status_code=404, detail="Lead not found")
 
     updates = lead_in.model_dump(exclude_unset=True)
+    if "contact_email" in updates:
+        raw_email = updates.pop("contact_email")
+        if raw_email:
+            candidate_email = raw_email.strip().lower()
+            if "@" in candidate_email and "." in candidate_email.split("@", 1)[1]:
+                db_lead.contact_email = candidate_email
     if "outreach_pitch" in updates:
         pitch_val = updates.pop("outreach_pitch")
         try:

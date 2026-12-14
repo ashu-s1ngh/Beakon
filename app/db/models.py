@@ -121,6 +121,7 @@ class RadarConfig(Base):
     __tablename__ = "radar_configs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agency_mode: Mapped[str] = mapped_column(String(32), default="video_creative", server_default="video_creative")
     industry: Mapped[str] = mapped_column(String(200), default="B2B SaaS, AI tools")
     company_size: Mapped[str] = mapped_column(String(100), default="2-50 employees")
     offer: Mapped[str] = mapped_column(String(200), default="Product videos & creative strategy")

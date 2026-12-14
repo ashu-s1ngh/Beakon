@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from urllib.parse import urlparse
 
 import aiohttp
 from pydantic import ValidationError
@@ -19,6 +20,20 @@ logger = logging.getLogger(__name__)
 PER_PAGE = 15
 HN_BASE_URL = "https://hn.algolia.com/api/v1/search_by_date"
 KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#_-]{0,49}$")
+URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
+NON_COMPANY_HOSTS = frozenset({
+    "news.ycombinator.com", "arxiv.org", "www.arxiv.org", "biorxiv.org", "medrxiv.org",
+    "github.com", "www.github.com", "huggingface.co", "pypi.org", "npmjs.com", "www.npmjs.com",
+    "youtube.com", "www.youtube.com", "youtu.be", "vimeo.com", "loom.com", "www.loom.com",
+    "x.com", "twitter.com", "linkedin.com", "www.linkedin.com", "reddit.com", "www.reddit.com",
+})
+
+
+def _is_company_host(url: str | None) -> bool:
+    if not url:
+        return False
+    host = (urlparse(url).hostname or "").lower()
+    return bool(host) and host not in NON_COMPANY_HOSTS
 
 
 def _clean_snippet(raw: str | None, limit: int = 700) -> str | None:
@@ -69,8 +84,17 @@ class HackerNewsProvider:
                 continue
             author = strip_html(str(item.get("author") or "")) or "Unknown"
             hn_url = f"https://news.ycombinator.com/item?id={object_id}"
-            external_url = str(item.get("url") or "").strip() or None
+            raw_external = str(item.get("url") or "").strip() or None
             raw_context = _clean_snippet(item.get("story_text"))
+            external_url = raw_external if _is_company_host(raw_external) else None
+            if not external_url and raw_context:
+                for match in URL_RE.findall(raw_context):
+                    cleaned = match.rstrip(".,;)")
+                    if _is_company_host(cleaned):
+                        external_url = cleaned
+                        break
+            if not external_url:
+                external_url = raw_external
 
             tags = [keyword, "show_hn", "launch"]
             if not external_url:

@@ -78,6 +78,7 @@ async def fetch_with_safe_redirects(
     url: str,
     *,
     params: dict[str, object] | None = None,
+    headers: dict[str, str] | None = None,
     rate_limit_message: str = "Source rate limit reached",
     max_redirects: int = MAX_REDIRECTS,
 ) -> bytes | None:
@@ -87,7 +88,7 @@ async def fetch_with_safe_redirects(
     for _ in range(max_redirects + 1):
         if not is_public_https_url(current_url):
             return None
-        async with session.get(current_url, params=current_params, allow_redirects=False) as response:
+        async with session.get(current_url, params=current_params, headers=headers, allow_redirects=False) as response:
             if response.status == 429:
                 raise RateLimitError(rate_limit_message)
             if response.status in REDIRECT_STATUSES:

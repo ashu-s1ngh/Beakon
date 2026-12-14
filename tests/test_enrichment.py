@@ -196,3 +196,32 @@ def test_llm_research_model_falls_back_to_triage_model(monkeypatch):
     )
     assert res is not None and res.answer == "personalized ok"
     assert called_models == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+
+def test_show_hn_with_arxiv_url_resolves_real_company_from_raw_context(client, monkeypatch):
+    lead_resp = client.post(
+        "/leads/",
+        json={
+            "title": "Show HN: Training a model to identify AI web content",
+            "url": "https://news.ycombinator.com/item?id=99999",
+            "source": "manual",
+            "website_url": "https://arxiv.org/abs/2609.15369",
+            "raw_context": "Hey HN! We are Vincent and Jochen from Sitefire (https://sitefire.ai).",
+        },
+    )
+    assert lead_resp.status_code == 200
+    lead_id = lead_resp.json()["id"]
+
+    async def fake_fetch(session, url, **kwargs):
+        assert "arxiv.org" not in url, "Must never scrape arxiv.org as company website"
+        if "dns.google" in url:
+            return json.dumps({"Status": 0, "Answer": [{"type": 15, "data": "10 mx.sitefire.ai."}]}).encode()
+        if url.rstrip("/") == "https://sitefire.ai":
+            return b"<html><body><h1>Sitefire</h1><p>Email jochen@sitefire.ai</p></body></html>"
+        return None
+
+    monkeypatch.setattr("app.services.enrichment.fetch_with_safe_redirects", fake_fetch)
+    resp = client.post(f"/leads/{lead_id}/research")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["lead"]["website_url"] == "https://sitefire.ai"
+    assert data["lead"]["contact_email"] == "jochen@sitefire.ai"

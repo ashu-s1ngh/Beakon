@@ -109,6 +109,10 @@ def _sync_schema(sync_conn) -> None:
         for col_name, col_type in NEW_LEAD_COLUMNS:
             if col_name not in existing:
                 sync_conn.execute(text(f"ALTER TABLE leads ADD COLUMN {col_name} {col_type}"))
+    if inspector.has_table("radar_configs"):
+        radar_cols = {col["name"] for col in inspector.get_columns("radar_configs")}
+        if "agency_mode" not in radar_cols:
+            sync_conn.execute(text("ALTER TABLE radar_configs ADD COLUMN agency_mode VARCHAR(32) NOT NULL DEFAULT 'video_creative'"))
 
 
 async def init_database() -> None:

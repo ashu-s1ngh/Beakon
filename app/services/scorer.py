@@ -1,3 +1,5 @@
+import re
+
 INTENT_PHRASES: tuple[str, ...] = (
     "looking for",
     "need help",
@@ -9,26 +11,58 @@ INTENT_PHRASES: tuple[str, ...] = (
     "hiring",
 )
 
+JOB_SEEKER_PHRASES: tuple[str, ...] = (
+    "looking for a job",
+    "looking for work",
+    "looking for freelance",
+    "freelance gig",
+    "open to work",
+    "for hire",
+    "hire me",
+    "seeking a role",
+    "my resume",
+    "my portfolio",
+)
+
+FUNDING_TERMS: tuple[str, ...] = ("raised", "seed round", "series a", "series b", "funding")
+
+
+def _has_boundary_term(term: str, text: str) -> bool:
+    if not term or not text:
+        return False
+    pattern = rf"(?<![a-z0-9]){re.escape(term.lower())}(?![a-z0-9])"
+    return bool(re.search(pattern, text.lower()))
+
+
+def is_job_seeker_signal(title: str, raw_context: str | None = None) -> bool:
+    """Detect job seekers / freelancers pitching themselves rather than B2B buyers."""
+    combined = f"{title or ''} {raw_context or ''}".lower()
+    return any(_has_boundary_term(phrase, combined) for phrase in JOB_SEEKER_PHRASES)
+
 
 def detect_intent_cues(title: str, source: str, tech_stack: list[str]) -> list[str]:
-    """Detect buying-intent cues from a lead's title, source, and tags."""
-    text = f"{title} {source} {' '.join(tech_stack)}".lower()
+    """Detect buying-intent cues from a lead's title, source, and tags using word boundaries."""
+    title_lower = (title or "").lower()
+    source_lower = (source or "").lower()
     tags_lower = {t.lower() for t in tech_stack}
     cues: list[str] = []
 
-    if "product_hunt" in tags_lower or "launch" in tags_lower or "show_hn" in tags_lower or "show hn" in text:
+    if is_job_seeker_signal(title):
+        return cues
+
+    if "product_hunt" in tags_lower or "launch" in tags_lower or "show_hn" in tags_lower or "show hn" in title_lower:
         cues.append("Launch signal")
-    if "vc_funding" in tags_lower or "funded" in tags_lower or any(
-        word in text for word in ("raised", "seed round", "series a", "series b", "funding")
+    if any(_has_boundary_term(term, title_lower) for term in FUNDING_TERMS) or (
+        "vc_funding" in tags_lower and _has_boundary_term("raises", title_lower)
     ):
         cues.append("Funding signal")
     if any(tag in tags_lower for tag in ("needs_demo", "no_video", "cadence_drop")):
         cues.append("Demo/content gap")
-    if any(tag in tags_lower for tag in ("hiring", "greenhouse", "retainer_fit")) or "greenhouse" in source.lower():
+    if any(tag in tags_lower for tag in ("hiring", "greenhouse")) or "greenhouse" in source_lower:
         cues.append("Hiring/growth signal")
 
     for phrase in INTENT_PHRASES:
-        if phrase in title.lower():
+        if _has_boundary_term(phrase, title_lower):
             cues.append(f"Intent phrase: {phrase}")
             break
 
@@ -49,7 +83,6 @@ class ProgressionEngine:
             "django": 3,
             "flask": 3,
             "jwt": 3,
-            # Retainer-ready agency & launch signals
             "product_hunt": 5,
             "vc_funding": 5,
             "funded": 5,

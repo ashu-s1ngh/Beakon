@@ -147,7 +147,11 @@
             pinned: ['In outreach', 'Replied', 'Booked', 'Won'].includes(status),
             contactName: author || company,
             contactEmail: row.contact_email || null,
+            contactEmails: Array.isArray(parsedEnrichment?.contact_emails) ? parsedEnrichment.contact_emails : (prev?.contactEmails || []),
             contactSocialUrl: row.contact_social_url ? safeUrl(row.contact_social_url) : null,
+            socials: Array.isArray(parsedEnrichment?.socials) ? parsedEnrichment.socials : (prev?.socials || []),
+            founderName: parsedEnrichment?.founder_name || prev?.founderName || null,
+            founderRole: parsedEnrichment?.founder_role || prev?.founderRole || null,
             emailSource: row.email_source || null,
             mxVerified: Boolean(row.mx_verified),
             techStack: stack,
@@ -285,7 +289,8 @@
                 <article class="kpi-card"><p class="kpi-label">Booked</p><div class="kpi-bottom"><p class="kpi-value">${bookedCount}</p><span class="kpi-meta">Total booked</span></div></article>
             `;
         } else {
-            $('queue-eyebrow').textContent = 'DISCOVER · QUALIFY · CONNECT';
+            const modeBadge = currentAgencyMode === 'ai_software' ? '🤖 AI & SOFTWARE' : '🎬 VIDEO & CREATIVE';
+            $('queue-eyebrow').textContent = `DISCOVER · QUALIFY · CONNECT · ${modeBadge}`;
             $('queue-title').textContent = 'Lead queue';
             $('queue-subtitle').textContent = 'Live opportunities loaded from your FastAPI database.';
             $('queue-primary-cta').textContent = '↻ Discover leads';
@@ -463,21 +468,53 @@
             </div>
         `;
 
-        $('dossier-contact-name').textContent = lead.contactName;
-        $('dossier-contact-role').textContent = lead.companyName && lead.companyName !== lead.contactName
-            ? `${lead.companyName} · ${lead.source}`
-            : `Source: ${lead.source}`;
+        $('dossier-contact-name').textContent = lead.founderName || lead.contactName;
+        $('dossier-contact-role').textContent = lead.founderName
+            ? `${lead.founderRole || 'Decision maker'} · ${lead.companyName || lead.source}`
+            : (lead.companyName && lead.companyName !== lead.contactName ? `${lead.companyName} · ${lead.source}` : `Source: ${lead.source}`);
 
         const sourceTag = lead.emailSource ? ` · via ${escapeHtml(lead.emailSource)}` : '';
+        const altEmails = (lead.contactEmails || []).filter((item) => item?.email);
+        const altEmailHtml = altEmails.length > 1
+            ? `<div class="mt-2 flex flex-wrap gap-1.5">${altEmails.map((item) => {
+                const active = item.email === lead.contactEmail;
+                return `<button type="button" class="pill ${active ? 'pill-green' : 'pill-neutral'}" data-select-email="${escapeHtml(item.email)}" title="${escapeHtml(item.category || 'contact')} · ${escapeHtml(item.source || '')}">${escapeHtml(item.email)}</button>`;
+            }).join('')}</div>`
+            : '';
+
         $('dossier-email-status').innerHTML = lead.contactEmail
-            ? `<span class="pill pill-green">${lead.mxVerified ? '✓ Domain accepts email (MX)' : 'Public email found'}${sourceTag}</span><p class="mt-2 text-sm font-medium text-slate-800">${escapeHtml(lead.contactEmail)}</p>`
+            ? `<span class="pill pill-green">${lead.mxVerified ? '✓ Domain accepts email (MX)' : 'Public email found'}${sourceTag}</span><p class="mt-2 text-sm font-medium text-slate-800">${escapeHtml(lead.contactEmail)}</p>${altEmailHtml}`
             : `<span class="pill pill-neutral">${lead.mxVerified ? 'Domain accepts email (MX) · No public email' : 'No email extracted yet'}</span>`;
+
+        document.querySelectorAll('[data-select-email]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const chosen = btn.dataset.selectEmail;
+                if (!chosen || chosen === lead.contactEmail) return;
+                lead.contactEmail = chosen;
+                renderDossier();
+                try {
+                    await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ contact_email: chosen }),
+                        signal: AbortSignal.timeout(5000),
+                    });
+                    showToast(`Selected ${chosen}`);
+                } catch {
+                    showToast(`Switched to ${chosen} locally.`);
+                }
+            });
+        });
 
         const socialEl = $('dossier-social-status');
         if (socialEl) {
-            socialEl.innerHTML = lead.contactSocialUrl && lead.contactSocialUrl !== '#'
-                ? `<a href="${escapeHtml(safeUrl(lead.contactSocialUrl))}" target="_blank" rel="noopener noreferrer" class="pill pill-violet">DM profile: ${escapeHtml(hostLabel(lead.contactSocialUrl))} ↗</a>`
-                : '';
+            const socialsList = Array.isArray(lead.socials) && lead.socials.length
+                ? lead.socials
+                : (lead.contactSocialUrl && lead.contactSocialUrl !== '#' ? [{ platform: hostLabel(lead.contactSocialUrl), url: lead.contactSocialUrl }] : []);
+            socialEl.innerHTML = socialsList
+                .filter((s) => s?.url && safeUrl(s.url) !== '#')
+                .map((s) => `<a href="${escapeHtml(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer" class="pill pill-violet mr-1.5 mb-1.5">${escapeHtml(String(s.platform || 'Social').toUpperCase())} ↗</a>`)
+                .join('');
         }
 
         updatePitchBox(lead);
@@ -796,11 +833,69 @@
             .map((btn) => btn.dataset.sourceToggle);
     }
 
+    const AGENCY_MODE_PRESETS = {
+        video_creative: {
+            label: 'Video & Creative Agency',
+            industry: 'B2B SaaS, AI tools, Developer tools',
+            company_size: '2-50 employees',
+            offer: 'Product videos, launch trailers & creative strategy',
+            target_location: 'United States, Europe, India',
+            enabled_sources: ['product_hunt', 'vc_funding', 'show_hn', 'reddit', 'youtube'],
+            weight_gap: 40,
+            weight_recency: 30,
+            weight_fit: 20,
+            weight_contact: 10,
+        },
+        ai_software: {
+            label: 'AI & Software Agency',
+            industry: 'AI agents, SaaS, Fintech, Healthcare, E-commerce',
+            company_size: '5-200 employees',
+            offer: 'Custom AI agents, LLM automation & full-stack software',
+            target_location: 'United States, Europe, India',
+            enabled_sources: ['show_hn', 'vc_funding', 'reddit', 'product_hunt', 'github'],
+            weight_gap: 35,
+            weight_recency: 25,
+            weight_fit: 25,
+            weight_contact: 15,
+        },
+    };
+
+    let currentAgencyMode = 'video_creative';
+
+    function renderAgencyModeButtons(mode) {
+        currentAgencyMode = AGENCY_MODE_PRESETS[mode] ? mode : 'video_creative';
+        document.querySelectorAll('[data-agency-mode]').forEach((btn) => {
+            const active = btn.dataset.agencyMode === currentAgencyMode;
+            btn.setAttribute('aria-pressed', String(active));
+            btn.className = active ? 'btn-primary' : 'btn-secondary';
+        });
+    }
+
+    function applyAgencyModePreset(mode) {
+        const preset = AGENCY_MODE_PRESETS[mode];
+        if (!preset) return;
+        renderAgencyModeButtons(mode);
+        if ($('icp-industry')) $('icp-industry').value = preset.industry;
+        if ($('icp-size')) $('icp-size').value = preset.company_size;
+        if ($('icp-offer')) $('icp-offer').value = preset.offer;
+        if ($('icp-location')) $('icp-location').value = preset.target_location;
+        if ($('weight-gap')) { $('weight-gap').value = preset.weight_gap; $('weight-gap-val').textContent = `${preset.weight_gap}%`; }
+        if ($('weight-recency')) { $('weight-recency').value = preset.weight_recency; $('weight-recency-val').textContent = `${preset.weight_recency}%`; }
+        if ($('weight-fit')) { $('weight-fit').value = preset.weight_fit; $('weight-fit-val').textContent = `${preset.weight_fit}%`; }
+        if ($('weight-contact')) { $('weight-contact').value = preset.weight_contact; $('weight-contact-val').textContent = `${preset.weight_contact}%`; }
+        const enabled = new Set(preset.enabled_sources);
+        document.querySelectorAll('[data-source-toggle]').forEach((btn) => {
+            btn.setAttribute('aria-checked', String(enabled.has(btn.dataset.sourceToggle)));
+        });
+        showToast(`Switched to ${preset.label} preset. Click Save or Run discovery.`);
+    }
+
     async function loadRadarConfig() {
         try {
             const resp = await fetch(`${API_BASE}/leads/radar`, { signal: AbortSignal.timeout(5000) });
             if (!resp.ok) return;
             const cfg = await resp.json();
+            renderAgencyModeButtons(cfg.agency_mode || 'video_creative');
             if ($('icp-industry')) $('icp-industry').value = cfg.industry || '';
             if ($('icp-size')) $('icp-size').value = cfg.company_size || '';
             if ($('icp-offer')) $('icp-offer').value = cfg.offer || '';
@@ -821,6 +916,7 @@
 
     async function saveRadarConfig() {
         const payload = {
+            agency_mode: currentAgencyMode,
             industry: ($('icp-industry')?.value || '').trim() || 'B2B SaaS',
             company_size: ($('icp-size')?.value || '').trim() || '2-50 employees',
             offer: ($('icp-offer')?.value || '').trim() || 'Product videos & creative strategy',
@@ -1034,6 +1130,9 @@
         });
     });
 
+    document.querySelectorAll('[data-agency-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => applyAgencyModePreset(btn.dataset.agencyMode));
+    });
     $('save-radar-btn')?.addEventListener('click', saveRadarConfig);
     $('run-discovery-btn')?.addEventListener('click', triggerDiscovery);
 
@@ -1168,6 +1267,10 @@
             const mapped = mapBackendLead(data.lead, idx !== -1 ? state.leads[idx] : lead);
             mapped.companySummary = data.company_summary || mapped.companySummary;
             mapped.detectedGaps = Array.isArray(data.detected_gaps) ? data.detected_gaps : mapped.detectedGaps;
+            if (Array.isArray(data.contact_emails)) mapped.contactEmails = data.contact_emails;
+            if (Array.isArray(data.socials)) mapped.socials = data.socials;
+            if (data.founder_name) mapped.founderName = data.founder_name;
+            if (data.founder_role) mapped.founderRole = data.founder_role;
             mapped.pagesChecked = Array.isArray(data.pages_checked) ? data.pages_checked : mapped.pagesChecked;
             mapped.dossierLoaded = true;
             mapped.dossierCached = Boolean(data.cached);

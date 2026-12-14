@@ -3,13 +3,40 @@ import re
 from typing import Iterable
 
 from app.db.models import Lead, RadarConfig
-from app.services.scorer import ProgressionEngine, detect_intent_cues
+from app.services.scorer import ProgressionEngine, detect_intent_cues, is_job_seeker_signal
 
 LOCATION_SYNONYMS: dict[str, tuple[str, ...]] = {
     "india": ("india", "indian", "bengaluru", "bangalore", "mumbai", "delhi", "gurgaon", "gurugram", "hyderabad", "pune", "chennai", "noida", ".in"),
     "us": ("united states", "usa", "san francisco", "new york", "austin", "yc"),
     "united states": ("united states", "usa", "san francisco", "new york", "austin"),
     "europe": ("europe", "uk", "london", "berlin", "paris", "amsterdam", "eu"),
+}
+
+AGENCY_MODE_PRESETS: dict[str, dict] = {
+    "video_creative": {
+        "label": "Video & Creative Agency",
+        "industry": "B2B SaaS, AI tools, Developer tools",
+        "company_size": "2-50 employees",
+        "offer": "Product videos, launch trailers & creative strategy",
+        "target_location": "United States, Europe, India",
+        "enabled_sources": ["product_hunt", "vc_funding", "show_hn", "reddit", "youtube"],
+        "weight_gap": 40,
+        "weight_recency": 30,
+        "weight_fit": 20,
+        "weight_contact": 10,
+    },
+    "ai_software": {
+        "label": "AI & Software Agency",
+        "industry": "AI agents, SaaS, Fintech, Healthcare, E-commerce",
+        "company_size": "5-200 employees",
+        "offer": "Custom AI agents, LLM automation & full-stack software",
+        "target_location": "United States, Europe, India",
+        "enabled_sources": ["show_hn", "vc_funding", "reddit", "product_hunt", "github"],
+        "weight_gap": 35,
+        "weight_recency": 25,
+        "weight_fit": 25,
+        "weight_contact": 15,
+    },
 }
 
 SAFE_KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#-]{0,49}$")
@@ -23,6 +50,15 @@ def _split_terms(raw: str) -> list[str]:
 def _extract_offer_terms(offer: str) -> list[str]:
     words = re.findall(r"[a-z0-9]{3,}", (offer or "").lower())
     return [word for word in words if word not in OFFER_STOPWORDS]
+
+
+def _term_matches(term: str, haystack: str) -> bool:
+    if not term or not haystack:
+        return False
+    if term.startswith("."):
+        return bool(re.search(rf"{re.escape(term)}(?![a-z0-9])", haystack))
+    pattern = rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])"
+    return bool(re.search(pattern, haystack))
 
 
 def build_radar_search_keywords(config: RadarConfig | None, max_keywords: int = 3) -> list[str]:
@@ -90,12 +126,16 @@ def calculate_radar_score(
         lead.title or "",
         lead.author or "",
         lead.url or "",
+        lead.raw_context or "",
         " ".join(lead.tech_stack or []),
     ]).lower()
 
     reasons: list[str] = []
 
-    # 1. Gap / Buying-Intent sub-score (0.0 - 1.0)
+    job_seeker = is_job_seeker_signal(lead.title or "", lead.raw_context)
+    if job_seeker:
+        reasons.append("Filtered: job seeker / non-buyer")
+
     cues = detect_intent_cues(lead.title or "", lead.source or "", list(lead.tech_stack or []))
     skill_signal = engine.max_skill_signal(list(lead.tech_stack or []))
     if cues:
@@ -106,35 +146,31 @@ def calculate_radar_score(
     else:
         gap_score = 0.15
 
-    # 2. Recency sub-score (0.0 - 1.0)
     recency_score, recency_reason = _recency_subscore(lead.created_at, current_time)
     if recency_reason:
         reasons.append(recency_reason)
 
-    # 3. ICP Fit sub-score (0.0 - 1.0)
     fit_score = 0.0
-    matched_ind = [t for t in ind_terms if t in haystack]
+    matched_ind = [t for t in ind_terms if _term_matches(t, haystack)]
     if matched_ind:
         fit_score += 0.5
         reasons.append(f"Industry match: {matched_ind[0]}")
 
-    matched_loc = [t for t in expanded_loc if t in haystack]
+    matched_loc = [t for t in expanded_loc if _term_matches(t, haystack)]
     if matched_loc:
         fit_score += 0.35
         reasons.append(f"Location match: {matched_loc[0]}")
 
-    matched_offer = [t for t in offer_terms if t in haystack]
+    matched_offer = [t for t in offer_terms if _term_matches(t, haystack)]
     if matched_offer:
         fit_score += 0.25
         reasons.append(f"Offer match: {matched_offer[0]}")
     fit_score = min(1.0, fit_score)
 
-    # 4. Contactability sub-score (0.0 - 1.0)
     contact_score, contact_reason = _contact_subscore(lead)
     if contact_reason:
         reasons.append(contact_reason)
 
-    # Normalize slider weights safely (clamp 0..100, guard against zero sum)
     w_gap = max(0, min(100, config.weight_gap))
     w_rec = max(0, min(100, config.weight_recency))
     w_fit = max(0, min(100, config.weight_fit))
@@ -152,6 +188,12 @@ def calculate_radar_score(
         ) / total_weight
 
     score_100 = min(100, max(0, round(weighted * 100)))
+
+    if job_seeker:
+        score_100 = min(score_100, 20)
+    elif fit_score == 0.0:
+        score_100 = min(score_100, 35)
+
     reasons.insert(0, f"Radar score: {score_100}/100")
 
     existing = [r for r in (lead.score_rationale or []) if not r.startswith("Radar score:")]
@@ -159,19 +201,17 @@ def calculate_radar_score(
     return score_100, combined[:8]
 
 
-def apply_radar_scoring(leads: Iterable[Lead], config: RadarConfig | None, engine: ProgressionEngine) -> None:
-    """Score and annotate leads using all 4 Radar sliders and buying-intent cues."""
-    if config is None:
-        return
-
-    now = datetime.now(timezone.utc)
+def apply_radar_scoring(
+    leads: Iterable[Lead],
+    config: RadarConfig,
+    engine: ProgressionEngine | None = None,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Mutate `comfort_score` (1-5), `confidence_tier`, and `score_rationale` on each lead."""
+    scoring_engine = engine or ProgressionEngine()
     for lead in leads:
-        score_100, rationale = calculate_radar_score(lead, config, engine, now=now)
-        lead.comfort_score = min(5, max(0, round(score_100 / 20)))
-        if score_100 >= 70:
-            lead.confidence_tier = "high_fit"
-        elif score_100 >= 40:
-            lead.confidence_tier = "medium_fit"
-        else:
-            lead.confidence_tier = "low_fit"
+        score_100, rationale = calculate_radar_score(lead, config, scoring_engine, now=now)
+        lead.comfort_score = max(1, min(5, round(score_100 / 20)))
+        lead.confidence_tier = "high_fit" if score_100 >= 75 else ("medium_fit" if score_100 >= 45 else "low_fit")
         lead.score_rationale = rationale
