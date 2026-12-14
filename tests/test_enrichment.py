@@ -42,6 +42,7 @@ def test_research_lead_rejects_private_url(client, monkeypatch):
     resp = client.post(f"/leads/{lead_id}/research")
     assert resp.status_code == 400
 
+
 def test_research_lead_falls_back_to_jina_reader_for_thin_spa(client, monkeypatch):
     lead_resp = client.post(
         "/leads/",
@@ -65,3 +66,133 @@ def test_research_lead_falls_back_to_jina_reader_for_thin_spa(client, monkeypatc
     data = resp.json()
     assert data["lead"]["contact_email"] == "hello@spa.example.com"
     assert "SPA Startup builds AI product demo videos" in data["company_summary"]
+
+
+def test_step_c_uses_jina_search_and_falls_back_to_duckduckgo_lite(client, monkeypatch):
+    monkeypatch.setattr("app.services.enrichment._last_web_search_at", 0.0)
+    lead_resp = client.post(
+        "/leads/",
+        json={
+            "title": "LaunchStory raises seed round",
+            "url": "https://techcrunch.com/2026/01/01/launchstory-seed",
+            "source": "manual",
+            "author": "LaunchStory",
+        },
+    )
+    assert lead_resp.status_code == 200
+    lead_id = lead_resp.json()["id"]
+
+    async def fake_fetch_jina(session, url, **kwargs):
+        if "s.jina.ai/" in url:
+            return b"[1] Title: LaunchStory\nURL Source: https://launchstory.io/about\n"
+        if "dns.google" in url:
+            return json.dumps({"Status": 0, "Answer": [{"type": 15, "data": "10 mx.launchstory.io."}]}).encode()
+        if url == "https://launchstory.io":
+            return b"<html><body><h1>LaunchStory</h1><p>Contact hi@launchstory.io</p></body></html>"
+        return None
+
+    monkeypatch.setattr("app.services.enrichment.fetch_with_safe_redirects", fake_fetch_jina)
+    resp = client.post(f"/leads/{lead_id}/research")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["lead"]["website_url"] == "https://launchstory.io"
+    assert data["lead"]["contact_email"] == "hi@launchstory.io"
+
+    # Now verify DuckDuckGo Lite fallback when Jina Search returns None
+    monkeypatch.setattr("app.services.enrichment._last_web_search_at", 0.0)
+    lead_resp_2 = client.post(
+        "/leads/",
+        json={
+            "title": "ClipFlow launches v2",
+            "url": "https://www.producthunt.com/posts/clipflow",
+            "source": "manual",
+            "author": "ClipFlow",
+        },
+    )
+    assert lead_resp_2.status_code == 200
+    lead_id_2 = lead_resp_2.json()["id"]
+
+    async def fake_fetch_ddg(session, url, **kwargs):
+        if "s.jina.ai/" in url:
+            return None
+        if "lite.duckduckgo.com/lite/" in url:
+            return b'<a href="https://lite.duckduckgo.com/l/?uddg=https%3A%2F%2Fclipflow.ai%2Fpricing">ClipFlow</a>'
+        if "dns.google" in url:
+            return json.dumps({"Status": 0, "Answer": [{"type": 15, "data": "10 mx.clipflow.ai."}]}).encode()
+        if url == "https://clipflow.ai":
+            return b"<html><body><h1>ClipFlow</h1><p>Reach team@clipflow.ai</p></body></html>"
+        return None
+
+    monkeypatch.setattr("app.services.enrichment.fetch_with_safe_redirects", fake_fetch_ddg)
+    resp_2 = client.post(f"/leads/{lead_id_2}/research")
+    assert resp_2.status_code == 200
+    data_2 = resp_2.json()
+    assert data_2["lead"]["website_url"] == "https://clipflow.ai"
+    assert data_2["lead"]["contact_email"] == "team@clipflow.ai"
+
+def test_regenerate_pitch_updates_only_pitch_without_rescrape(client, monkeypatch):
+    lead_resp = client.post(
+        "/leads/",
+        json={"title": "Acme AI Launch", "url": "https://acme.example.com", "source": "manual"},
+    )
+    assert lead_resp.status_code == 200
+    lead_id = lead_resp.json()["id"]
+
+    patch_resp = client.patch(
+        f"/leads/{lead_id}",
+        json={"outreach_pitch": "Old pitch text"},
+    )
+    assert patch_resp.status_code == 200
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("fetch_with_safe_redirects must not be called on regenerate-pitch")
+
+    monkeypatch.setattr("app.services.enrichment.fetch_with_safe_redirects", fail_if_called)
+
+    async def fake_llm(prompt, schema, **kwargs):
+        return schema(outreach_pitch="Fresh hook: saw Acme AI launch and noticed no hero video on the landing page.")
+
+    monkeypatch.setattr("app.services.enrichment.generate_structured_json", fake_llm)
+
+    resp = client.post(
+        f"/leads/{lead_id}/regenerate-pitch",
+        json={"previous_pitch": "Old pitch text"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["outreach_pitch"].startswith("Fresh hook:")
+    saved_enrichment = json.loads(data["lead"]["enrichment_json"])
+    assert saved_enrichment["outreach_pitch"] == data["outreach_pitch"]
+
+def test_llm_research_model_falls_back_to_triage_model(monkeypatch):
+    import asyncio
+    from pydantic import BaseModel
+    from app.core.config import settings
+    from app.services import llm
+
+    class DemoSchema(BaseModel):
+        answer: str
+
+    called_models = []
+
+    async def fake_call_gemini(*, model, **kwargs):
+        called_models.append(model)
+        if model == "gemini-3.8-flash":
+            return None
+        return DemoSchema(answer="personalized ok")
+
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "fake-key")
+    monkeypatch.setattr(settings, "GEMINI_RESEARCH_MODEL", "gemini-3.8-flash")
+    monkeypatch.setattr(settings, "GEMINI_TRIAGE_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(llm, "_call_gemini", fake_call_gemini)
+
+    res = asyncio.run(
+        llm.generate_structured_json(
+            "hello",
+            DemoSchema,
+            system_instruction="test",
+            use_research_model=True,
+        )
+    )
+    assert res is not None and res.answer == "personalized ok"
+    assert called_models == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]

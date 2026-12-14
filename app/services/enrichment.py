@@ -1,13 +1,13 @@
 import json
 import re
-from urllib.parse import parse_qs, unquote, urljoin, urlparse, urlsplit
+import time
+from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse, urlsplit
 
 import aiohttp
 from pydantic import BaseModel, Field
 
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, RadarConfig
-import time
 from app.services.llm import generate_structured_json
 from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirects, strip_html
 
@@ -35,6 +35,9 @@ EXCLUDED_DOMAINS = frozenset({
     "producthunt.com",
     "www.producthunt.com",
     "techcrunch.com",
+    "www.techcrunch.com",
+    "ycombinator.com",
+    "www.ycombinator.com",
     "twitter.com",
     "x.com",
     "linkedin.com",
@@ -43,12 +46,31 @@ EXCLUDED_DOMAINS = frozenset({
     "www.youtube.com",
     "medium.com",
     "substack.com",
+    "s.jina.ai",
+    "r.jina.ai",
+    "jina.ai",
+    "duckduckgo.com",
+    "html.duckduckgo.com",
+    "lite.duckduckgo.com",
+    "google.com",
+    "www.google.com",
+    "bing.com",
+    "www.bing.com",
+    "w3.org",
+    "www.w3.org",
+    "schema.org",
 })
 
 IGNORED_EMAIL_DOMAINS = frozenset({"example.com", "example.org", "sentry.io", "wixpress.com", "schema.org"})
 IGNORED_EMAIL_PREFIXES = ("noreply@", "no-reply@", "donotreply@", "support@wix", "privacy@")
 ASSET_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
 PREFERRED_PREFIXES = ("founder", "hello", "hi", "contact", "team", "sales", "growth", "ceo")
+
+
+class PitchDraft(BaseModel):
+    outreach_pitch: str = Field(
+        description="Under 55 words. Fresh, peer-to-peer cold email/DM referencing their signal and a concrete gap."
+    )
 
 
 class DossierAudit(BaseModel):
@@ -65,7 +87,10 @@ def _is_candidate_company_url(url: str | None) -> bool:
     if not url or not is_public_https_url(url):
         return False
     host = (urlparse(url).hostname or "").lower()
-    return bool(host) and host not in EXCLUDED_DOMAINS
+    if not host or host in EXCLUDED_DOMAINS:
+        return False
+    path = (urlparse(url).path or "").lower()
+    return not any(path.endswith(ext) for ext in ASSET_EXTENSIONS)
 
 
 def _normalize_root(url: str) -> str:
@@ -227,6 +252,18 @@ async def _step_b_resolve_from_author(
     return website, email, social
 
 
+def _extract_first_search_candidate(text: str) -> str | None:
+    for encoded in re.findall(r"uddg=([^&\"']+)", text):
+        candidate = unquote(encoded).rstrip(".,;)")
+        if _is_candidate_company_url(candidate):
+            return _normalize_root(candidate)
+    for match in URL_RE.findall(text):
+        candidate = match.rstrip(".,;)")
+        if _is_candidate_company_url(candidate):
+            return _normalize_root(candidate)
+    return None
+
+
 async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead) -> str | None:
     global _last_web_search_at
     now_mono = time.monotonic()
@@ -236,21 +273,37 @@ async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead)
 
     query_target = lead.company_name or f"{lead.author} {lead.title[:60]}"
     query = f"{query_target} official website"
+
+    # Primary: Jina Search (clean Markdown results, bypasses DuckDuckGo bot challenges)
     try:
-        async with session.post(
-            "https://html.duckduckgo.com/html/",
-            data={"q": query},
-            allow_redirects=False,
-        ) as resp:
-            if resp.status != 200:
-                return None
-            html_text = await resp.text(errors="ignore")
-            for encoded in re.findall(r"uddg=([^&\"']+)", html_text):
-                candidate = unquote(encoded)
-                if _is_candidate_company_url(candidate):
-                    return _normalize_root(candidate)
+        jina_search_prefix = "https://" + "s.jina.ai/"
+        raw = await fetch_with_safe_redirects(
+            session,
+            f"{jina_search_prefix}{quote_plus(query)}",
+            rate_limit_message="Jina Search rate limit reached",
+        )
+        if raw:
+            candidate = _extract_first_search_candidate(raw.decode("utf-8", errors="ignore"))
+            if candidate:
+                return candidate
     except Exception:
         pass
+
+    # Fallback: DuckDuckGo Lite GET via safe redirects
+    try:
+        raw = await fetch_with_safe_redirects(
+            session,
+            "https://lite.duckduckgo.com/lite/",
+            params={"q": query},
+            rate_limit_message="DuckDuckGo search rate limit reached",
+        )
+        if raw:
+            candidate = _extract_first_search_candidate(raw.decode("utf-8", errors="ignore"))
+            if candidate:
+                return candidate
+    except Exception:
+        pass
+
     return None
 
 
@@ -332,6 +385,8 @@ async def research_lead_website(
                         pass
 
                 if not html and not cleaned_page:
+                    if page_url == root:
+                        break
                     continue
 
                 pages_checked.append(page_url)
@@ -424,3 +479,63 @@ async def research_lead_website(
         "pages_checked": pages_checked,
         "cached": False,
     }
+
+async def regenerate_outreach_pitch(
+    lead: Lead,
+    radar_config: RadarConfig | None = None,
+    *,
+    previous_pitch: str | None = None,
+) -> str:
+    """Regenerate only the outreach pitch from cached dossier context without re-scraping."""
+    cached: dict = {}
+    if lead.enrichment_json:
+        try:
+            loaded = json.loads(lead.enrichment_json)
+            if isinstance(loaded, dict):
+                cached = loaded
+        except Exception:
+            cached = {}
+
+    summary = str(cached.get("company_summary") or lead.raw_context or lead.title)
+    gaps = cached.get("detected_gaps") or []
+    gaps_text = "; ".join(str(g) for g in gaps[:4]) if isinstance(gaps, list) and gaps else "N/A"
+    offer_text = radar_config.offer if radar_config else "Product videos & creative strategy"
+    prev = (previous_pitch or cached.get("outreach_pitch") or "").strip()
+
+    draft = await generate_structured_json(
+        prompt=(
+            f"Company: {lead.company_name or lead.author or 'Founder'}\n"
+            f"Signal ({lead.source}): {lead.title}\n"
+            f"Context: {lead.raw_context or 'N/A'}\n"
+            f"Website: {lead.website_url or 'Not found'}\n"
+            f"Summary: {summary}\n"
+            f"Detected Gaps: {gaps_text}\n"
+            f"Our Offer: {offer_text}\n"
+            f"Previous Pitch (write a distinctly different angle/hook): {prev or 'None'}"
+        ),
+        schema=PitchDraft,
+        system_instruction=(
+            "You are a sharp B2B agency strategist. Write a personalized, natural, peer-to-peer "
+            "outreach pitch strictly under 55 words tailored to what the company actually builds. "
+            "Translate any detected gaps into natural observations and NEVER repeat raw audit labels "
+            "like 'No hero product video detected' verbatim. Use a fresh opening hook."
+        ),
+        use_research_model=True,
+    )
+    if draft and draft.outreach_pitch.strip():
+        return draft.outreach_pitch.strip()
+
+    raw_gap = str(gaps[0]).lower() if isinstance(gaps, list) and gaps else ""
+    if "video" in raw_gap:
+        gap_hint = "adding a short hero product video to show how it works in seconds"
+    elif "changelog" in raw_gap:
+        gap_hint = "turning product updates into quick launch clips"
+    elif "unreachable" in raw_gap or "unresolved" in raw_gap:
+        gap_hint = "sharpening how you showcase the product on launch"
+    else:
+        gap_hint = "sharpening your product messaging and demo flow"
+    target = lead.company_name or lead.title[:45]
+    return (
+        f"Hi {lead.author or 'there'}, saw {target} on {lead.source} - "
+        f"had a quick idea for {gap_hint} if you're open to a 30-second look."
+    )

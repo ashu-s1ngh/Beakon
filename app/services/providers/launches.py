@@ -1,4 +1,6 @@
 import logging
+import re
+from urllib.parse import urlparse
 
 import aiohttp
 from pydantic import ValidationError
@@ -23,6 +25,57 @@ VC_FUNDING_FEEDS = (
     "https://techcrunch.com/category/venture/feed/",
     "https://www.ycombinator.com/blog/rss/",
 )
+
+HREF_RE = re.compile(r'href=["\'](https://[^"\']+)["\']', re.IGNORECASE)
+URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
+EXCLUDED_WEBSITE_HOSTS = frozenset({
+    "producthunt.com",
+    "www.producthunt.com",
+    "ph-files.imgix.net",
+    "techcrunch.com",
+    "www.techcrunch.com",
+    "ycombinator.com",
+    "www.ycombinator.com",
+    "news.ycombinator.com",
+    "twitter.com",
+    "x.com",
+    "linkedin.com",
+    "www.linkedin.com",
+    "facebook.com",
+    "www.facebook.com",
+    "instagram.com",
+    "www.instagram.com",
+    "youtube.com",
+    "www.youtube.com",
+    "youtu.be",
+    "github.com",
+    "www.github.com",
+    "w3.org",
+    "www.w3.org",
+    "schema.org",
+    "gravatar.com",
+    "secure.gravatar.com",
+    "wp.com",
+})
+ASSET_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js", ".xml", ".rss")
+
+
+def _extract_website_url(raw_summary: str) -> str | None:
+    if not raw_summary:
+        return None
+    candidates = HREF_RE.findall(raw_summary) + URL_RE.findall(raw_summary)
+    for raw in candidates:
+        candidate = raw.strip().rstrip(".,;)")
+        if not is_public_https_url(candidate):
+            continue
+        parsed = urlparse(candidate)
+        host = (parsed.hostname or "").lower()
+        if not host or host in EXCLUDED_WEBSITE_HOSTS:
+            continue
+        if any((parsed.path or "").lower().endswith(ext) for ext in ASSET_EXTENSIONS):
+            continue
+        return candidate
+    return None
 
 
 async def _fetch_rss_items(
@@ -82,6 +135,7 @@ async def _fetch_rss_items(
                     or item.findtext(f"{ATOM_NS}content")
                     or ""
                 )
+                website_url = _extract_website_url(raw_summary)
                 clean_summary = " ".join(strip_html(raw_summary).split())[:700] or None
 
                 try:
@@ -92,6 +146,7 @@ async def _fetch_rss_items(
                             source=source_label,
                             author=clip_text(author),
                             tech_stack=list(tags),
+                            website_url=website_url,
                             raw_context=clean_summary,
                         )
                     )

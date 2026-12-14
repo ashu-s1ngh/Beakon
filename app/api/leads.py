@@ -3,7 +3,7 @@ import json
 import logging
 import math
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +19,7 @@ from app.schemas.lead import (
     RadarConfigResponse,
     RadarConfigUpdate,
 )
-from app.services.enrichment import research_lead_website
+from app.services.enrichment import regenerate_outreach_pitch, research_lead_website
 from app.services.export import leads_to_csv
 from app.services.github import KEYWORD_PATTERN, GitHubProvider, RateLimitError, TokenRefusedError
 from app.services.leads import build_lead, save_new_leads
@@ -256,6 +256,40 @@ async def research_lead(
         "mx_label": result["mx_label"],
         "pages_checked": result["pages_checked"],
         "cached": bool(result.get("cached", False)),
+    }
+
+
+@router.post("/{lead_id}/regenerate-pitch")
+async def regenerate_lead_pitch(
+    lead_id: int,
+    payload: dict | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+    actor: Actor = Depends(require_write_access),
+):
+    lead = (await db.execute(select(Lead).where(Lead.id == lead_id))).scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
+    previous_pitch = str((payload or {}).get("previous_pitch") or "").strip() or None
+    pitch = await regenerate_outreach_pitch(lead, radar_cfg, previous_pitch=previous_pitch)
+
+    existing: dict = {}
+    if lead.enrichment_json:
+        try:
+            loaded = json.loads(lead.enrichment_json)
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            existing = {}
+    existing["outreach_pitch"] = pitch
+    lead.enrichment_json = json.dumps(existing, ensure_ascii=False)
+
+    await db.commit()
+    await db.refresh(lead)
+    return {
+        "lead": LeadResponse.model_validate(lead),
+        "outreach_pitch": pitch,
     }
 
 

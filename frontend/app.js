@@ -1156,7 +1156,7 @@
             const suffix = force ? '?force=true' : '';
             const resp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/research${suffix}`, {
                 method: 'POST',
-                signal: AbortSignal.timeout(25000),
+                signal: AbortSignal.timeout(65000),
             });
             if (!resp.ok) {
                 const err = await resp.json().catch(() => ({}));
@@ -1184,8 +1184,13 @@
             } else {
                 showToast(mapped.contactEmail ? `Found ${mapped.contactEmail} (${data.mx_label})` : `Audit complete · ${data.mx_label}`);
             }
-        } catch {
-            showToast('Could not reach FastAPI server for research.');
+        } catch (err) {
+            console.error('runLeadResearch error:', err);
+            if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+                showToast('Research timed out waiting for the site or AI audit. Try again.');
+            } else {
+                showToast('Could not reach FastAPI server for research.');
+            }
         } finally {
             if (btn) {
                 btn.disabled = false;
@@ -1197,7 +1202,55 @@
 
     $('dossier-research-btn')?.addEventListener('click', () => runLeadResearch(false));
     $('dossier-force-research-btn')?.addEventListener('click', () => runLeadResearch(true));
-    $('regenerate-pitch-btn')?.addEventListener('click', () => runLeadResearch(true));
+
+    async function regeneratePitch() {
+        const lead = state.leads.find((l) => l.id === state.currentLeadId);
+        if (!lead) return;
+        const btn = $('regenerate-pitch-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '↻ Regenerating...';
+        }
+        try {
+            const previousPitch = ($('dossier-pitch-box')?.value || lead.aiPitch || '').trim();
+            const resp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/regenerate-pitch`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ previous_pitch: previousPitch || null }),
+                signal: AbortSignal.timeout(45000),
+            });
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                showToast(err.detail || `Pitch regeneration failed (${resp.status}).`);
+                return;
+            }
+            const data = await resp.json();
+            const idx = state.leads.findIndex((l) => l.id === String(data.lead.id));
+            const mapped = mapBackendLead(data.lead, idx !== -1 ? state.leads[idx] : lead);
+            if (data.outreach_pitch) {
+                mapped.aiPitch = data.outreach_pitch;
+                mapped.emailPitch = data.outreach_pitch;
+                mapped.dmPitch = data.outreach_pitch;
+            }
+            if (idx !== -1) state.leads[idx] = mapped;
+            renderDossier();
+            showToast('Fresh pitch generated.');
+        } catch (err) {
+            console.error('regeneratePitch error:', err);
+            if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+                showToast('Pitch regeneration timed out. Try again.');
+            } else {
+                showToast('Could not reach FastAPI server to regenerate pitch.');
+            }
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '↻ Regenerate';
+            }
+        }
+    }
+
+    $('regenerate-pitch-btn')?.addEventListener('click', regeneratePitch);
     
     $('dossier-booked-btn')?.addEventListener('click', async () => {
         const lead = state.leads.find((l) => l.id === state.currentLeadId);

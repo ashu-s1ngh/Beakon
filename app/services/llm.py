@@ -33,21 +33,20 @@ async def generate_structured_json(
     """
     gemini_key = _read_key(getattr(settings, "GEMINI_API_KEY", None))
     if gemini_key:
-        model_name = (
-            getattr(settings, "GEMINI_RESEARCH_MODEL", "gemini-3.8-flash")
-            if use_research_model
-            else getattr(settings, "GEMINI_TRIAGE_MODEL", "gemini-3.5-flash-lite")
-        )
-        result = await _call_gemini(
-            api_key=gemini_key,
-            prompt=prompt,
-            schema=schema,
-            system_instruction=system_instruction,
-            model=model_name,
-            timeout=timeout,
-        )
-        if result is not None:
-            return result
+        triage_model = getattr(settings, "GEMINI_TRIAGE_MODEL", "gemini-3.5-flash-lite")
+        research_model = getattr(settings, "GEMINI_RESEARCH_MODEL", "gemini-3.8-flash")
+        models_to_try = [research_model, triage_model] if (use_research_model and research_model != triage_model) else [triage_model]
+        for model_name in models_to_try:
+            result = await _call_gemini(
+                api_key=gemini_key,
+                prompt=prompt,
+                schema=schema,
+                system_instruction=system_instruction,
+                model=model_name,
+                timeout=timeout,
+            )
+            if result is not None:
+                return result
 
     groq_key = _read_key(getattr(settings, "GROQ_API_KEY", None))
     if groq_key:
