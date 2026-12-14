@@ -113,6 +113,10 @@ def _sync_schema(sync_conn) -> None:
         radar_cols = {col["name"] for col in inspector.get_columns("radar_configs")}
         if "agency_mode" not in radar_cols:
             sync_conn.execute(text("ALTER TABLE radar_configs ADD COLUMN agency_mode VARCHAR(32) NOT NULL DEFAULT 'video_creative'"))
+        if "excluded_domains" not in radar_cols:
+            sync_conn.execute(text("ALTER TABLE radar_configs ADD COLUMN excluded_domains TEXT NOT NULL DEFAULT ''"))
+        if "negative_keywords" not in radar_cols:
+            sync_conn.execute(text("ALTER TABLE radar_configs ADD COLUMN negative_keywords TEXT NOT NULL DEFAULT ''"))
 
 
 async def init_database() -> None:

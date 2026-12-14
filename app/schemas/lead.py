@@ -285,6 +285,8 @@ class RadarConfigUpdate(BaseModel):
     weight_recency: int = Field(default=30, ge=0, le=100)
     weight_fit: int = Field(default=20, ge=0, le=100)
     weight_contact: int = Field(default=10, ge=0, le=100)
+    excluded_domains: Annotated[str, StringConstraints(max_length=1000), PLAIN] = ""
+    negative_keywords: Annotated[str, StringConstraints(max_length=1000), PLAIN] = ""
     auto_tune: bool = True
 
 
@@ -302,5 +304,7 @@ class RadarConfigResponse(BaseModel):
     weight_recency: int
     weight_fit: int
     weight_contact: int
+    excluded_domains: str = ""
+    negative_keywords: str = ""
     auto_tune: bool
     updated_at: datetime

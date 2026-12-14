@@ -16,17 +16,14 @@ from app.services.providers.base import (
     strip_html,
 )
 
+from app.core.filters import DEFAULT_EXCLUDED_DOMAINS
+
 logger = logging.getLogger(__name__)
 PER_PAGE = 15
 HN_BASE_URL = "https://hn.algolia.com/api/v1/search_by_date"
 KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#_-]{0,49}$")
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
-NON_COMPANY_HOSTS = frozenset({
-    "news.ycombinator.com", "arxiv.org", "www.arxiv.org", "biorxiv.org", "medrxiv.org",
-    "github.com", "www.github.com", "huggingface.co", "pypi.org", "npmjs.com", "www.npmjs.com",
-    "youtube.com", "www.youtube.com", "youtu.be", "vimeo.com", "loom.com", "www.loom.com",
-    "x.com", "twitter.com", "linkedin.com", "www.linkedin.com", "reddit.com", "www.reddit.com",
-})
+NON_COMPANY_HOSTS = DEFAULT_EXCLUDED_DOMAINS
 
 
 def _is_company_host(url: str | None) -> bool:

@@ -133,6 +133,8 @@ class RadarConfig(Base):
     weight_recency: Mapped[int] = mapped_column(Integer, default=30)
     weight_fit: Mapped[int] = mapped_column(Integer, default=20)
     weight_contact: Mapped[int] = mapped_column(Integer, default=10)
+    excluded_domains: Mapped[str] = mapped_column(Text, default="", server_default="")
+    negative_keywords: Mapped[str] = mapped_column(Text, default="", server_default="")
     auto_tune: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),

@@ -7,6 +7,7 @@ import aiohttp
 from pydantic import ValidationError
 
 from app.core.url_security import is_public_https_url
+from app.core.filters import ASSET_EXTENSIONS, DEFAULT_EXCLUDED_DOMAINS
 from app.schemas.lead import LeadCreate
 from app.services.providers.base import (
     ProviderError,
@@ -24,17 +25,8 @@ PER_SUB = 10
 KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#_-]{0,49}$")
 HREF_RE = re.compile(r'href=["\'](https://[^"\']+)["\']', re.IGNORECASE)
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
-REDDIT_HOSTS = {
-    "reddit.com",
-    "www.reddit.com",
-    "old.reddit.com",
-    "redd.it",
-    "i.redd.it",
-    "v.redd.it",
-    "w3.org",
-    "www.w3.org",
-}
-ASSET_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
+REDDIT_HOSTS = DEFAULT_EXCLUDED_DOMAINS
+ASSET_EXTENSIONS = ASSET_EXTENSIONS
 
 
 def _extract_external_url(raw_url: str | None) -> str | None:

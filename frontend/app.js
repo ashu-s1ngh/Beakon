@@ -900,6 +900,8 @@
             if ($('icp-size')) $('icp-size').value = cfg.company_size || '';
             if ($('icp-offer')) $('icp-offer').value = cfg.offer || '';
             if ($('icp-location')) $('icp-location').value = cfg.target_location || '';
+            if ($('icp-excluded-domains')) $('icp-excluded-domains').value = cfg.excluded_domains || '';
+            if ($('icp-negative-keywords')) $('icp-negative-keywords').value = cfg.negative_keywords || '';
             if ($('weight-gap')) { $('weight-gap').value = cfg.weight_gap; $('weight-gap-val').textContent = `${cfg.weight_gap}%`; }
             if ($('weight-recency')) { $('weight-recency').value = cfg.weight_recency; $('weight-recency-val').textContent = `${cfg.weight_recency}%`; }
             if ($('weight-fit')) { $('weight-fit').value = cfg.weight_fit; $('weight-fit-val').textContent = `${cfg.weight_fit}%`; }
@@ -922,6 +924,8 @@
             offer: ($('icp-offer')?.value || '').trim() || 'Product videos & creative strategy',
             target_location: ($('icp-location')?.value || '').trim() || 'India',
             enabled_sources: getEnabledRadarSources(),
+            excluded_domains: ($('icp-excluded-domains')?.value || '').trim(),
+            negative_keywords: ($('icp-negative-keywords')?.value || '').trim(),
             weight_gap: Number($('weight-gap')?.value ?? 40),
             weight_recency: Number($('weight-recency')?.value ?? 30),
             weight_fit: Number($('weight-fit')?.value ?? 20),

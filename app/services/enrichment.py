@@ -7,6 +7,16 @@ from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse, urlsp
 import aiohttp
 from pydantic import BaseModel, Field
 
+from app.core.filters import (
+    ASSET_EXTENSIONS,
+    DEFAULT_EXCLUDED_DOMAINS,
+    GENERAL_EMAIL_PREFIXES as GENERAL_PREFIXES,
+    IGNORED_EMAIL_DOMAINS,
+    IGNORED_EMAIL_PREFIXES,
+    LEADERSHIP_EMAIL_PREFIXES as LEADERSHIP_PREFIXES,
+    LOW_PRIORITY_EMAIL_PREFIXES,
+    build_excluded_domains,
+)
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, RadarConfig
 from app.services.llm import generate_structured_json
@@ -27,72 +37,7 @@ SOCIAL_RE = re.compile(
 )
 SOCIAL_SKIP_PATHS = frozenset({"share", "intent", "sharer", "login", "signup", "home", "explore", "watch", "embed"})
 
-EXCLUDED_DOMAINS = frozenset({
-    "news.ycombinator.com",
-    "reddit.com",
-    "www.reddit.com",
-    "old.reddit.com",
-    "redd.it",
-    "github.com",
-    "www.github.com",
-    "producthunt.com",
-    "www.producthunt.com",
-    "techcrunch.com",
-    "www.techcrunch.com",
-    "ycombinator.com",
-    "www.ycombinator.com",
-    "twitter.com",
-    "x.com",
-    "linkedin.com",
-    "www.linkedin.com",
-    "youtube.com",
-    "www.youtube.com",
-    "medium.com",
-    "substack.com",
-    "s.jina.ai",
-    "r.jina.ai",
-    "jina.ai",
-    "duckduckgo.com",
-    "html.duckduckgo.com",
-    "lite.duckduckgo.com",
-    "google.com",
-    "www.google.com",
-    "bing.com",
-    "www.bing.com",
-    "w3.org",
-    "www.w3.org",
-    "schema.org",
-    "arxiv.org",
-    "www.arxiv.org",
-    "biorxiv.org",
-    "medrxiv.org",
-    "huggingface.co",
-    "pypi.org",
-    "npmjs.com",
-    "www.npmjs.com",
-    "crates.io",
-    "docs.google.com",
-    "drive.google.com",
-    "notion.site",
-    "notion.so",
-    "figma.com",
-    "www.figma.com",
-    "loom.com",
-    "www.loom.com",
-    "vimeo.com",
-    "youtu.be",
-})
-
-IGNORED_EMAIL_DOMAINS = frozenset({"example.com", "example.org", "sentry.io", "wixpress.com", "schema.org", "w3.org"})
-IGNORED_EMAIL_PREFIXES = ("noreply@", "no-reply@", "donotreply@", "mailer-daemon@", "support@wix")
-LOW_PRIORITY_EMAIL_PREFIXES = (
-    "support@", "help@", "info@", "billing@", "legal@", "privacy@", "admin@",
-    "abuse@", "security@", "press@", "jobs@", "careers@", "hr@", "office@",
-)
-LEADERSHIP_PREFIXES = ("founder", "ceo", "cto", "coo", "growth", "sales", "partnerships")
-GENERAL_PREFIXES = ("hello", "hi", "contact", "team")
-ASSET_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
-PREFERRED_PREFIXES = LEADERSHIP_PREFIXES + GENERAL_PREFIXES
+EXCLUDED_DOMAINS = DEFAULT_EXCLUDED_DOMAINS
 
 
 class PitchDraft(BaseModel):
@@ -105,6 +50,10 @@ class DossierAudit(BaseModel):
     company_summary: str = Field(description="1-2 sentence summary of what the company does.")
     founder_name: str | None = Field(default=None, description="Founder or key decision-maker name if visible on the site/about page.")
     founder_role: str | None = Field(default=None, description="Role/title of that person (e.g. Co-founder & CEO), if visible.")
+    best_contact_email: str | None = Field(
+        default=None,
+        description="Best email from Candidate Emails that belongs to this company/decision-maker (ignore third-party template/footer emails).",
+    )
     detected_gaps: list[str] = Field(
         description="2-4 concrete growth, content, video, or automation gaps visible on their site."
     )
@@ -113,11 +62,14 @@ class DossierAudit(BaseModel):
     )
 
 
-def _is_candidate_company_url(url: str | None) -> bool:
+def _is_candidate_company_url(
+    url: str | None,
+    excluded_domains: frozenset[str] = DEFAULT_EXCLUDED_DOMAINS,
+) -> bool:
     if not url or not is_public_https_url(url):
         return False
     host = (urlparse(url).hostname or "").lower()
-    if not host or host in EXCLUDED_DOMAINS:
+    if not host or host in excluded_domains:
         return False
     path = (urlparse(url).path or "").lower()
     return not any(path.endswith(ext) for ext in ASSET_EXTENSIONS)
@@ -236,16 +188,20 @@ async def check_domain_mx(session: aiohttp.ClientSession, domain: str) -> bool:
         return False
 
 
-async def _step_a_resolve_from_post(session: aiohttp.ClientSession, lead: Lead) -> str | None:
-    if _is_candidate_company_url(lead.website_url):
+async def _step_a_resolve_from_post(
+    session: aiohttp.ClientSession,
+    lead: Lead,
+    excluded_domains: frozenset[str] = DEFAULT_EXCLUDED_DOMAINS,
+) -> str | None:
+    if _is_candidate_company_url(lead.website_url, excluded_domains):
         return lead.website_url
 
-    if _is_candidate_company_url(lead.url):
+    if _is_candidate_company_url(lead.url, excluded_domains):
         return lead.url
 
     for match in URL_RE.findall(lead.raw_context or ""):
         cleaned = match.rstrip(".,;)")
-        if _is_candidate_company_url(cleaned):
+        if _is_candidate_company_url(cleaned, excluded_domains):
             return cleaned
 
     if "news.ycombinator.com/item" in (lead.url or ""):
@@ -256,16 +212,16 @@ async def _step_a_resolve_from_post(session: aiohttp.ClientSession, lead: Lead) 
                 raw = await fetch_with_safe_redirects(session, f"https://hn.algolia.com/api/v1/items/{item_id}")
                 if raw:
                     data = json.loads(raw.decode("utf-8", errors="ignore"))
-                    if _is_candidate_company_url(data.get("url")):
+                    if _is_candidate_company_url(data.get("url"), excluded_domains):
                         return data["url"]
                     for match in URL_RE.findall(strip_html(data.get("text") or "")):
                         cleaned = match.rstrip(".,;)")
-                        if _is_candidate_company_url(cleaned):
+                        if _is_candidate_company_url(cleaned, excluded_domains):
                             return cleaned
                     for child in data.get("children", [])[:5]:
                         if child.get("author") == lead.author:
                             for match in URL_RE.findall(child.get("text") or ""):
-                                if _is_candidate_company_url(match):
+                                if _is_candidate_company_url(match, excluded_domains):
                                     return match
             except Exception:
                 pass
@@ -277,10 +233,10 @@ async def _step_a_resolve_from_post(session: aiohttp.ClientSession, lead: Lead) 
             if raw:
                 payload = json.loads(raw.decode("utf-8", errors="ignore"))
                 post = payload[0]["data"]["children"][0]["data"]
-                if _is_candidate_company_url(post.get("url")):
+                if _is_candidate_company_url(post.get("url"), excluded_domains):
                     return post["url"]
                 for match in URL_RE.findall(post.get("selftext") or ""):
-                    if _is_candidate_company_url(match):
+                    if _is_candidate_company_url(match, excluded_domains):
                         return match
         except Exception:
             pass
@@ -437,12 +393,14 @@ async def research_lead_website(
     homepage_html = ""
     fallback_summary = ""
 
+    excluded_domains = build_excluded_domains(getattr(radar_config, "excluded_domains", None))
+
     async with aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
         headers=headers,
     ) as session:
         website, (prof_site, prof_email, prof_social) = await asyncio.gather(
-            _step_a_resolve_from_post(session, lead),
+            _step_a_resolve_from_post(session, lead, excluded_domains),
             _step_b_resolve_from_author(session, lead),
         )
         website = website or prof_site
@@ -559,6 +517,7 @@ async def research_lead_website(
             f"Signal ({lead.source}): {lead.title}\n"
             f"Website: {website or 'Not found'}\n"
             f"Our Offer: {offer_text}\n\n"
+            f"Candidate Emails: {json.dumps([e['email'] for e in ranked_emails])}\n\n"
             f"<scraped_data>\nContext: {lead.raw_context or 'N/A'}\n\n"
             f"Website Text Snapshot:\n{site_corpus}\n</scraped_data>"
         ),
@@ -571,6 +530,14 @@ async def research_lead_website(
         ),
         use_research_model=True,
     )
+
+    if audit and audit.best_contact_email:
+        picked = audit.best_contact_email.strip().lower()
+        matching = [item for item in ranked_emails if item["email"] == picked]
+        if matching:
+            ranked_emails = matching + [item for item in ranked_emails if item["email"] != picked]
+            contact_email = matching[0]["email"]
+            email_source = matching[0]["source"]
 
     merged_gaps = list(fallback_gaps)
     if audit:

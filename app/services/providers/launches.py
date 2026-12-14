@@ -6,6 +6,8 @@ import aiohttp
 from pydantic import ValidationError
 
 from app.core.url_security import is_public_https_url
+from app.core.filters import ASSET_EXTENSIONS, DEFAULT_EXCLUDED_DOMAINS
+
 from app.schemas.lead import LeadCreate
 from app.services.providers.base import (
     ProviderError,
@@ -28,36 +30,8 @@ VC_FUNDING_FEEDS = (
 
 HREF_RE = re.compile(r'href=["\'](https://[^"\']+)["\']', re.IGNORECASE)
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
-EXCLUDED_WEBSITE_HOSTS = frozenset({
-    "producthunt.com",
-    "www.producthunt.com",
-    "ph-files.imgix.net",
-    "techcrunch.com",
-    "www.techcrunch.com",
-    "ycombinator.com",
-    "www.ycombinator.com",
-    "news.ycombinator.com",
-    "twitter.com",
-    "x.com",
-    "linkedin.com",
-    "www.linkedin.com",
-    "facebook.com",
-    "www.facebook.com",
-    "instagram.com",
-    "www.instagram.com",
-    "youtube.com",
-    "www.youtube.com",
-    "youtu.be",
-    "github.com",
-    "www.github.com",
-    "w3.org",
-    "www.w3.org",
-    "schema.org",
-    "gravatar.com",
-    "secure.gravatar.com",
-    "wp.com",
-})
-ASSET_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js", ".xml", ".rss")
+EXCLUDED_WEBSITE_HOSTS = DEFAULT_EXCLUDED_DOMAINS
+ASSET_EXTENSIONS = ASSET_EXTENSIONS
 
 
 def _extract_website_url(raw_summary: str) -> str | None:

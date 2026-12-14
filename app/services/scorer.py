@@ -1,5 +1,7 @@
 import re
 
+from app.core.filters import DEFAULT_NEGATIVE_KEYWORDS, parse_csv_terms
+
 INTENT_PHRASES: tuple[str, ...] = (
     "looking for",
     "need help",
@@ -34,10 +36,15 @@ def _has_boundary_term(term: str, text: str) -> bool:
     return bool(re.search(pattern, text.lower()))
 
 
-def is_job_seeker_signal(title: str, raw_context: str | None = None) -> bool:
-    """Detect job seekers / freelancers pitching themselves rather than B2B buyers."""
+def is_job_seeker_signal(
+    title: str,
+    raw_context: str | None = None,
+    custom_negative_keywords: str | None = None,
+) -> bool:
+    """Detect job seekers / freelancers or custom negative keywords."""
     combined = f"{title or ''} {raw_context or ''}".lower()
-    return any(_has_boundary_term(phrase, combined) for phrase in JOB_SEEKER_PHRASES)
+    phrases = list(DEFAULT_NEGATIVE_KEYWORDS) + parse_csv_terms(custom_negative_keywords)
+    return any(_has_boundary_term(phrase, combined) for phrase in phrases)
 
 
 def detect_intent_cues(title: str, source: str, tech_stack: list[str]) -> list[str]:

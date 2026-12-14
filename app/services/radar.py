@@ -132,7 +132,7 @@ def calculate_radar_score(
 
     reasons: list[str] = []
 
-    job_seeker = is_job_seeker_signal(lead.title or "", lead.raw_context)
+    job_seeker = is_job_seeker_signal(lead.title or "", lead.raw_context, getattr(config, "negative_keywords", None))
     if job_seeker:
         reasons.append("Filtered: job seeker / non-buyer")
 
