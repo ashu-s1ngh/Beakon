@@ -404,7 +404,16 @@
                                     <p class="mt-2 text-xs text-slate-400" id="dossier-pitch-meta">Plain text · No tracking pixels</p>
 
                                     <div class="mt-4">
-                                        <a id="open-gmail-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn-primary w-full">Open in Gmail ↗</a>
+                                        <label for="send-provider-select" class="field-label">SEND VIA</label>
+                                        <select id="send-provider-select" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">
+                                            <option value="auto">Auto (Env default)</option>
+                                            <option value="smtp">Personal (Gmail SMTP)</option>
+                                            <option value="resend">Business (Resend)</option>
+                                        </select>
+                                    </div>
+                                    <div class="mt-3 grid grid-cols-2 gap-2">
+                                        <button type="button" id="send-email-btn" class="btn-primary w-full">Send Email</button>
+                                        <a id="open-gmail-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary w-full text-center">Open in Gmail ↗</a>
                                     </div>
                                     <div class="mt-3 flex items-center justify-between text-xs font-semibold">
                                         <button type="button" class="quota-link text-indigo-600" id="regenerate-pitch-btn">↻ Regenerate</button>

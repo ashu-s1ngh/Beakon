@@ -172,6 +172,8 @@ class LeadResponse(BaseModel):
     mx_verified: bool = False
     mx_checked_at: Optional[datetime] = None
     enrichment_json: Optional[str] = None
+    ai_score: Optional[int] = None
+    icp_fit: Optional[int] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -232,6 +234,12 @@ class OutreachUpdate(BaseModel):
     body: Optional[Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), PLAIN]] = None
 
 
+class OutreachSendRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    provider: Optional[Literal["auto", "smtp", "resend"]] = None
+
+
 class OutreachResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -243,6 +251,10 @@ class OutreachResponse(BaseModel):
     subject: str
     body: str
     status: str
+    recipient_email: Optional[str] = None
+    provider: Optional[str] = None
+    provider_message_id: Optional[str] = None
+    error_message: Optional[str] = None
     sent_at: Optional[datetime] = None
     replied_at: Optional[datetime] = None
     created_at: datetime

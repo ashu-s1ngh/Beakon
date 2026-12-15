@@ -37,7 +37,17 @@ NEW_LEAD_COLUMNS: tuple[tuple[str, str], ...] = (
     ("website_url", "VARCHAR(512)"),
     ("contact_social_url", "VARCHAR(512)"),
     ("enrichment_json", "TEXT"),
+    ("ai_score", "INTEGER"),
+    ("icp_fit", "INTEGER"),
+    ("triage_attempts", "INTEGER NOT NULL DEFAULT 0"),
     ("triaged_at", "TIMESTAMP"),
+)
+
+NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("recipient_email", "VARCHAR(255)"),
+    ("provider", "VARCHAR(32)"),
+    ("provider_message_id", "VARCHAR(255)"),
+    ("error_message", "TEXT"),
 )
 
 
@@ -109,6 +119,11 @@ def _sync_schema(sync_conn) -> None:
         for col_name, col_type in NEW_LEAD_COLUMNS:
             if col_name not in existing:
                 sync_conn.execute(text(f"ALTER TABLE leads ADD COLUMN {col_name} {col_type}"))
+    if inspector.has_table("outreach_logs"):
+        outreach_cols = {col["name"] for col in inspector.get_columns("outreach_logs")}
+        for col_name, col_type in NEW_OUTREACH_COLUMNS:
+            if col_name not in outreach_cols:
+                sync_conn.execute(text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_type}"))
     if inspector.has_table("radar_configs"):
         radar_cols = {col["name"] for col in inspector.get_columns("radar_configs")}
         if "agency_mode" not in radar_cols:

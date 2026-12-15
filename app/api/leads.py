@@ -228,6 +228,11 @@ async def research_lead(
 
     if result.get("website_url"):
         lead.website_url = result["website_url"][:512]
+    elif lead.website_url:
+        from app.core.filters import build_excluded_domains
+        excluded = build_excluded_domains(getattr(radar_cfg, "excluded_domains", None))
+        if (urlparse(lead.website_url).hostname or "").lower() in excluded:
+            lead.website_url = None
     if result.get("contact_email"):
         lead.contact_email = result["contact_email"][:255]
         lead.email_source = result.get("email_source")
@@ -255,6 +260,14 @@ async def research_lead(
             lead.confidence_tier = "low_fit"
             cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("Radar score:") and not r.startswith("AI triage:")]
             lead.score_rationale = [f"Radar score: {capped_100}/100", *ai_notes, *cleaned][:8]
+        elif lead.ai_score is not None and lead.icp_fit is not None:
+            base_100 = lead.comfort_score * 20
+            blended = round(0.65 * lead.ai_score + 0.35 * base_100)
+            final_100 = max(0, min(100, blended + (lead.icp_fit - 5) * 2))
+            lead.comfort_score = max(1, min(5, round(final_100 / 20)))
+            lead.confidence_tier = "high_fit" if final_100 >= 75 else ("medium_fit" if final_100 >= 45 else "low_fit")
+            cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("Radar score:") and not r.startswith("AI fit:") and not r.startswith("AI triage:")]
+            lead.score_rationale = [f"Radar score: {final_100}/100", *ai_notes, *cleaned][:8]
         elif ai_notes:
             cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("AI fit:") and not r.startswith("AI triage:")]
             lead.score_rationale = [cleaned[0], *ai_notes, *cleaned[1:]][:8] if cleaned else ai_notes[:8]

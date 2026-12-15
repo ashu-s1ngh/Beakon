@@ -55,7 +55,7 @@ async def auto_triage_new_leads(
     """
     stmt = (
         select(Lead)
-        .where(Lead.triaged_at.is_(None))
+        .where(Lead.triaged_at.is_(None), Lead.triage_attempts < 3)
         .order_by(Lead.id.desc())
         .limit(batch_size)
     )
@@ -135,11 +135,16 @@ async def auto_triage_new_leads(
     engine = ProgressionEngine()
     updated = 0
 
+    attempts_bumped = False
     for lead in leads:
+        lead.triage_attempts = (lead.triage_attempts or 0) + 1
+        attempts_bumped = True
         item = by_id.get(lead.id)
         if not item:
             continue
         lead.triaged_at = now
+        lead.ai_score = item.ai_score
+        lead.icp_fit = item.icp_fit
 
         if item.company_name and not lead.company_name:
             lead.company_name = item.company_name.strip()[:255]
@@ -188,6 +193,6 @@ async def auto_triage_new_leads(
         lead.score_rationale = [f"Radar score: {final_100}/100", ai_note[:120], *rationale][:8]
         updated += 1
 
-    if updated:
+    if updated or attempts_bumped:
         await db.commit()
     return updated

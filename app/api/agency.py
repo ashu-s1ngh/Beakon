@@ -1,27 +1,88 @@
 from datetime import datetime, timezone
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor, require_write_access
+from app.core.config import settings
 from app.db.models import Lead, OutreachLog, ScanRun, TeamMember
 from app.db.session import get_db
 from app.schemas.lead import (
     OutreachCreate,
     OutreachResponse,
+    OutreachSendRequest,
     OutreachUpdate,
     ScanRunResponse,
     TeamMemberCreate,
     TeamMemberResponse,
 )
+from app.services.mailer import MailerConfigError, MailerSendError, send_outreach_email
 
 router = APIRouter(tags=["Agency"])
 
-DAILY_SEND_CAP = 25
 SENT_STATUSES = ("sent", "replied", "positive_reply")
+PUBLIC_EMAIL_DOMAINS = frozenset({
+    "gmail.com",
+    "googlemail.com",
+    "yahoo.com",
+    "outlook.com",
+    "hotmail.com",
+    "icloud.com",
+    "proton.me",
+    "protonmail.com",
+    "me.com",
+    "live.com",
+    "aol.com",
+})
+
+
+async def _enforce_daily_send_cap(db: AsyncSession, now: datetime) -> None:
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    sent_today = (
+        await db.execute(
+            select(func.count(OutreachLog.id)).where(
+                OutreachLog.status.in_(SENT_STATUSES),
+                OutreachLog.sent_at >= day_start,
+            )
+        )
+    ).scalar_one()
+    if sent_today >= settings.OUTREACH_DAILY_CAP:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily send cap ({settings.OUTREACH_DAILY_CAP}/day) reached.",
+        )
+
+
+async def _check_duplicate_company_send(db: AsyncSession, lead_id: int, recipient_email: str) -> None:
+    existing_for_lead = (
+        await db.execute(
+            select(OutreachLog.id).where(
+                OutreachLog.lead_id == lead_id,
+                OutreachLog.status.in_(SENT_STATUSES),
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing_for_lead is not None:
+        raise HTTPException(status_code=409, detail="An outreach message has already been sent to this lead.")
+
+    domain = recipient_email.rsplit("@", 1)[-1].strip().lower() if "@" in recipient_email else ""
+    if domain and domain not in PUBLIC_EMAIL_DOMAINS:
+        existing_domain = (
+            await db.execute(
+                select(OutreachLog.id).where(
+                    OutreachLog.status.in_(SENT_STATUSES),
+                    func.lower(OutreachLog.recipient_email).like(f"%@{domain}"),
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing_domain is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"An outreach email was already sent to @{domain}.",
+            )
 
 
 @router.get("/runs/recent", response_model=list[ScanRunResponse])
@@ -165,20 +226,7 @@ async def update_outreach(
     now = datetime.now(timezone.utc)
 
     if payload.status == "sent" and log.status != "sent":
-        member_id = log.member_id or (lead.assigned_to_id if lead else None)
-        if member_id is not None:
-            day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            sent_today = (
-                await db.execute(
-                    select(func.count(OutreachLog.id)).where(
-                        OutreachLog.member_id == member_id,
-                        OutreachLog.status.in_(SENT_STATUSES),
-                        OutreachLog.sent_at >= day_start,
-                    )
-                )
-            ).scalar_one()
-            if sent_today >= DAILY_SEND_CAP:
-                raise HTTPException(status_code=429, detail=f"Daily send cap ({DAILY_SEND_CAP}/day) reached for this team member.")
+        await _enforce_daily_send_cap(db, now)
         log.sent_at = now
         if lead is not None and lead.status in {"new", "qualified"}:
             lead.status = "contacted"
@@ -193,6 +241,61 @@ async def update_outreach(
     updates = payload.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(log, field, value)
+
+    await db.commit()
+    await db.refresh(log)
+    return log
+
+@router.post("/outreach/{outreach_id}/send", response_model=OutreachResponse)
+async def send_outreach_entry(
+    outreach_id: int,
+    payload: OutreachSendRequest | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+    actor: Actor = Depends(require_write_access),
+):
+    log = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id))).scalar_one_or_none()
+    if log is None:
+        raise HTTPException(status_code=404, detail="Outreach entry not found")
+    if log.channel != "email":
+        raise HTTPException(status_code=400, detail="Only email outreach entries can be sent directly.")
+    if log.status != "draft":
+        raise HTTPException(status_code=409, detail=f"Outreach entry is already '{log.status}'.")
+
+    lead = (await db.execute(select(Lead).where(Lead.id == log.lead_id))).scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    if not lead.contact_email:
+        raise HTTPException(status_code=400, detail="Lead has no contact email. Run Research or add an email first.")
+    if not lead.mx_verified:
+        raise HTTPException(status_code=400, detail="Recipient domain MX record is not verified.")
+
+    now = datetime.now(timezone.utc)
+    await _enforce_daily_send_cap(db, now)
+    recipient = lead.contact_email.strip().lower()
+    await _check_duplicate_company_send(db, lead.id, recipient)
+
+    try:
+        result = await send_outreach_email(
+            to_email=recipient,
+            subject=log.subject,
+            body=log.body,
+            provider=payload.provider if payload else None,
+        )
+    except MailerConfigError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from None
+    except MailerSendError as err:
+        log.error_message = str(err)[:500]
+        await db.commit()
+        raise HTTPException(status_code=502, detail=str(err)) from None
+
+    log.status = "sent"
+    log.sent_at = now
+    log.recipient_email = recipient
+    log.provider = result.provider
+    log.provider_message_id = result.message_id
+    log.error_message = None
+    if lead.status in {"new", "qualified"}:
+        lead.status = "contacted"
 
     await db.commit()
     await db.refresh(log)

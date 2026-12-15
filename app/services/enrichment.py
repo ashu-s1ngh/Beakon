@@ -28,7 +28,10 @@ WEB_SEARCH_COOLDOWN_SECONDS = 8.0
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 MAILTO_RE = re.compile(r'href=["\']mailto:([^"\'?#]+)', re.IGNORECASE)
 FORM_EMAIL_RE = re.compile(r'action=["\'](?:mailto:|https://formsubmit\.co/)([^"\'?#]+)', re.IGNORECASE)
+SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+FOUNDER_EMAIL_PREFIXES = ("founder", "ceo", "cto", "coo")
+GROWTH_SALES_EMAIL_PREFIXES = ("growth", "sales", "partnerships")
 VIDEO_RE = re.compile(r"<video\b|youtube\.com/embed|youtu\.be/|vimeo\.com/|loom\.com/|wistia\.", re.IGNORECASE)
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
 SOCIAL_RE = re.compile(
@@ -105,21 +108,41 @@ def _rank_emails(
         local, dom = addr.split("@", 1)
         same_domain = 1 if (site_host and (dom == site_host or site_host.endswith(f".{dom}"))) else 0
         is_low = any(addr.startswith(p) for p in LOW_PRIORITY_EMAIL_PREFIXES)
-        is_leadership = any(local.startswith(p) for p in LEADERSHIP_PREFIXES)
+        is_founder = any(local.startswith(p) for p in FOUNDER_EMAIL_PREFIXES)
+        is_growth_sales = any(local.startswith(p) for p in GROWTH_SALES_EMAIL_PREFIXES)
         is_general = any(local.startswith(p) for p in GENERAL_PREFIXES)
-        is_personal = not is_low and not is_general and (is_leadership or "." in local or len(local) >= 3)
-        if is_leadership:
+        is_personal = (
+            not is_low
+            and not is_general
+            and not is_growth_sales
+            and (
+                is_founder
+                or "." in local
+                or (len(local) >= 4 and not any(ch.isdigit() for ch in local) and "_" not in local)
+            )
+        )
+        if is_founder:
             category = "leadership"
-        elif is_low:
-            category = "support"
+            tier_rank = 4
+        elif is_personal:
+            category = "personal"
+            tier_rank = 3
         elif is_general:
             category = "general"
+            tier_rank = 2
+        elif is_growth_sales:
+            category = "sales"
+            tier_rank = 1
+        elif is_low:
+            category = "support"
+            tier_rank = 0
         else:
-            category = "personal"
+            category = "general"
+            tier_rank = 2
         score = (
             same_domain,
             0 if is_low else 1,
-            2 if is_leadership else (1 if is_personal else 0),
+            tier_rank,
             1 if src in {"mailto", "form"} else 0,
             -len(addr),
         )
@@ -433,10 +456,16 @@ async def research_lead_website(
                 except Exception:
                     return None
 
-            raw_pages = await asyncio.gather(*(_fetch_page_safe(u) for u in pages_to_check))
+            page_results = await asyncio.gather(
+                *(_fetch_page_safe(u) for u in pages_to_check),
+                check_domain_mx(session, site_host),
+            )
+            raw_pages = page_results[:-1]
+            site_mx_verified = bool(page_results[-1])
             for page_url, raw in zip(pages_to_check, raw_pages):
                 html = raw.decode("utf-8", errors="ignore") if raw else ""
-                cleaned_page = strip_html(html) if html else ""
+                visible_html = SCRIPT_STYLE_RE.sub(" ", html) if html else ""
+                cleaned_page = strip_html(visible_html) if visible_html else ""
 
                 # Fallback to Jina Reader for JS-rendered SPAs (React/Next.js/Framer) or 403s
                 if page_url in (root, urljoin(root, "/contact")) and len(cleaned_page) < 400:
@@ -471,8 +500,6 @@ async def research_lead_website(
                         email_candidates.append((m, "mailto"))
                     for f_m in FORM_EMAIL_RE.findall(html):
                         email_candidates.append((f_m, "form"))
-                    for h_m in EMAIL_RE.findall(html):
-                        email_candidates.append((h_m, "website"))
                 for t_m in EMAIL_RE.findall(cleaned_page):
                     email_candidates.append((t_m, "website"))
                 discovered_socials = _extract_socials(html or cleaned_page, discovered_socials)
@@ -485,7 +512,10 @@ async def research_lead_website(
         discovered_social = discovered_socials[0]["url"] if discovered_socials else (lead.contact_social_url or prof_social)
 
         mx_domain = contact_email.split("@", 1)[1] if (contact_email and "@" in contact_email) else site_host
-        mx_verified = await check_domain_mx(session, mx_domain) if mx_domain else False
+        if mx_domain and mx_domain == site_host and website:
+            mx_verified = site_mx_verified
+        else:
+            mx_verified = await check_domain_mx(session, mx_domain) if mx_domain else False
 
     fallback_gaps: list[str] = []
     if homepage_html:

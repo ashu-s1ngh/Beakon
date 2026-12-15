@@ -595,7 +595,15 @@
                             </div>
                             <div class="flex items-center gap-2">
                                 <button type="button" class="btn-secondary" data-open-lead="${escapeHtml(item.lead_id)}">Review</button>
-                                <button type="button" class="btn-primary" data-mark-sent="${escapeHtml(item.id)}">Mark sent</button>
+                                ${item.channel === 'email' ? `
+                                    <select class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700" data-send-provider="${escapeHtml(item.id)}" aria-label="Email sender">
+                                        <option value="auto">Auto</option>
+                                        <option value="smtp">Personal (Gmail)</option>
+                                        <option value="resend">Business (Resend)</option>
+                                    </select>
+                                    <button type="button" class="btn-primary" data-send-email="${escapeHtml(item.id)}">Send Email</button>
+                                ` : ''}
+                                <button type="button" class="btn-secondary" data-mark-sent="${escapeHtml(item.id)}">Mark sent</button>
                             </div>
                         </div>
                     `;
@@ -1082,6 +1090,40 @@
             });
             return;
         }
+        const sendEmailBtn = e.target.closest('[data-send-email]');
+        if (sendEmailBtn) {
+            const outreachId = sendEmailBtn.dataset.sendEmail;
+            const item = state.dueOutreach.find((o) => String(o.id) === String(outreachId));
+            const lead = item ? state.leads.find((l) => Number(l.id) === Number(item.lead_id)) : null;
+            const toAddr = lead?.contactEmail || 'this lead';
+            const subj = item?.subject || 'Outreach email';
+            const providerSelect = document.querySelector(`[data-send-provider="${CSS.escape(String(outreachId))}"]`);
+            const provider = providerSelect?.value || 'auto';
+            const viaLabel = provider === 'smtp' ? 'Personal (Gmail)' : (provider === 'resend' ? 'Business (Resend)' : 'Auto');
+            if (!window.confirm(`Send email to ${toAddr} via ${viaLabel}?\n\nSubject: ${subj}`)) return;
+
+            sendEmailBtn.disabled = true;
+            sendEmailBtn.textContent = 'Sending...';
+            fetch(`${API_BASE}/outreach/${encodeURIComponent(outreachId)}/send`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ provider }),
+                signal: AbortSignal.timeout(20000),
+            }).then(async (resp) => {
+                if (!resp.ok) {
+                    const err = await resp.json().catch(() => ({}));
+                    showToast(err.detail || `Could not send email (${resp.status}).`);
+                    return;
+                }
+                showToast(`Email sent to ${toAddr}.`);
+                await Promise.all([loadDueOutreach(), loadBackendLeads()]);
+            }).catch(() => showToast('Could not reach FastAPI server.'))
+            .finally(() => {
+                sendEmailBtn.disabled = false;
+                sendEmailBtn.textContent = 'Send Email';
+            });
+            return;
+        }
         const markSentBtn = e.target.closest('[data-mark-sent]');
         if (markSentBtn) {
             fetch(`${API_BASE}/outreach/${encodeURIComponent(markSentBtn.dataset.markSent)}`, {
@@ -1373,7 +1415,73 @@
     }
 
     $('regenerate-pitch-btn')?.addEventListener('click', regeneratePitch);
-    
+
+    $('send-email-btn')?.addEventListener('click', async () => {
+        const lead = state.leads.find((l) => l.id === state.currentLeadId);
+        if (!lead) return;
+        if (!lead.contactEmail) {
+            showToast('No contact email yet. Run Research or add an email first.');
+            return;
+        }
+        if (!lead.mxVerified) {
+            showToast('Recipient domain MX is not verified yet. Run Research first.');
+            return;
+        }
+        const subject = (lead.emailSubject || `quick note on ${lead.company}`).slice(0, 255);
+        const body = (lead.emailPitch || lead.aiPitch || '').trim().slice(0, 2000);
+        if (!body) {
+            showToast('Write or generate an email pitch first.');
+            return;
+        }
+        const provider = $('send-provider-select')?.value || 'auto';
+        const viaLabel = provider === 'smtp' ? 'Personal (Gmail)' : (provider === 'resend' ? 'Business (Resend)' : 'Auto');
+        if (!window.confirm(`Send email to ${lead.contactEmail} via ${viaLabel}?\n\nSubject: ${subject}`)) return;
+
+        const btn = $('send-email-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Sending...';
+        }
+        try {
+            let draft = state.dueOutreach.find((o) => Number(o.lead_id) === Number(lead.id) && o.channel === 'email' && o.status === 'draft');
+            if (!draft) {
+                const createResp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/outreach`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ step_number: 1, channel: 'email', subject, body }),
+                    signal: AbortSignal.timeout(5000),
+                });
+                if (!createResp.ok) {
+                    const err = await createResp.json().catch(() => ({}));
+                    showToast(err.detail || `Could not queue email (${createResp.status}).`);
+                    return;
+                }
+                draft = await createResp.json();
+            }
+            const sendResp = await fetch(`${API_BASE}/outreach/${encodeURIComponent(draft.id)}/send`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ provider }),
+                signal: AbortSignal.timeout(20000),
+            });
+            if (!sendResp.ok) {
+                const err = await sendResp.json().catch(() => ({}));
+                showToast(err.detail || `Could not send email (${sendResp.status}).`);
+                return;
+            }
+            showToast(`Email sent to ${lead.contactEmail}.`);
+            await Promise.all([loadDueOutreach(), loadBackendLeads()]);
+            renderDossier();
+        } catch {
+            showToast('Could not reach FastAPI server.');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Send Email';
+            }
+        }
+    });
+
     $('dossier-booked-btn')?.addEventListener('click', async () => {
         const lead = state.leads.find((l) => l.id === state.currentLeadId);
         if (!lead) return;

@@ -2667,8 +2667,8 @@ def test_app_imports_these_27_top_level_modules_and_none_relatively():
     named = [[node.module] if isinstance(node, ast.ImportFrom) else [alias.name for alias in node.names] for node in imports]
     assert sorted({name.split(".")[0] for names in named for name in names}) == [
         "aiohttp", "app", "apscheduler", "asyncio", "collections", "contextlib", "csv", "dataclasses", "datetime",
-        "errno", "fastapi", "hmac", "io", "ipaddress", "itertools", "json", "logging", "math", "os", "pathlib",
-        "pydantic", "pydantic_core", "pydantic_settings", "re", "sqlalchemy", "starlette", "time", "typing",
+        "email", "errno", "fastapi", "hmac", "io", "ipaddress", "itertools", "json", "logging", "math", "os", "pathlib",
+        "pydantic", "pydantic_core", "pydantic_settings", "re", "smtplib", "sqlalchemy", "starlette", "time", "typing",
         "unicodedata", "urllib", "xml",
     ]
 
