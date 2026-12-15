@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import math
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select

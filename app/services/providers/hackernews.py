@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 PER_PAGE = 15
 HN_BASE_URL = "https://hn.algolia.com/api/v1/search_by_date"
 KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#_-]{0,49}$")
+HREF_RE = re.compile(r'href=["\'](https://[^"\']+)["\']', re.IGNORECASE)
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
 NON_COMPANY_HOSTS = DEFAULT_EXCLUDED_DOMAINS
 
@@ -82,16 +83,15 @@ class HackerNewsProvider:
             author = strip_html(str(item.get("author") or "")) or "Unknown"
             hn_url = f"https://news.ycombinator.com/item?id={object_id}"
             raw_external = str(item.get("url") or "").strip() or None
-            raw_context = _clean_snippet(item.get("story_text"))
+            raw_story = str(item.get("story_text") or "")
+            raw_context = _clean_snippet(raw_story)
             external_url = raw_external if _is_company_host(raw_external) else None
-            if not external_url and raw_context:
-                for match in URL_RE.findall(raw_context):
-                    cleaned = match.rstrip(".,;)")
+            if not external_url and raw_story:
+                for raw_link in HREF_RE.findall(raw_story) + URL_RE.findall(raw_context or ""):
+                    cleaned = raw_link.rstrip(".,;)")
                     if _is_company_host(cleaned):
                         external_url = cleaned
                         break
-            if not external_url:
-                external_url = raw_external
 
             tags = [keyword, "show_hn", "launch"]
             if not external_url:

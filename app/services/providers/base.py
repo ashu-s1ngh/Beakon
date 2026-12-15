@@ -14,6 +14,16 @@ MAX_ANSWER_BYTES = 1_000_000
 READ_BYTES = 65_536
 TOO_LARGE = "Provider answer is too large"
 HTML_TAG_RE = re.compile(r"<[^>]+>")
+HTML_ENTITY_RE = re.compile(r"&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
+NAMED_ENTITIES: dict[str, str] = {
+    "amp": "&",
+    "lt": "<",
+    "gt": ">",
+    "quot": '"',
+    "apos": "'",
+    "nbsp": " ",
+    "sol": "/",
+}
 XML_FORBIDDEN_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 
@@ -40,8 +50,24 @@ def clip_text(value: object, limit: int = TEXT_MAX_LENGTH) -> object:
     return value[:limit] if isinstance(value, str) else value
 
 
+def _decode_html_entity(match: re.Match[str]) -> str:
+    token = match.group(1)
+    if token.startswith("#x") or token.startswith("#X"):
+        try:
+            return chr(int(token[2:], 16))
+        except ValueError:
+            return match.group(0)
+    if token.startswith("#"):
+        try:
+            return chr(int(token[1:], 10))
+        except ValueError:
+            return match.group(0)
+    return NAMED_ENTITIES.get(token.lower(), match.group(0))
+
+
 def strip_html(value: str) -> str:
-    cleaned = HTML_TAG_RE.sub(" ", value)
+    unescaped = HTML_ENTITY_RE.sub(_decode_html_entity, value)
+    cleaned = HTML_TAG_RE.sub(" ", unescaped)
     return " ".join(cleaned.split())
 
 

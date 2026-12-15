@@ -38,6 +38,19 @@
         }
     }
 
+    const NON_COMPANY_HOSTS = new Set([
+        'arxiv.org', 'biorxiv.org', 'medrxiv.org', 'github.com', 'huggingface.co',
+        'pypi.org', 'npmjs.com', 'crates.io', 'news.ycombinator.com', 'ycombinator.com',
+        'reddit.com', 'old.reddit.com', 'redd.it', 'producthunt.com', 'techcrunch.com',
+        'youtube.com', 'youtu.be', 'vimeo.com', 'loom.com', 'x.com', 'twitter.com',
+        'linkedin.com', 'medium.com', 'substack.com', 'notion.site', 'notion.so', 'figma.com',
+    ]);
+
+    function isNonCompanyHost(url) {
+        const host = hostLabel(url).toLowerCase();
+        return NON_COMPANY_HOSTS.has(host);
+    }
+
     const SOURCE_LABELS = {
         github: 'GitHub',
         show_hn: 'Show HN',
@@ -97,7 +110,9 @@
         const author = row.author ? String(row.author).trim() : null;
         const sourceUrl = safeUrl(row.url);
         const websiteUrl = row.website_url ? safeUrl(row.website_url) : null;
-        const resolvedSite = websiteUrl && websiteUrl !== '#' ? websiteUrl : null;
+        const resolvedSite = (websiteUrl && websiteUrl !== '#' && !isNonCompanyHost(websiteUrl))
+            ? websiteUrl
+            : null;
         const company = companyName || author || hostLabel(resolvedSite || row.url);
 
         let parsedEnrichment = null;

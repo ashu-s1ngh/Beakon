@@ -146,7 +146,9 @@ async def auto_triage_new_leads(
 
         excluded_hosts = build_excluded_domains(getattr(radar_config, "excluded_domains", None))
         current_host = (urlparse(lead.website_url).hostname or "").lower() if lead.website_url else ""
-        if item.domain_hint and (not lead.website_url or current_host in excluded_hosts):
+        if current_host in excluded_hosts:
+            lead.website_url = None
+        if item.domain_hint and not lead.website_url:
             clean_domain = (
                 item.domain_hint.strip()
                 .removeprefix("https://")
