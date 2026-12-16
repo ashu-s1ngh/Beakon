@@ -24,7 +24,7 @@ from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.uncaught_errors import UncaughtErrorMiddleware
 from app.db.base import Base
 from app.db.models import Lead
-from app.db.session import get_db
+from app.db.session import anchored_url, engine_options, get_db
 from app.services.automation import auto_sync_github_gigs
 
 logger = logging.getLogger(__name__)
@@ -135,7 +135,7 @@ def _sync_schema(sync_conn) -> None:
 
 
 async def init_database() -> None:
-    init_engine = create_async_engine(settings.DATABASE_URL)
+    init_engine = create_async_engine(anchored_url(settings.DATABASE_URL), **engine_options(settings.DB_ECHO))
     try:
         async with init_engine.begin() as conn:
             await conn.run_sync(_sync_schema)

@@ -13,11 +13,22 @@ def engine_options(echo: bool) -> dict:
     return dict(echo=echo, hide_parameters=not echo)
 
 def anchored_url(value: str) -> URL:
-    """A relative SQLite path means "from the folder the server was started in": started in another folder, the same
-    code opens another database without a word. Such a path is read from the repo's folder; every other address is
-    handed back as read. The URL object, never its text: `str()` of a URL writes `***` in place of the password,
-    and an engine built from that text would log in with three stars. The app's engine below is built from it."""
+    """Normalize Postgres URLs for asyncpg and anchor relative SQLite paths to the repo root."""
     url = make_url(value)
+    if url.drivername in ("postgres", "postgresql", "postgresql+psycopg2", "postgresql+psycopg"):
+        query = dict(url.query)
+        sslmode = query.pop("sslmode", None)
+        query.pop("channel_binding", None)
+        if sslmode in ("require", "verify-ca", "verify-full") and "ssl" not in query:
+            query["ssl"] = "require"
+        return url.set(drivername="postgresql+asyncpg", query=query)
+    if url.drivername == "postgresql+asyncpg" and ("sslmode" in url.query or "channel_binding" in url.query):
+        query = dict(url.query)
+        sslmode = query.pop("sslmode", None)
+        query.pop("channel_binding", None)
+        if sslmode in ("require", "verify-ca", "verify-full") and "ssl" not in query:
+            query["ssl"] = "require"
+        return url.set(query=query)
     name = url.database
     if url.get_backend_name() != "sqlite" or not name or name == ":memory:" or name.startswith("file:") or Path(name).is_absolute():
         return url

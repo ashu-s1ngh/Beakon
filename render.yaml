@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: leadsense-v3
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_REQUIRED
+        value: "true"
+      - key: API_WRITE_KEY
+        sync: false
+      - key: ALLOWED_HOSTS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OUTREACH_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: OUTREACH_FROM_EMAIL
+        sync: false
+      - key: OUTREACH_FROM_NAME
+        value: LeadSense
+      - key: SCHEDULER_ENABLED
+        value: "true"
+      - key: API_DOCS_ENABLED
+        value: "false"

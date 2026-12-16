@@ -7,6 +7,65 @@
 
     const $ = (id) => document.getElementById(id);
 
+    const API_KEY_STORAGE = 'leadsense_api_key';
+
+    function getApiKey() {
+        try {
+            return (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+        } catch {
+            return '';
+        }
+    }
+
+    function setApiKey(value) {
+        try {
+            const clean = String(value || '').trim();
+            if (clean) localStorage.setItem(API_KEY_STORAGE, clean);
+            else localStorage.removeItem(API_KEY_STORAGE);
+        } catch {
+            // ignore storage errors
+        }
+    }
+
+    function updateApiKeyButton() {
+        const btn = $('api-key-btn');
+        if (!btn) return;
+        btn.textContent = getApiKey() ? '🔑 Key set' : '🔑 Key';
+    }
+
+    function promptForApiKey() {
+        const current = getApiKey();
+        const entered = window.prompt(
+            'Enter your LeadSense API key (X-API-Key). Leave blank to clear:',
+            current
+        );
+        if (entered === null) return false;
+        setApiKey(entered);
+        updateApiKeyButton();
+        showToast(entered.trim() ? 'API key saved for this browser.' : 'API key cleared.');
+        return Boolean(entered.trim());
+    }
+
+    async function apiFetch(url, options = {}) {
+        const buildInit = () => {
+            const headers = new Headers(options.headers || {});
+            const key = getApiKey();
+            if (key && !headers.has('X-API-Key')) {
+                headers.set('X-API-Key', key);
+            }
+            return { ...options, headers };
+        };
+
+        let resp = await fetch(url, buildInit());
+        if (resp.status === 401) {
+            const updated = promptForApiKey();
+            if (updated) {
+                resp = await fetch(url, buildInit());
+            }
+        }
+        return resp;
+    }
+
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>'"]/g, (ch) => ({
             '&': '&amp;',
@@ -508,7 +567,7 @@
                 lead.contactEmail = chosen;
                 renderDossier();
                 try {
-                    await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
+                    await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ contact_email: chosen }),
@@ -754,7 +813,7 @@
             const allRows = [];
             for (let page = 0; page < maxPages; page++) {
                 const offset = page * pageSize;
-                const resp = await fetch(`${API_BASE}/leads/?limit=${pageSize}&offset=${offset}`, {
+                const resp = await apiFetch(`${API_BASE}/leads/?limit=${pageSize}&offset=${offset}`, {
                     signal: AbortSignal.timeout(8000),
                 });
                 if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -784,7 +843,7 @@
 
     async function loadRecentRuns() {
         try {
-            const resp = await fetch(`${API_BASE}/runs/recent?limit=8`, { signal: AbortSignal.timeout(5000) });
+            const resp = await apiFetch(`${API_BASE}/runs/recent?limit=8`, { signal: AbortSignal.timeout(5000) });
             if (!resp.ok) return;
             const runs = await resp.json();
             if (!Array.isArray(runs) || !runs.length) return;
@@ -804,7 +863,7 @@
 
     async function loadDueOutreach() {
         try {
-            const resp = await fetch(`${API_BASE}/outreach/due?limit=50`, { signal: AbortSignal.timeout(5000) });
+            const resp = await apiFetch(`${API_BASE}/outreach/due?limit=50`, { signal: AbortSignal.timeout(5000) });
             if (!resp.ok) return;
             const rows = await resp.json();
             state.dueOutreach = Array.isArray(rows) ? rows : [];
@@ -816,7 +875,7 @@
 
     async function loadTeamMembers() {
         try {
-            const resp = await fetch(`${API_BASE}/team`, { signal: AbortSignal.timeout(5000) });
+            const resp = await apiFetch(`${API_BASE}/team`, { signal: AbortSignal.timeout(5000) });
             if (!resp.ok) return;
             const rows = await resp.json();
             state.team = Array.isArray(rows) ? rows : [];
@@ -827,7 +886,7 @@
 
     async function updateLeadStatus(leadId, backendStatus) {
         try {
-            const resp = await fetch(`${API_BASE}/leads/${encodeURIComponent(leadId)}`, {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(leadId)}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ status: backendStatus }),
@@ -915,7 +974,7 @@
 
     async function loadRadarConfig() {
         try {
-            const resp = await fetch(`${API_BASE}/leads/radar`, { signal: AbortSignal.timeout(5000) });
+            const resp = await apiFetch(`${API_BASE}/leads/radar`, { signal: AbortSignal.timeout(5000) });
             if (!resp.ok) return;
             const cfg = await resp.json();
             renderAgencyModeButtons(cfg.agency_mode || 'video_creative');
@@ -956,7 +1015,7 @@
             auto_tune: $('auto-tune-toggle')?.getAttribute('aria-checked') === 'true',
         };
         try {
-            const resp = await fetch(`${API_BASE}/leads/radar`, {
+            const resp = await apiFetch(`${API_BASE}/leads/radar`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
@@ -985,7 +1044,7 @@
         for (const src of sources) {
             try {
                 const kw = 'radar';
-                const resp = await fetch(`${API_BASE}/leads/sync?source=${encodeURIComponent(src)}&keyword=${encodeURIComponent(kw)}&triage=false`, {
+                const resp = await apiFetch(`${API_BASE}/leads/sync?source=${encodeURIComponent(src)}&keyword=${encodeURIComponent(kw)}&triage=false`, {
                     method: 'POST',
                     signal: AbortSignal.timeout(20000),
                 });
@@ -1000,7 +1059,7 @@
         }
         if (anyOk && totalNew > 0) {
             try {
-                await fetch(`${API_BASE}/leads/triage`, {
+                await apiFetch(`${API_BASE}/leads/triage`, {
                     method: 'POST',
                     signal: AbortSignal.timeout(25000),
                 });
@@ -1105,7 +1164,7 @@
 
             sendEmailBtn.disabled = true;
             sendEmailBtn.textContent = 'Sending...';
-            fetch(`${API_BASE}/outreach/${encodeURIComponent(outreachId)}/send`, {
+            apiFetch(`${API_BASE}/outreach/${encodeURIComponent(outreachId)}/send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ provider }),
@@ -1127,7 +1186,7 @@
         }
         const markSentBtn = e.target.closest('[data-mark-sent]');
         if (markSentBtn) {
-            fetch(`${API_BASE}/outreach/${encodeURIComponent(markSentBtn.dataset.markSent)}`, {
+            apiFetch(`${API_BASE}/outreach/${encodeURIComponent(markSentBtn.dataset.markSent)}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ status: 'sent' }),
@@ -1150,7 +1209,7 @@
             const payload = { step_number: 1, channel: 'email' };
             if (lead?.emailSubject) payload.subject = lead.emailSubject.slice(0, 255);
             if (lead?.aiPitch || lead?.emailPitch) payload.body = (lead.aiPitch || lead.emailPitch).slice(0, 2000);
-            fetch(`${API_BASE}/leads/${encodeURIComponent(leadId)}/outreach`, {
+            apiFetch(`${API_BASE}/leads/${encodeURIComponent(leadId)}/outreach`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
@@ -1222,7 +1281,7 @@
 
     async function exportLeadsCsv() {
         try {
-            const resp = await fetch(`${API_BASE}/leads/export`, {
+            const resp = await apiFetch(`${API_BASE}/leads/export`, {
                 signal: AbortSignal.timeout(10000),
             });
             if (!resp.ok) {
@@ -1284,7 +1343,7 @@
         lead.aiPitch = bodyText;
         if (!bodyText) return;
         try {
-            await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
+            await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ outreach_pitch: bodyText.slice(0, 2000) }),
@@ -1315,7 +1374,7 @@
 
         try {
             const suffix = force ? '?force=true' : '';
-            const resp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/research${suffix}`, {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/research${suffix}`, {
                 method: 'POST',
                 signal: AbortSignal.timeout(65000),
             });
@@ -1378,7 +1437,7 @@
         }
         try {
             const previousPitch = ($('dossier-pitch-box')?.value || lead.aiPitch || '').trim();
-            const resp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/regenerate-pitch`, {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/regenerate-pitch`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ previous_pitch: previousPitch || null }),
@@ -1447,7 +1506,7 @@
         try {
             let draft = state.dueOutreach.find((o) => Number(o.lead_id) === Number(lead.id) && o.channel === 'email' && o.status === 'draft');
             if (!draft) {
-                const createResp = await fetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/outreach`, {
+                const createResp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/outreach`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ step_number: 1, channel: 'email', subject, body }),
@@ -1460,7 +1519,7 @@
                 }
                 draft = await createResp.json();
             }
-            const sendResp = await fetch(`${API_BASE}/outreach/${encodeURIComponent(draft.id)}/send`, {
+            const sendResp = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(draft.id)}/send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ provider }),
@@ -1506,6 +1565,8 @@
     });
 
     $('open-cmd-k')?.addEventListener('click', openCommandPalette);
+    updateApiKeyButton();
+    $('api-key-btn')?.addEventListener('click', promptForApiKey);
     $('cmd-modal-backdrop')?.addEventListener('click', (e) => {
         if (e.target === $('cmd-modal-backdrop')) closeCommandPalette();
     });

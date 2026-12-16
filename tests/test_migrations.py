@@ -50,3 +50,18 @@ def test_alembic_anchors_relative_database_url_from_a_subdirectory(tmp_path):
         [*alembic, "downgrade", "base"], cwd=working, env=env, capture_output=True, text=True, timeout=30,
     )
     assert downgrade.returncode == 0, (downgrade.stdout, downgrade.stderr)
+
+
+def test_anchored_url_normalizes_neon_postgres_urls():
+    from app.db.session import anchored_url
+
+    neon = "postgresql://user:pass@ep-cool.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    parsed = anchored_url(neon)
+    assert parsed.drivername == "postgresql+asyncpg"
+    assert dict(parsed.query) == {"ssl": "require"}
+
+    legacy = "postgres://user:pass@host:5432/mydb?sslmode=require"
+    parsed_legacy = anchored_url(legacy)
+    assert parsed_legacy.drivername == "postgresql+asyncpg"
+    assert dict(parsed_legacy.query) == {"ssl": "require"}
+
