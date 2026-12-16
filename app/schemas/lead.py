@@ -320,3 +320,29 @@ class RadarConfigResponse(BaseModel):
     negative_keywords: str = ""
     auto_tune: bool
     updated_at: datetime
+
+
+class SuppressionCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    email: Annotated[str, StringConstraints(min_length=3, max_length=255), PLAIN]
+    reason: Annotated[str, StringConstraints(min_length=1, max_length=64), PLAIN] = "unsubscribe"
+    source: Optional[Annotated[str, StringConstraints(min_length=1, max_length=64), PLAIN]] = "manual"
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        clean = value.strip().lower()
+        if "@" not in clean or "." not in clean.split("@", 1)[1]:
+            raise PydanticCustomError("invalid_email", "A valid email address is required")
+        return clean
+
+
+class SuppressionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    reason: str
+    source: Optional[str] = None
+    created_at: datetime

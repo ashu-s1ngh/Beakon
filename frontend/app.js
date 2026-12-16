@@ -1092,6 +1092,7 @@
         }
         const sendEmailBtn = e.target.closest('[data-send-email]');
         if (sendEmailBtn) {
+            if (sendEmailBtn.disabled) return;
             const outreachId = sendEmailBtn.dataset.sendEmail;
             const item = state.dueOutreach.find((o) => String(o.id) === String(outreachId));
             const lead = item ? state.leads.find((l) => Number(l.id) === Number(item.lead_id)) : null;
@@ -1417,6 +1418,7 @@
     $('regenerate-pitch-btn')?.addEventListener('click', regeneratePitch);
 
     $('send-email-btn')?.addEventListener('click', async () => {
+        if ($('send-email-btn')?.disabled) return;
         const lead = state.leads.find((l) => l.id === state.currentLeadId);
         if (!lead) return;
         if (!lead.contactEmail) {

@@ -1,14 +1,15 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from sqlalchemy import func, select
+import aiohttp
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor, require_write_access
 from app.core.config import settings
-from app.db.models import Lead, OutreachLog, ScanRun, TeamMember
+from app.db.models import Lead, OutreachLog, ScanRun, SuppressedEmail, TeamMember
 from app.db.session import get_db
 from app.schemas.lead import (
     OutreachCreate,
@@ -16,14 +17,21 @@ from app.schemas.lead import (
     OutreachSendRequest,
     OutreachUpdate,
     ScanRunResponse,
+    SuppressionCreate,
+    SuppressionResponse,
     TeamMemberCreate,
     TeamMemberResponse,
 )
+from app.services.enrichment import check_domain_mx
 from app.services.mailer import MailerConfigError, MailerSendError, send_outreach_email
 
 router = APIRouter(tags=["Agency"])
 
 SENT_STATUSES = ("sent", "replied", "positive_reply")
+IN_FLIGHT_OR_SENT_STATUSES = ("sending", "sent", "replied", "positive_reply")
+FOLLOWUP_MIN_WAIT_DAYS = 3
+DOMAIN_DEDUPE_DAYS = 30
+
 PUBLIC_EMAIL_DOMAINS = frozenset({
     "gmail.com",
     "googlemail.com",
@@ -37,6 +45,14 @@ PUBLIC_EMAIL_DOMAINS = frozenset({
     "live.com",
     "aol.com",
 })
+
+
+async def _verify_recipient_mx(domain: str) -> bool:
+    if not domain or "." not in domain:
+        return False
+    timeout = aiohttp.ClientTimeout(total=10)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        return await check_domain_mx(session, domain)
 
 
 async def _enforce_daily_send_cap(db: AsyncSession, now: datetime) -> None:
@@ -56,33 +72,126 @@ async def _enforce_daily_send_cap(db: AsyncSession, now: datetime) -> None:
         )
 
 
-async def _check_duplicate_company_send(db: AsyncSession, lead_id: int, recipient_email: str) -> None:
-    existing_for_lead = (
+async def _ensure_not_suppressed(db: AsyncSession, recipient_email: str) -> None:
+    suppressed = (
         await db.execute(
-            select(OutreachLog.id).where(
-                OutreachLog.lead_id == lead_id,
-                OutreachLog.status.in_(SENT_STATUSES),
-            ).limit(1)
+            select(SuppressedEmail.id)
+            .where(func.lower(SuppressedEmail.email) == recipient_email)
+            .limit(1)
         )
     ).scalar_one_or_none()
-    if existing_for_lead is not None:
-        raise HTTPException(status_code=409, detail="An outreach message has already been sent to this lead.")
+    if suppressed is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{recipient_email} is on the suppression list.",
+        )
+
+
+async def _suppress_email_if_missing(
+    db: AsyncSession,
+    email: str | None,
+    *,
+    reason: str = "bounce",
+    source: str = "outreach",
+) -> None:
+    clean = (email or "").strip().lower()
+    if not clean or "@" not in clean or "." not in clean.split("@", 1)[1]:
+        return
+    existing = (
+        await db.execute(
+            select(SuppressedEmail.id)
+            .where(func.lower(SuppressedEmail.email) == clean)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        db.add(SuppressedEmail(email=clean, reason=reason, source=source))
+
+
+async def _check_duplicate_company_send(
+    db: AsyncSession,
+    lead: Lead,
+    recipient_email: str,
+    step_number: int,
+    now: datetime,
+) -> None:
+    if lead.status in {"replied", "booked", "proposal", "won"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Lead has already replied or progressed; follow-up email is not needed.",
+        )
+
+    lead_logs = (
+        await db.execute(
+            select(OutreachLog)
+            .where(
+                OutreachLog.lead_id == lead.id,
+                OutreachLog.status.in_(IN_FLIGHT_OR_SENT_STATUSES),
+            )
+            .order_by(OutreachLog.step_number.desc(), OutreachLog.sent_at.desc(), OutreachLog.id.desc())
+        )
+    ).scalars().all()
+
+    if any(item.status == "sending" for item in lead_logs):
+        raise HTTPException(status_code=409, detail="Another outreach email to this lead is currently sending.")
+
+    if any(item.status in {"replied", "positive_reply"} for item in lead_logs):
+        raise HTTPException(status_code=409, detail="Lead has already replied; follow-up email is not needed.")
+
+    sent_for_lead = [item for item in lead_logs if item.status == "sent"]
+    if sent_for_lead:
+        if step_number <= 1:
+            raise HTTPException(status_code=409, detail="An outreach message has already been sent to this lead.")
+        max_sent_step = max(item.step_number for item in sent_for_lead)
+        if step_number <= max_sent_step:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Step {step_number} (or later) has already been sent to this lead.",
+            )
+        sent_times = [item.sent_at or item.created_at for item in sent_for_lead]
+        latest_sent_at = max(sent_times)
+        if latest_sent_at.tzinfo is None:
+            latest_sent_at = latest_sent_at.replace(tzinfo=timezone.utc)
+        if now - latest_sent_at < timedelta(days=FOLLOWUP_MIN_WAIT_DAYS):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Follow-up step {step_number} requires waiting {FOLLOWUP_MIN_WAIT_DAYS} days "
+                    "after the previous send."
+                ),
+            )
 
     domain = recipient_email.rsplit("@", 1)[-1].strip().lower() if "@" in recipient_email else ""
     if domain and domain not in PUBLIC_EMAIL_DOMAINS:
-        existing_domain = (
+        other_domain_logs = (
             await db.execute(
-                select(OutreachLog.id).where(
-                    OutreachLog.status.in_(SENT_STATUSES),
+                select(OutreachLog).where(
+                    OutreachLog.lead_id != lead.id,
+                    OutreachLog.status.in_(IN_FLIGHT_OR_SENT_STATUSES),
                     func.lower(OutreachLog.recipient_email).like(f"%@{domain}"),
-                ).limit(1)
+                )
             )
-        ).scalar_one_or_none()
-        if existing_domain is not None:
+        ).scalars().all()
+        if any(item.status == "sending" for item in other_domain_logs):
             raise HTTPException(
                 status_code=409,
-                detail=f"An outreach email was already sent to @{domain}.",
+                detail=f"An outreach email to @{domain} is currently sending.",
             )
+        if any(item.status in {"replied", "positive_reply"} for item in other_domain_logs):
+            raise HTTPException(
+                status_code=409,
+                detail=f"A contact at @{domain} has already replied.",
+            )
+        cutoff = now - timedelta(days=DOMAIN_DEDUPE_DAYS)
+        for item in other_domain_logs:
+            sent_ts = item.sent_at or item.created_at
+            if sent_ts.tzinfo is None:
+                sent_ts = sent_ts.replace(tzinfo=timezone.utc)
+            if sent_ts >= cutoff:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"An outreach email was already sent to @{domain} within the last {DOMAIN_DEDUPE_DAYS} days.",
+                )
 
 
 @router.get("/runs/recent", response_model=list[ScanRunResponse])
@@ -167,6 +276,53 @@ async def get_due_outreach(
     return result.scalars().all()
 
 
+@router.get("/outreach/suppressions", response_model=list[SuppressionResponse])
+async def list_suppressions(
+    limit: int = Query(100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(SuppressedEmail).order_by(SuppressedEmail.created_at.desc(), SuppressedEmail.id.desc()).limit(limit)
+    result = await db.execute(stmt)
+    return result.scalars().all()
+
+
+@router.post("/outreach/suppressions", response_model=SuppressionResponse)
+async def add_suppression(
+    payload: SuppressionCreate,
+    db: AsyncSession = Depends(get_db),
+    actor: Actor = Depends(require_write_access),
+):
+    entry = SuppressedEmail(
+        email=payload.email,
+        reason=payload.reason,
+        source=payload.source,
+    )
+    db.add(entry)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Email is already on the suppression list.") from None
+    await db.refresh(entry)
+    return entry
+
+
+@router.delete("/outreach/suppressions/{suppression_id}", status_code=204)
+async def remove_suppression(
+    suppression_id: int,
+    db: AsyncSession = Depends(get_db),
+    actor: Actor = Depends(require_write_access),
+):
+    entry = (
+        await db.execute(select(SuppressedEmail).where(SuppressedEmail.id == suppression_id))
+    ).scalar_one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Suppression entry not found")
+    await db.delete(entry)
+    await db.commit()
+    return Response(status_code=204)
+
+
 @router.post("/leads/{lead_id}/outreach", response_model=OutreachResponse)
 async def create_lead_outreach(
     lead_id: int,
@@ -228,6 +384,8 @@ async def update_outreach(
     if payload.status == "sent" and log.status != "sent":
         await _enforce_daily_send_cap(db, now)
         log.sent_at = now
+        if not log.recipient_email and lead is not None and lead.contact_email:
+            log.recipient_email = lead.contact_email.strip().lower()
         if lead is not None and lead.status in {"new", "qualified"}:
             lead.status = "contacted"
 
@@ -238,6 +396,10 @@ async def update_outreach(
         if lead is not None and lead.status not in {"booked", "proposal", "won"}:
             lead.status = "replied"
 
+    elif payload.status == "bounced":
+        target_email = log.recipient_email or (lead.contact_email if lead is not None else None)
+        await _suppress_email_if_missing(db, target_email, reason="bounce", source="outreach_patch")
+
     updates = payload.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(log, field, value)
@@ -245,6 +407,7 @@ async def update_outreach(
     await db.commit()
     await db.refresh(log)
     return log
+
 
 @router.post("/outreach/{outreach_id}/send", response_model=OutreachResponse)
 async def send_outreach_entry(
@@ -270,9 +433,29 @@ async def send_outreach_entry(
         raise HTTPException(status_code=400, detail="Recipient domain MX record is not verified.")
 
     now = datetime.now(timezone.utc)
-    await _enforce_daily_send_cap(db, now)
     recipient = lead.contact_email.strip().lower()
-    await _check_duplicate_company_send(db, lead.id, recipient)
+    domain = recipient.rsplit("@", 1)[-1].strip().lower() if "@" in recipient else ""
+
+    await _ensure_not_suppressed(db, recipient)
+    await _enforce_daily_send_cap(db, now)
+    await _check_duplicate_company_send(db, lead, recipient, log.step_number, now)
+
+    mx_ok = await _verify_recipient_mx(domain)
+    lead.mx_checked_at = now
+    if not mx_ok:
+        lead.mx_verified = False
+        await db.commit()
+        raise HTTPException(status_code=400, detail="Recipient domain MX record is not verified.")
+
+    claim = await db.execute(
+        update(OutreachLog)
+        .where(OutreachLog.id == outreach_id, OutreachLog.status == "draft")
+        .values(status="sending")
+    )
+    if claim.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Outreach entry is already sending or sent.")
+    await db.commit()
 
     try:
         result = await send_outreach_email(
@@ -282,21 +465,50 @@ async def send_outreach_entry(
             provider=payload.provider if payload else None,
         )
     except MailerConfigError as err:
+        await db.execute(
+            update(OutreachLog)
+            .where(OutreachLog.id == outreach_id, OutreachLog.status == "sending")
+            .values(status="draft", error_message=str(err)[:500])
+        )
+        await db.commit()
         raise HTTPException(status_code=400, detail=str(err)) from None
     except MailerSendError as err:
-        log.error_message = str(err)[:500]
+        await db.execute(
+            update(OutreachLog)
+            .where(OutreachLog.id == outreach_id, OutreachLog.status == "sending")
+            .values(status="draft", error_message=str(err)[:500])
+        )
         await db.commit()
         raise HTTPException(status_code=502, detail=str(err)) from None
+    except Exception as exc:
+        await db.execute(
+            update(OutreachLog)
+            .where(OutreachLog.id == outreach_id, OutreachLog.status == "sending")
+            .values(status="draft", error_message=f"Unexpected send error: {type(exc).__name__}")
+        )
+        await db.commit()
+        raise
 
-    log.status = "sent"
-    log.sent_at = now
-    log.recipient_email = recipient
-    log.provider = result.provider
-    log.provider_message_id = result.message_id
-    log.error_message = None
+    sent_at = datetime.now(timezone.utc)
+    await db.execute(
+        update(OutreachLog)
+        .where(OutreachLog.id == outreach_id)
+        .values(
+            status="sent",
+            sent_at=sent_at,
+            recipient_email=recipient,
+            provider=result.provider,
+            provider_message_id=result.message_id,
+            error_message=None,
+        )
+    )
     if lead.status in {"new", "qualified"}:
-        lead.status = "contacted"
+        await db.execute(
+            update(Lead)
+            .where(Lead.id == lead.id)
+            .values(status="contacted")
+        )
 
     await db.commit()
-    await db.refresh(log)
-    return log
+    refreshed = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id))).scalar_one()
+    return refreshed

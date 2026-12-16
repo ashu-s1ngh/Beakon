@@ -101,19 +101,6 @@ class Settings(BaseSettings):
     OUTREACH_UNSUBSCRIBE_TEXT: str = ""
     OUTREACH_DAILY_CAP: int = Field(default=25, ge=1, le=500)
 
-    # Outbound email delivery (Resend HTTP API preferred, SMTP fallback)
-    RESEND_API_KEY: Annotated[SecretStr, AfterValidator(plain_token), BeforeValidator(hide_token)] = SecretStr("")
-    SMTP_HOST: str = ""
-    SMTP_PORT: int = Field(default=587, ge=1, le=65_535)
-    SMTP_USERNAME: str = ""
-    SMTP_PASSWORD: Annotated[SecretStr, BeforeValidator(hide_token)] = SecretStr("")
-    SMTP_USE_TLS: bool = True
-    OUTREACH_FROM_EMAIL: str = ""
-    OUTREACH_FROM_NAME: str = "LeadSense"
-    OUTREACH_REPLY_TO: str = ""
-    OUTREACH_UNSUBSCRIBE_TEXT: str = ""
-    OUTREACH_DAILY_CAP: int = Field(default=25, ge=1, le=500)
-
     # SQLAlchemy's own error for an address it cannot read repeats the piece it stopped at, and with the `@host` left
     # out that piece is the password; the engine is built when the app is imported, so it would be printed at start-up.
     # Here the address is refused in fixed words, `from None` keeps SQLAlchemy's error from being chained behind

@@ -344,10 +344,20 @@ async def update_lead(
     updates = lead_in.model_dump(exclude_unset=True)
     if "contact_email" in updates:
         raw_email = updates.pop("contact_email")
+        current_email = (db_lead.contact_email or "").strip().lower()
         if raw_email:
             candidate_email = raw_email.strip().lower()
             if "@" in candidate_email and "." in candidate_email.split("@", 1)[1]:
-                db_lead.contact_email = candidate_email
+                if candidate_email != current_email:
+                    db_lead.contact_email = candidate_email
+                    db_lead.email_source = "manual"
+                    db_lead.mx_verified = False
+                    db_lead.mx_checked_at = None
+        elif db_lead.contact_email is not None:
+            db_lead.contact_email = None
+            db_lead.email_source = None
+            db_lead.mx_verified = False
+            db_lead.mx_checked_at = None
     if "outreach_pitch" in updates:
         pitch_val = updates.pop("outreach_pitch")
         try:
