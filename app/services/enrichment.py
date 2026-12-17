@@ -19,10 +19,22 @@ from app.core.filters import (
 )
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, RadarConfig
+from app.services.contacts import (
+    LINKEDIN_PERSON_RE,
+    build_people,
+    discover_pages,
+    hidden_emails,
+    json_ld_facts,
+    name_is_grounded,
+    people_from_page,
+    seniority,
+)
 from app.services.llm import generate_structured_json
 from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirects, public_session, strip_html
 
 _last_web_search_at: float = 0.0
+# Pages read after the homepage: discovered team/about/contact/legal pages first, then the usual paths.
+MAX_EXTRA_PAGES = 5
 WEB_SEARCH_COOLDOWN_SECONDS = 8.0
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -34,11 +46,25 @@ FOUNDER_EMAIL_PREFIXES = ("founder", "ceo", "cto", "coo")
 GROWTH_SALES_EMAIL_PREFIXES = ("growth", "sales", "partnerships")
 VIDEO_RE = re.compile(r"<video\b|youtube\.com/embed|youtu\.be/|vimeo\.com/|loom\.com/|wistia\.", re.IGNORECASE)
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
+# One alternative per platform, each with its own handle shape. (The old single pattern put a `/` after
+# `youtube.com/@`, so no YouTube link ever matched.)
 SOCIAL_RE = re.compile(
-    r"https://(?:www\.)?(?:x\.com|twitter\.com|linkedin\.com/(?:in|company)|github\.com|youtube\.com/(?:@|channel/|c/)|instagram\.com)/[a-zA-Z0-9_.-]+",
+    r"https://(?:www\.|m\.|[a-z]{2}\.)?(?:"
+    r"(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}(?![A-Za-z0-9_])"
+    r"|linkedin\.com/(?:in|company)/[A-Za-z0-9_%.-]{2,100}"
+    r"|github\.com/[A-Za-z0-9-]{1,39}(?![A-Za-z0-9-])"
+    r"|youtube\.com/(?:@[A-Za-z0-9_.-]{2,100}|channel/[A-Za-z0-9_-]{10,40}|c/[A-Za-z0-9_.-]{2,100})"
+    r"|instagram\.com/[A-Za-z0-9_.]{2,30}"
+    r"|tiktok\.com/@[A-Za-z0-9_.]{2,30}"
+    r"|facebook\.com/[A-Za-z0-9.]{3,80}"
+    r"|crunchbase\.com/organization/[a-z0-9-]{2,100}"
+    r")",
     re.IGNORECASE,
 )
-SOCIAL_SKIP_PATHS = frozenset({"share", "intent", "sharer", "login", "signup", "home", "explore", "watch", "embed"})
+SOCIAL_SKIP_PATHS = frozenset({
+    "share", "intent", "sharer", "sharer.php", "login", "signup", "home", "explore", "watch", "embed", "i",
+    "search", "hashtag", "tr", "plugins", "dialog", "privacy", "policies", "legal", "about", "settings",
+})
 
 EXCLUDED_DOMAINS = DEFAULT_EXCLUDED_DOMAINS
 
@@ -166,22 +192,22 @@ def _extract_socials(text: str, existing: list[dict[str, str]] | None = None) ->
         parts = [p for p in urlparse(url).path.split("/") if p]
         if not parts or parts[-1].lower() in SOCIAL_SKIP_PATHS:
             continue
-        host = (urlparse(url).hostname or "").lower().removeprefix("www.")
-        if "linkedin.com" in host:
-            platform = "linkedin"
-        elif host in {"x.com", "twitter.com"}:
-            platform = "x"
-        elif "github.com" in host:
-            platform = "github"
-        elif "youtube.com" in host:
-            platform = "youtube"
-        elif "instagram.com" in host:
-            platform = "instagram"
-        else:
-            platform = host
+        host = (urlparse(url).hostname or "").lower()
+        base_host = ".".join(host.split(".")[-2:])
+        platform = {
+            "linkedin.com": "linkedin",
+            "x.com": "x",
+            "twitter.com": "x",
+            "github.com": "github",
+            "youtube.com": "youtube",
+            "instagram.com": "instagram",
+            "tiktok.com": "tiktok",
+            "facebook.com": "facebook",
+            "crunchbase.com": "crunchbase",
+        }.get(base_host, base_host)
         found[key] = {"platform": platform, "url": url}
 
-    priority = {"linkedin": 5, "x": 4, "github": 3, "youtube": 2, "instagram": 1}
+    priority = {"linkedin": 6, "x": 5, "github": 4, "youtube": 3, "crunchbase": 3, "instagram": 2, "tiktok": 2, "facebook": 1}
     return sorted(
         found.values(),
         key=lambda item: (priority.get(item["platform"], 0), 1 if "/in/" in item["url"] else 0),
@@ -415,6 +441,9 @@ async def research_lead_website(
     collected_text: list[str] = []
     homepage_html = ""
     fallback_summary = ""
+    people_found: list[dict] = []
+    profile_links: list[str] = []
+    page_texts: list[str] = []
 
     excluded_domains = build_excluded_domains(getattr(radar_config, "excluded_domains", None))
 
@@ -440,15 +469,11 @@ async def research_lead_website(
             website = await _step_c_search_company_web(session, lead)
 
         site_host = ""
+        site_mx_verified = False
         if website and is_public_https_url(website):
             root = _normalize_root(website)
             website = root
             site_host = (urlsplit(root).hostname or "").lower().removeprefix("www.")
-            pages_to_check = [root]
-            for path in ("/contact", "/about", "/team"):
-                candidate = urljoin(root, path)
-                if candidate not in pages_to_check:
-                    pages_to_check.append(candidate)
 
             async def _fetch_page_safe(target_url: str) -> bytes | None:
                 try:
@@ -456,19 +481,15 @@ async def research_lead_website(
                 except Exception:
                     return None
 
-            page_results = await asyncio.gather(
-                *(_fetch_page_safe(u) for u in pages_to_check),
-                check_domain_mx(session, site_host),
-            )
-            raw_pages = page_results[:-1]
-            site_mx_verified = bool(page_results[-1])
-            for page_url, raw in zip(pages_to_check, raw_pages):
+            async def _read_page(page_url: str, raw: bytes | None) -> str:
+                """Record one page's emails, people, profiles and text; return its HTML."""
+                nonlocal homepage_html, fallback_summary, discovered_socials
                 html = raw.decode("utf-8", errors="ignore") if raw else ""
                 visible_html = SCRIPT_STYLE_RE.sub(" ", html) if html else ""
                 cleaned_page = strip_html(visible_html) if visible_html else ""
 
                 # Fallback to Jina Reader for JS-rendered SPAs (React/Next.js/Framer) or 403s
-                if page_url in (root, urljoin(root, "/contact")) and len(cleaned_page) < 400:
+                if (page_url == root or "contact" in page_url.lower()) and len(cleaned_page) < 400:
                     try:
                         jina_prefix = "https://" + "r.jina.ai/"
                         jina_raw = await fetch_with_safe_redirects(
@@ -484,7 +505,7 @@ async def research_lead_website(
                         pass
 
                 if not html and not cleaned_page:
-                    continue
+                    return ""
 
                 pages_checked.append(page_url)
                 if page_url == root:
@@ -495,20 +516,58 @@ async def research_lead_website(
                             fallback_summary = strip_html(title_match.group(1))[:200]
                     if not fallback_summary and cleaned_page:
                         fallback_summary = cleaned_page[:200]
+                org_links: list[str] = []
                 if html:
                     for m in MAILTO_RE.findall(html):
                         email_candidates.append((m, "mailto"))
                     for f_m in FORM_EMAIL_RE.findall(html):
                         email_candidates.append((f_m, "form"))
+                    facts = json_ld_facts(html)
+                    people_found.extend(facts["people"])
+                    for e in facts["emails"]:
+                        email_candidates.append((e, "structured data"))
+                    org_links = facts["links"]
+                    profile_links.extend(org_links)
+                    for person in facts["people"]:
+                        profile_links.extend(person["links"])
+                    profile_links.extend(m.group(0) for m in LINKEDIN_PERSON_RE.finditer(html[:1_000_000]))
+                    people_found.extend(people_from_page(visible_html, cleaned_page))
+                for hidden in hidden_emails(html, cleaned_page):
+                    email_candidates.append((hidden, "website"))
                 for t_m in EMAIL_RE.findall(cleaned_page):
                     email_candidates.append((t_m, "website"))
-                discovered_socials = _extract_socials(html or cleaned_page, discovered_socials)
+                discovered_socials = _extract_socials(" ".join([html or cleaned_page, *org_links]), discovered_socials)
                 if cleaned_page:
                     collected_text.append(" ".join(cleaned_page.split())[:1500])
+                    page_texts.append(cleaned_page)
+                return html
+
+            # The homepage first: its own links show where the team, about and contact pages are.
+            root_raw, site_mx_verified = await asyncio.gather(
+                _fetch_page_safe(root), check_domain_mx(session, site_host)
+            )
+            root_html = await _read_page(root, root_raw)
+            pages_to_check = discover_pages(root_html, root)
+            for path in ("/about", "/team", "/contact"):
+                fallback = urljoin(root, path)
+                if len(pages_to_check) >= MAX_EXTRA_PAGES:
+                    break
+                if fallback not in pages_to_check and not any(path[1:] in p.lower() for p in pages_to_check):
+                    pages_to_check.append(fallback)
+            pages_to_check = pages_to_check[:MAX_EXTRA_PAGES]
+            raw_pages = await asyncio.gather(*(_fetch_page_safe(u) for u in pages_to_check))
+            for page_url, raw in zip(pages_to_check, raw_pages):
+                await _read_page(page_url, raw)
+            site_mx_verified = bool(site_mx_verified)
 
         ranked_emails = _rank_emails(email_candidates, site_host)
+        people = build_people(people_found, [e["email"] for e in ranked_emails], profile_links, site_host)
         contact_email = ranked_emails[0]["email"] if ranked_emails else (lead.contact_email or prof_email)
         email_source = ranked_emails[0]["source"] if ranked_emails else lead.email_source
+        # A decision maker's own address, found on the site, beats a shared inbox.
+        top_found = next((p for p in people if p["email_status"] == "found" and seniority(p["role"]) >= 4), None)
+        if top_found:
+            contact_email, email_source = top_found["email"], "decision maker"
         discovered_social = discovered_socials[0]["url"] if discovered_socials else (lead.contact_social_url or prof_social)
 
         mx_domain = contact_email.split("@", 1)[1] if (contact_email and "@" in contact_email) else site_host
@@ -550,7 +609,8 @@ async def research_lead_website(
             f"Signal ({lead.source}): {lead.title}\n"
             f"Website: {website or 'Not found'}\n"
             f"Our Offer: {offer_text}\n\n"
-            f"Candidate Emails: {json.dumps([e['email'] for e in ranked_emails])}\n\n"
+            f"Candidate Emails: {json.dumps([e['email'] for e in ranked_emails])}\n"
+            f"People Found On Site: {json.dumps([{'name': p['name'], 'role': p['role']} for p in people])}\n\n"
             f"<scraped_data>\nContext: {lead.raw_context or 'N/A'}\n\n"
             f"Website Text Snapshot:\n{site_corpus}\n</scraped_data>"
         ),
@@ -564,13 +624,29 @@ async def research_lead_website(
         use_research_model=True,
     )
 
-    if audit and audit.best_contact_email:
+    # The model's pick among the emails found; a decision maker's own found address still comes first.
+    if audit and audit.best_contact_email and not top_found:
         picked = audit.best_contact_email.strip().lower()
         matching = [item for item in ranked_emails if item["email"] == picked]
         if matching:
             ranked_emails = matching + [item for item in ranked_emails if item["email"] != picked]
             contact_email = matching[0]["email"]
             email_source = matching[0]["source"]
+
+    # A founder the model names is kept only if the name is written in what it read: it can invent a plausible one.
+    founder_name = founder_role = None
+    if audit and name_is_grounded(audit.founder_name, *page_texts, lead.raw_context or "", lead.title or ""):
+        founder_name = audit.founder_name.strip()
+        founder_role = (audit.founder_role or "").strip()[:80] or None
+        people = build_people(
+            people_found,
+            [e["email"] for e in ranked_emails],
+            profile_links,
+            site_host,
+            extra_names=[(founder_name, founder_role or "Founder", "AI (from site text)")],
+        )
+    if people and not founder_name:
+        founder_name, founder_role = people[0]["name"], people[0]["role"]
 
     merged_gaps = list(fallback_gaps)
     if audit:
@@ -586,8 +662,9 @@ async def research_lead_website(
 
     return {
         "company_name": lead.company_name,
-        "founder_name": audit.founder_name if audit else None,
-        "founder_role": audit.founder_role if audit else None,
+        "founder_name": founder_name,
+        "founder_role": founder_role,
+        "people": people,
         "website_url": website,
         "contact_email": contact_email,
         "contact_emails": ranked_emails,

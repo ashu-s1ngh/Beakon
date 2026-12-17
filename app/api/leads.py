@@ -298,6 +298,7 @@ async def research_lead(
         "outreach_pitch": result.get("outreach_pitch", ""),
         "founder_name": result.get("founder_name"),
         "founder_role": result.get("founder_role"),
+        "people": result.get("people", []),
         "contact_emails": result.get("contact_emails", []),
         "socials": result.get("socials", []),
         "mx_label": result["mx_label"],

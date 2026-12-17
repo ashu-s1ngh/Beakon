@@ -237,6 +237,7 @@
             contactEmails: Array.isArray(parsedEnrichment?.contact_emails) ? parsedEnrichment.contact_emails : (prev?.contactEmails || []),
             contactSocialUrl: row.contact_social_url ? safeUrl(row.contact_social_url) : null,
             socials: Array.isArray(parsedEnrichment?.socials) ? parsedEnrichment.socials : (prev?.socials || []),
+            people: Array.isArray(parsedEnrichment?.people) ? parsedEnrichment.people : (prev?.people || []),
             founderName: parsedEnrichment?.founder_name || prev?.founderName || null,
             founderRole: parsedEnrichment?.founder_role || prev?.founderRole || null,
             emailSource: row.email_source || null,
@@ -573,6 +574,8 @@
             ? `<span class="pill pill-green">${lead.mxVerified ? '✓ Domain accepts email (MX)' : 'Public email found'}${sourceTag}</span><p class="mt-2 text-sm font-medium text-slate-800">${escapeHtml(lead.contactEmail)}</p>${altEmailHtml}`
             : `<span class="pill pill-neutral">${lead.mxVerified ? 'Domain accepts email (MX) · No public email' : 'No email extracted yet'}</span>`;
 
+        renderPeople(lead);
+
         document.querySelectorAll('[data-select-email]').forEach((btn) => {
             btn.addEventListener('click', async () => {
                 const chosen = btn.dataset.selectEmail;
@@ -605,6 +608,33 @@
         }
 
         updatePitchBox(lead);
+    }
+
+    // Decision makers found on the company's own site. A "found" address was published there and can be chosen as
+    // the send address; a "guessed" one only follows the company's proven pattern, so it is shown, marked, and
+    // never offered as a one-click choice.
+    function renderPeople(lead) {
+        const el = $('dossier-people');
+        if (!el) return;
+        const people = (Array.isArray(lead.people) ? lead.people : []).filter((p) => p && p.name);
+        if (!people.length) {
+            el.innerHTML = '';
+            return;
+        }
+        el.innerHTML = `<p class="field-label">DECISION MAKERS</p>` + people.map((p) => {
+            const links = [['LinkedIn', p.linkedin], ['X', p.x]]
+                .filter(([, url]) => url && safeUrl(url) !== '#')
+                .map(([label, url]) => `<a href="${escapeHtml(safeUrl(url))}" target="_blank" rel="noopener noreferrer" class="pill pill-violet">${label} \u2197</a>`)
+                .join(' ');
+            let email = '';
+            if (p.email && p.email_status === 'found') {
+                const active = p.email === lead.contactEmail;
+                email = `<button type="button" class="pill ${active ? 'pill-green' : 'pill-neutral'}" data-select-email="${escapeHtml(p.email)}" title="Published on their website">${escapeHtml(p.email)}</button>`;
+            } else if (p.email && p.email_status === 'guessed') {
+                email = `<span class="pill pill-neutral" title="Not published: follows the address pattern of a colleague's published email. Check before sending.">${escapeHtml(p.email)} \u00b7 guessed</span>`;
+            }
+            return `<div class="mt-2 text-sm"><p class="font-medium text-slate-800">${escapeHtml(p.name)}<span class="text-xs text-slate-500">${p.role ? ' \u00b7 ' + escapeHtml(p.role) : ''}</span></p><div class="mt-1 flex flex-wrap gap-1.5">${email} ${links}</div></div>`;
+        }).join('');
     }
 
     function updatePitchBox(lead) {
@@ -1403,6 +1433,7 @@
             mapped.detectedGaps = Array.isArray(data.detected_gaps) ? data.detected_gaps : mapped.detectedGaps;
             if (Array.isArray(data.contact_emails)) mapped.contactEmails = data.contact_emails;
             if (Array.isArray(data.socials)) mapped.socials = data.socials;
+            if (Array.isArray(data.people)) mapped.people = data.people;
             if (data.founder_name) mapped.founderName = data.founder_name;
             if (data.founder_role) mapped.founderRole = data.founder_role;
             mapped.pagesChecked = Array.isArray(data.pages_checked) ? data.pages_checked : mapped.pagesChecked;
