@@ -4,6 +4,22 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-18, session 34 continued: pitches never reveal the source; trademark filings deferred
+
+**Asked:** Look through the owner's saved Instagram posts for ideas (the owner signed in themselves in the browser pane; nothing was liked, followed or changed), then build the two picks: a rule that pitches never say where a lead was found, and trademark filings as a source. Security first.
+
+**Ideas from the saved posts:** of 336 saved posts, about 40 were about lead generation, scraping and outreach. Two stood out: a new trademark filing as the earliest public sign a brand is coming, and "don't mention the filing, talk about their launch". Others matched decisions already made (approve before anything sends) or were skipped (paid email-finder services break the $0 budget; Google Maps scrapers are the wrong client and against Google's terms; browser-based scrapers add server risk).
+
+**Pitch rule (done):** new `app/services/pitch_rules.py` holds one rule (`SOURCE_PRIVACY_RULE`), a check (`reveals_source`) and a safe fallback (`safe_fallback_pitch`). Both AI pitch writers get the rule; every AI pitch is checked and replaced by the fallback if it names a platform, funding, hiring, a filing, a loan or research. The check matters because a model can ignore an instruction, and a scraped page can carry text that tells it to. The schema descriptions sent to the model had asked for a pitch "referencing their signal"; changed.
+
+**Found on the way:** the fallbacks themselves gave the source away: "saw Acme on HN Hiring", the quoted title "Launch HN: Acme (YC W26)", a greeting by HN username, and `news.ycombinator.com` as the company in a subject line. The server's draft default, the research fallback, the regenerate fallback and the dashboard's defaults now use only a real company name and a founder's name, or "there". What the user writes is sent as written.
+
+**Tests:** `tests/test_pitch_rules.py`, 28 offline tests. Mutation check: with `reveals_source` switched off, 17 fail; restored, all pass. Full suite: only the failures already on `main`.
+
+**Trademark filings (deferred by the owner):** researched first. Since 2026 USPTO data needs a USPTO.gov account with two-factor sign-in and an API key, which only the owner can create. There is no feed of new filings: the daily bulk file is a zip (17 MB compressed on average in 2013) of every status change, in XML built on a DOCTYPE. That breaks two PRD rules (1 MB body cap, DOCTYPE refused) and would need a deliberate exception, zip-bomb limits, a hardened XML parser (a new dependency) and a memory check on Render's free tier. The email on a filing is often the lawyer's. Owner's decision: not now.
+
+---
+
 ## 2026-12-17 to 2026-12-18, session 34: security fixes, scoring fixes, decision-maker contacts and two Hacker News sources
 
 **Asked:** Check the whole repository (cloned from GitHub) for bugs and vulnerabilities; fix the two most serious ones; then recommend how to get better leads ("security is our top priority"), implement the first batch, run the app for real, improve contact extraction with an emphasis on decision makers and socials, suggest new free sources, add the Hacker News ones, explain each source in the dashboard, look again at why Launch HN leads scored low, and keep this journal.

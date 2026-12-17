@@ -22,6 +22,7 @@ from app.schemas.lead import (
     TeamMemberCreate,
     TeamMemberResponse,
 )
+from app.services.pitch_rules import reveals_source, safe_fallback_pitch
 from app.services.enrichment import check_domain_mx
 from app.services.mailer import MailerConfigError, MailerSendError, send_outreach_email
 from app.services.providers.base import public_session
@@ -341,17 +342,25 @@ async def create_lead_outreach(
         if member is None:
             raise HTTPException(status_code=404, detail="Team member not found")
 
-    target_name = lead.company_name or lead.author or lead.title[:40]
+    # Defaults name no source: no post title, no username. What the user wrote themselves is theirs to send.
     ai_pitch = None
+    founder_name = None
     if lead.enrichment_json:
         try:
             enrichment = json.loads(lead.enrichment_json)
-            if isinstance(enrichment, dict) and isinstance(enrichment.get("outreach_pitch"), str):
-                ai_pitch = enrichment["outreach_pitch"].strip() or None
+            if isinstance(enrichment, dict):
+                if isinstance(enrichment.get("outreach_pitch"), str):
+                    ai_pitch = enrichment["outreach_pitch"].strip() or None
+                if isinstance(enrichment.get("founder_name"), str):
+                    founder_name = enrichment["founder_name"].strip() or None
         except Exception:
             ai_pitch = None
-    subject = payload.subject or f"quick note on {target_name}"[:255]
-    body = payload.body or ai_pitch or f"hey {target_name}, saw \"{lead.title}\" and wanted to reach out."
+    if ai_pitch and reveals_source(ai_pitch):
+        ai_pitch = None
+    subject = payload.subject or (f"quick idea for {lead.company_name}" if lead.company_name else "quick idea")[:255]
+    body = payload.body or ai_pitch or safe_fallback_pitch(
+        founder_name, lead.company_name, "how your product comes across in its first few seconds"
+    )
 
     log = OutreachLog(
         lead_id=lead.id,

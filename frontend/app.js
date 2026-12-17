@@ -252,9 +252,10 @@
             pagesChecked: hydratedPages,
             dossierLoaded: hasDossier,
             dossierCached: Boolean(parsedEnrichment ? true : prev?.dossierCached),
-            emailSubject: prev?.emailSubject || `quick note on ${company}`,
-            emailPitch: hydratedPitch || prev?.emailPitch || `hey ${company},\n\nsaw "${row.title || 'your recent update'}" and wanted to reach out.\n\nopen to a quick chat?`,
-            dmPitch: hydratedPitch || prev?.dmPitch || `hey ${company} — saw "${row.title || 'your recent update'}" and wanted to connect.`,
+            // Fallback text names no source: no post title, no username, no host. Only a real company name.
+            emailSubject: prev?.emailSubject || (companyName ? `quick idea for ${companyName}` : 'quick idea'),
+            emailPitch: hydratedPitch || prev?.emailPitch || `hi there,\n\ncame across ${companyName || 'your product'} and had a quick idea for how it could come across in its first few seconds.\n\nopen to a 30-second look?`,
+            dmPitch: hydratedPitch || prev?.dmPitch || `hi, came across ${companyName || 'your product'} and had a quick idea for it. open to a 30-second look?`,
             aiPitch: hydratedPitch,
         };
     }
@@ -1534,7 +1535,7 @@
             showToast('Recipient domain MX is not verified yet. Run Research first.');
             return;
         }
-        const subject = (lead.emailSubject || `quick note on ${lead.company}`).slice(0, 255);
+        const subject = (lead.emailSubject || (lead.companyName ? `quick idea for ${lead.companyName}` : 'quick idea')).slice(0, 255);
         const body = (lead.emailPitch || lead.aiPitch || '').trim().slice(0, 2000);
         if (!body) {
             showToast('Write or generate an email pitch first.');
