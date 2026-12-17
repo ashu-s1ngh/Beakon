@@ -48,6 +48,12 @@ async def require_write_access(request: Request) -> Actor:
     return Actor(subject="api-key-user", role="owner", workspace_id="local")
 
 
+# Reads return contact emails, draft emails, the suppression list and pipeline value, so they need the same key as
+# writes. One object under two names: FastAPI runs a dependency once per request, so a route that names both
+# (router-level and its own) checks the key once.
+require_api_access = require_write_access
+
+
 def require_role(*allowed_roles: str):
     async def _check(actor: Actor = Depends(require_write_access)) -> Actor:
         if actor.role not in allowed_roles:

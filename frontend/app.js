@@ -46,6 +46,10 @@
         return Boolean(entered.trim());
     }
 
+    // Reads need the key too, so the page's first parallel loads can all get 401 together. Only the first one asks;
+    // the others see the key changed since they were sent and retry with it.
+    let keyPromptOpen = false;
+
     async function apiFetch(url, options = {}) {
         const buildInit = () => {
             const headers = new Headers(options.headers || {});
@@ -56,10 +60,19 @@
             return { ...options, headers };
         };
 
+        const sentKey = getApiKey();
         let resp = await fetch(url, buildInit());
         if (resp.status === 401) {
-            const updated = promptForApiKey();
-            if (updated) {
+            let retry = getApiKey() !== sentKey && Boolean(getApiKey());
+            if (!retry && !keyPromptOpen) {
+                keyPromptOpen = true;
+                try {
+                    retry = promptForApiKey();
+                } finally {
+                    keyPromptOpen = false;
+                }
+            }
+            if (retry) {
                 resp = await fetch(url, buildInit());
             }
         }

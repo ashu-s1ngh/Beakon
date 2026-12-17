@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import Actor, require_write_access
+from app.core.auth import Actor, require_api_access, require_write_access
 from app.core.config import settings
 from app.db.models import Lead, OutreachLog, ScanRun, SuppressedEmail, TeamMember
 from app.db.session import get_db
@@ -25,7 +25,7 @@ from app.schemas.lead import (
 from app.services.enrichment import check_domain_mx
 from app.services.mailer import MailerConfigError, MailerSendError, send_outreach_email
 
-router = APIRouter(tags=["Agency"])
+router = APIRouter(tags=["Agency"], dependencies=[Depends(require_api_access)])
 
 SENT_STATUSES = ("sent", "replied", "positive_reply")
 IN_FLIGHT_OR_SENT_STATUSES = ("sending", "sent", "replied", "positive_reply")

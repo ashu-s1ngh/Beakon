@@ -2668,7 +2668,7 @@ def test_app_imports_these_27_top_level_modules_and_none_relatively():
     assert sorted({name.split(".")[0] for names in named for name in names}) == [
         "aiohttp", "app", "apscheduler", "asyncio", "collections", "contextlib", "csv", "dataclasses", "datetime",
         "email", "errno", "fastapi", "hmac", "io", "ipaddress", "itertools", "json", "logging", "math", "os", "pathlib",
-        "pydantic", "pydantic_core", "pydantic_settings", "re", "smtplib", "sqlalchemy", "starlette", "time", "typing",
+        "pydantic", "pydantic_core", "pydantic_settings", "re", "smtplib", "sqlalchemy", "ssl", "starlette", "time", "typing",
         "unicodedata", "urllib", "xml",
     ]
 

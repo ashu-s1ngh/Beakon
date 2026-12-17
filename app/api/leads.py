@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import Actor, require_write_access
+from app.core.auth import Actor, require_api_access, require_write_access
 from app.core.config import settings
 from app.db.models import Lead, RadarConfig, ScanRun
 from app.db.session import get_db
@@ -38,7 +38,7 @@ from app.services.triage import auto_triage_new_leads
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/leads", tags=["Leads"])
+router = APIRouter(prefix="/leads", tags=["Leads"], dependencies=[Depends(require_api_access)])
 
 sync_cooldown = Cooldown(settings.SYNC_COOLDOWN_SECONDS)
 source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}

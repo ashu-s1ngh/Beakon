@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import dataclass
 from email.message import EmailMessage
 import smtplib
+import ssl
 
 import aiohttp
 
@@ -63,16 +64,25 @@ def _send_via_smtp(
     username = settings.SMTP_USERNAME.strip()
     password = settings.SMTP_PASSWORD.get_secret_value()
 
+    use_tls = settings.SMTP_USE_TLS
+    if username and password and not use_tls:
+        # Without TLS the login and every message would cross the network readable by anyone on the path.
+        raise MailerConfigError("SMTP_USE_TLS must be true when SMTP_USERNAME and SMTP_PASSWORD are set.")
+
+    # smtplib's own default context does not check the server's certificate; this one does.
+    tls_context = ssl.create_default_context()
+
     try:
-        if port == 465 and not settings.SMTP_USE_TLS:
-            with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+        if use_tls and port == 465:
+            # Port 465 speaks TLS from the first byte (implicit TLS); STARTTLS there never gets a greeting.
+            with smtplib.SMTP_SSL(host, port, timeout=15, context=tls_context) as server:
                 if username and password:
                     server.login(username, password)
                 server.send_message(msg, from_addr=from_email, to_addrs=[to_email])
         else:
             with smtplib.SMTP(host, port, timeout=15) as server:
-                if settings.SMTP_USE_TLS:
-                    server.starttls()
+                if use_tls:
+                    server.starttls(context=tls_context)
                 if username and password:
                     server.login(username, password)
                 server.send_message(msg, from_addr=from_email, to_addrs=[to_email])
