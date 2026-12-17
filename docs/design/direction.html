@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en" data-accent="ink">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LeadSense design direction v3 (prototype)</title>
+<style>
+@font-face { font-family: "Bricolage"; src: url("fonts/BricolageGrotesque.ttf") format("truetype"); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+@font-face { font-family: "Instrument"; src: url("fonts/InstrumentSans.ttf") format("truetype"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; }
+
+:root {
+  --paper: #F3F5FA; --surface: #FFFFFF; --ink: #121A2E; --slate: #5B6479; --rule: #E1E5EE;
+  --accent: #2F5BFF; --accent-ink: #FFFFFF; --accent-soft: #E9EEFF; --accent-deep: #1B2E8F;
+  --hot: #F5A300; --hot-soft: #FFF3D6; --hot-ink: #7A4D00;
+  --ok: #0E8A5F; --ok-soft: #E2F5EC; --warn: #B45309; --warn-soft: #FEF3E2; --bad: #C2410C;
+  --ease-out: cubic-bezier(.23, 1, .32, 1); --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --display: "Bricolage", ui-sans-serif, system-ui, sans-serif;
+  --text: "Instrument", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light dark;
+}
+[data-accent="emerald"] { --accent: #0E9F6E; --accent-soft: #E3F6EE; --accent-deep: #075E42; }
+[data-accent="ink"]     { --accent: #121A2E; --accent-soft: #E8EAF0; --accent-deep: #121A2E; }
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #0F1524; --surface: #171F33; --ink: #EDF1FA; --slate: #98A2B8; --rule: #263049;
+          --accent: #6F8DFF; --accent-ink: #0F1524; --accent-soft: #1E2A52; --accent-deep: #C9D4FF;
+          --hot: #FFB833; --hot-soft: #3A2C0E; --hot-ink: #FFD27A; --ok: #34D399; --ok-soft: #0F3326; --warn: #FBBF24; --warn-soft: #3A2C0E; }
+  [data-accent="emerald"] { --accent: #34D399; --accent-soft: #10362A; --accent-deep: #A7F3D0; }
+  [data-accent="ink"]     { --accent: #EDF1FA; --accent-soft: #263049; --accent-deep: #EDF1FA; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 15px/1.55 var(--text); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, h4 { margin: 0; }
+
+/* ---------- page around the prototype ---------- */
+.doc { max-width: 1240px; margin: 0 auto; padding: 36px 20px 96px; }
+.doc-head { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; justify-content: space-between; }
+.doc-head h1 { font-family: var(--display); font-size: 15px; font-weight: 600; color: var(--slate); }
+.doc-head p { margin: 4px 0 0; color: var(--slate); max-width: 70ch; }
+.picker { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--slate); }
+.picker button { all: unset; cursor: pointer; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--rule); }
+.picker button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
+.picker button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.stage { display: grid; gap: 28px; margin-top: 22px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1560px) { .stage { grid-template-columns: minmax(0, 1fr) 390px; } }
+.label { font-size: 13px; color: var(--slate); margin: 0 0 8px 4px; }
+.frame { container-type: inline-size; position: relative; overflow: hidden; background: var(--paper); border: 1px solid var(--rule); border-radius: 20px; height: 780px; }
+.frame.phone { max-width: 390px; height: 820px; margin: 0 auto; border-radius: 40px; border: 7px solid var(--ink); }
+.map { margin-top: 44px; }
+.map h2, .motion-notes h2 { font-family: var(--display); font-size: 22px; font-weight: 650; }
+.map table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; background: var(--surface); border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px var(--rule); }
+.map th, .map td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--rule); vertical-align: top; }
+.map th { border-top: 0; color: var(--slate); font-weight: 600; font-size: 13px; }
+.map td:first-child { font-weight: 600; white-space: nowrap; }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); white-space: nowrap; }
+.tag.plan { background: var(--warn-soft); color: var(--warn); }
+.motion-notes { margin-top: 40px; }
+.motion-notes dl { display: grid; grid-template-columns: minmax(150px, 230px) 1fr; gap: 0; margin: 12px 0 0; border-top: 1px solid var(--rule); }
+.motion-notes dt, .motion-notes dd { margin: 0; padding: 9px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
+.motion-notes dt { font-weight: 600; } .motion-notes dd { color: var(--slate); }
+@media (max-width: 600px) { .motion-notes dl { grid-template-columns: 1fr; } .motion-notes dt { border-bottom: 0; padding-bottom: 0; } .map { overflow-x: auto; } }
+
+/* ---------- app shell ---------- */
+.app { height: 100%; display: flex; }
+.rail { width: 212px; flex: none; padding: 18px 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.brand { font-family: var(--display); font-weight: 700; font-size: 19px; padding: 0 10px 16px; display: flex; align-items: center; gap: 9px; }
+.mark { width: 22px; height: 22px; border-radius: 7px; background: var(--accent); position: relative; flex: none; }
+.mark::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; border: 2px solid var(--accent-ink); border-right-color: transparent; }
+.nav { all: unset; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 10px; color: var(--slate); font-weight: 550; transition: background-color 150ms ease, color 150ms ease; }
+.nav svg { width: 18px; height: 18px; flex: none; }
+.nav .count { margin-left: auto; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.nav[aria-current="page"] { background: var(--accent-soft); color: var(--accent-deep); }
+@media (hover: hover) and (pointer: fine) { .nav:not([aria-current="page"]):hover { color: var(--ink); } }
+.nav:focus-visible { outline: 2px solid var(--accent); }
+.rail .spacer { flex: 1; }
+.quota { margin: 8px 4px 10px; padding: 12px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1px var(--rule); font-size: 13px; }
+.quota b { font-weight: 600; }
+.bar { display: block; height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; margin-top: 8px; }
+.bar i { display: block; height: 100%; width: var(--w); background: var(--accent); border-radius: 3px; }
+.me { all: unset; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; }
+.me:focus-visible { outline: 2px solid var(--accent); }
+@media (hover: hover) and (pointer: fine) { .me:hover { background: var(--surface); } }
+.me small { display: block; color: var(--slate); font-size: 12px; }
+.av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff; background: var(--c, #6D4AFF); flex: none; }
+.health { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--slate); padding: 6px 12px 0; }
+.health i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+
+.main { flex: 1; min-width: 0; position: relative; }
+.screen { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; padding: 22px 24px 28px 8px; opacity: 0; visibility: hidden; transition: opacity 140ms ease, visibility 0s linear 140ms; }
+.screen.on { opacity: 1; visibility: visible; transition: opacity 160ms ease, visibility 0s; }
+.phone-top, .tabbar { display: none; }
+
+/* shared parts */
+.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.head h2 { font-family: var(--display); font-weight: 700; font-stretch: 86%; font-size: clamp(24px, 3.4cqw, 36px); letter-spacing: -0.015em; line-height: 1.08; }
+.head p { margin: 4px 0 0; color: var(--slate); width: 100%; }
+.head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; border-radius: 12px; font-weight: 650; font-size: 14px; background: var(--accent); color: var(--accent-ink); transition: transform 140ms var(--ease-out), filter 150ms ease, opacity 150ms ease; touch-action: manipulation; white-space: nowrap; }
+.btn:active { transform: scale(.97); }
+@media (hover: hover) and (pointer: fine) { .btn:hover { filter: brightness(1.1); } }
+.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.btn.quiet { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--rule); }
+.btn.sm { padding: 7px 12px; font-size: 13px; border-radius: 10px; }
+.btn:disabled { opacity: .55; pointer-events: none; }
+.card { background: var(--surface); border-radius: 18px; box-shadow: 0 0 0 1px var(--rule); padding: 18px; min-width: 0; }
+.card h3 { font-family: var(--display); font-size: 17px; font-weight: 650; }
+.hint { margin: 2px 0 0; color: var(--slate); font-size: 13.5px; }
+.grid2 { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); margin-top: 18px; align-items: start; }
+.stack { display: grid; gap: 16px; min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips span { font-size: 12.5px; padding: 2px 9px; border-radius: 999px; background: var(--paper); color: var(--ink); }
+.chips span.hot { background: var(--hot-soft); color: var(--hot-ink); }
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--paper); color: var(--slate); white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.acc { background: var(--accent-soft); color: var(--accent-deep); }
+.tile { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-family: var(--display); font-weight: 700; font-size: 17px; color: #fff; background: var(--c); flex: none; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.kpi { background: var(--surface); border-radius: 16px; box-shadow: 0 0 0 1px var(--rule); padding: 14px 16px; }
+.kpi small { color: var(--slate); font-size: 13px; }
+.kpi b { display: block; font-family: var(--display); font-weight: 700; font-stretch: 84%; font-size: 28px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kpi span { font-size: 12.5px; color: var(--ok); }
+.field { display: grid; gap: 5px; font-size: 13.5px; font-weight: 550; min-width: 0; }
+.field input, .field select, .field textarea { font-weight: 400; font-size: 14.5px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); min-width: 0; width: 100%; }
+.field textarea { resize: vertical; line-height: 1.55; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.sw { all: unset; cursor: pointer; width: 38px; height: 22px; border-radius: 999px; background: var(--rule); position: relative; flex: none; transition: background-color 160ms ease; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .2); transition: transform 180ms var(--ease-out); }
+.sw[aria-checked="true"] { background: var(--accent); }
+.sw[aria-checked="true"]::after { transform: translateX(16px); }
+.sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* segmented control: the highlight slides to the chosen option */
+.seg { position: relative; display: inline-flex; padding: 3px; border-radius: 12px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--rule); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg button { all: unset; cursor: pointer; position: relative; z-index: 1; padding: 6px 12px; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: var(--slate); white-space: nowrap; transition: color 160ms ease; }
+.seg button[aria-pressed="true"] { color: var(--ink); }
+.seg button:focus-visible { outline: 2px solid var(--accent); }
+.seg .ind { position: absolute; top: 3px; bottom: 3px; left: 0; border-radius: 9px; background: var(--surface); box-shadow: 0 1px 3px rgb(18 26 46 / .14); transition: transform 240ms var(--ease-out), width 240ms var(--ease-out); }
+.seg .n { font-variant-numeric: tabular-nums; color: var(--slate); font-weight: 500; margin-left: 4px; }
+
+/* dial */
+.dial { --size: 64px; --track: var(--rule); --fill: var(--accent); --num: var(--ink); width: var(--size); height: var(--size); position: relative; flex: none; }
+.dial svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.dial circle { fill: none; stroke-width: 6; }
+.dial .t { stroke: var(--track); }
+.dial .f { stroke: var(--fill); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--v)); transition: stroke-dashoffset 700ms var(--ease-out); }
+.dial b { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--display); font-weight: 700; font-stretch: 80%; font-size: calc(var(--size) * .36); color: var(--num); font-variant-numeric: tabular-nums; }
+.dial.hot { --fill: var(--hot); } .dial.cool { --fill: var(--slate); }
+.dial.sm { --size: 46px; } .dial.sm circle { stroke-width: 7; }
+
+/* ---------- leads ---------- */
+.best { margin-top: 18px; }
+.best-track { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; border-radius: 22px; }
+.best-track::-webkit-scrollbar { display: none; }
+.best-track .feature { flex: 0 0 calc(100% - 64px); scroll-snap-align: start; scroll-snap-stop: always; }
+.best-track .feature:last-child { flex-basis: 100%; }
+.best-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.best-foot small { color: var(--slate); font-size: 13px; }
+.dots { display: flex; gap: 6px; }
+.dots button { all: unset; cursor: pointer; width: 8px; height: 8px; border-radius: 50%; background: var(--rule); transition: background-color 200ms ease, transform 200ms var(--ease-out); }
+.dots button[aria-current="true"] { background: var(--ink); transform: scale(1.25); }
+.dots button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.arrows { margin-left: auto; display: flex; gap: 6px; }
+.arrows .x { margin: 0; }
+.arrows .x:disabled { opacity: .35; pointer-events: none; }
+.feature { border-radius: 22px; padding: 22px; color: #fff; background: linear-gradient(135deg, var(--accent-deep), var(--accent)); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 18px; align-items: center; }
+[data-accent="ink"] .feature { background: linear-gradient(135deg, #121A2E, #2B3656); }
+@media (prefers-color-scheme: dark) { .feature { background: linear-gradient(135deg, #1B2E8F, #2F5BFF); } [data-accent="emerald"] .feature { background: linear-gradient(135deg, #075E42, #0E9F6E); } [data-accent="ink"] .feature { background: linear-gradient(135deg, #222C46, #36436A); } }
+.feature small { font-size: 13px; opacity: .85; }
+.feature h3 { margin: 2px 0 0; font-family: var(--display); font-size: 26px; font-weight: 700; line-height: 1.1; }
+.feature p { margin: 4px 0 8px; opacity: .9; }
+.feature .chips span { background: rgb(255 255 255 / .16); color: #fff; }
+.feature .btn { background: #fff; color: #121A2E; }
+.feature .dial { --track: rgb(255 255 255 / .22); --fill: #FFC94D; --num: #fff; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin: 24px 0 10px; }
+.search { flex: 1 1 200px; max-width: 320px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule); color: var(--slate); }
+.search input { all: unset; flex: 1; min-width: 0; color: var(--ink); font-size: 14px; }
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: 18px; box-shadow: 0 0 0 1px var(--rule); overflow: hidden; }
+.list > li + li { border-top: 1px solid var(--rule); }
+.row { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 46px; gap: 14px; align-items: center; padding: 14px 16px; transition: background-color 150ms ease; }
+@media (hover: hover) and (pointer: fine) { button.row:hover { background: var(--paper); } }
+button.row:active, .row[aria-selected="true"] { background: var(--accent-soft); }
+.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.who b { font-weight: 650; }
+.who p { margin: 1px 0 6px; color: var(--slate); font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.when { font-size: 13px; color: var(--slate); text-align: right; white-space: nowrap; }
+.when small { display: block; font-size: 12px; }
+.row.enter { animation: rowIn 420ms var(--ease-out) both; animation-delay: var(--dl, 0ms); }
+@keyframes rowIn { from { opacity: 0; transform: translateY(-8px); } }
+.archive-note { margin-top: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 16px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--rule); font-size: 13.5px; color: var(--slate); }
+.expires { font-size: 12px; color: var(--warn); }
+
+/* quick look: side panel on desktop, pull-up sheet on phone */
+.scrim { position: absolute; inset: 0; background: rgb(18 26 46 / .26); opacity: 0; visibility: hidden; transition: opacity 220ms ease, visibility 0s linear 220ms; z-index: 5; }
+.scrim.on { opacity: 1; visibility: visible; transition: opacity 260ms ease, visibility 0s; }
+.peek { position: absolute; top: 10px; right: 10px; bottom: 10px; width: min(430px, calc(100% - 20px)); background: var(--surface); border-radius: 20px; z-index: 6;
+  box-shadow: 0 24px 64px -16px rgb(18 26 46 / .35), 0 0 0 1px var(--rule); padding: 22px; overflow: auto; transform: translateX(calc(100% + 24px)); visibility: hidden;
+  transition: transform 220ms var(--ease-out), visibility 0s linear 220ms; }
+.peek.open { transform: none; visibility: visible; transition: transform 380ms var(--ease-drawer), visibility 0s; }
+.handle { display: none; }
+.p-top { display: flex; gap: 14px; align-items: center; }
+.p-top h3 { font-family: var(--display); font-size: 24px; font-weight: 700; line-height: 1.1; }
+.p-top p { margin: 2px 0 0; color: var(--slate); font-size: 14px; }
+.x { all: unset; cursor: pointer; margin-left: auto; align-self: flex-start; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--paper); flex: none; transition: transform 140ms var(--ease-out); }
+.x:active { transform: scale(.94); } .x:focus-visible { outline: 2px solid var(--accent); }
+.score-row { display: flex; gap: 16px; align-items: center; margin-top: 18px; padding: 14px; border-radius: 16px; background: var(--paper); }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.checks li::before { content: "✓"; color: var(--accent); font-weight: 700; margin-right: 8px; }
+.blk { margin-top: 18px; }
+.blk > h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--slate); }
+.pitch { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--rule); font-size: 14.5px; line-height: 1.6; }
+.acts { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+
+/* ---------- dossier ---------- */
+.back { all: unset; cursor: pointer; font-size: 14px; color: var(--slate); font-weight: 550; display: inline-flex; gap: 6px; align-items: center; padding: 4px 6px; margin-left: -6px; border-radius: 8px; }
+.back:focus-visible { outline: 2px solid var(--accent); }
+.d-head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.d-head .tile { width: 56px; height: 56px; border-radius: 16px; font-size: 22px; }
+.d-head h2 { font-family: var(--display); font-weight: 700; font-size: clamp(26px, 3.4cqw, 36px); line-height: 1.05; }
+.d-head p { margin: 4px 0 0; color: var(--slate); }
+.d-head .right { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.facts div { padding: 12px 14px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--rule); font-size: 14px; min-width: 0; }
+.facts small { display: block; color: var(--slate); font-size: 12.5px; }
+.facts b { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gaps { display: grid; gap: 10px; margin-top: 12px; }
+.gap { padding: 12px 14px; border-radius: 14px; background: var(--paper); font-size: 14px; }
+.gap b { display: block; font-weight: 650; }
+.timeline { list-style: none; margin: 12px 0 0; padding: 0; }
+.timeline li { position: relative; padding: 0 0 14px 22px; font-size: 14px; }
+.timeline li::before { content: ""; position: absolute; left: 4px; top: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.timeline li::after { content: ""; position: absolute; left: 8px; top: 18px; bottom: 0; width: 1px; background: var(--rule); }
+.timeline li:last-child::after { display: none; }
+.timeline small { display: block; color: var(--slate); font-size: 12.5px; }
+.people { display: grid; gap: 12px; margin-top: 10px; }
+.person { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.person .av { width: 38px; height: 38px; }
+.person > span:nth-child(2) { min-width: 0; }
+.person small { display: block; color: var(--slate); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.person .pill { margin-left: auto; }
+.links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.links a { font-size: 13px; font-weight: 600; color: var(--accent-deep); text-decoration: none; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); }
+.links a:focus-visible { outline: 2px solid var(--accent); }
+.composer .field { margin-top: 10px; }
+.composer .meta { font-size: 12.5px; color: var(--slate); margin-top: 6px; }
+.similar { display: grid; gap: 4px; margin-top: 10px; }
+.similar button { all: unset; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; font-size: 14px; }
+@media (hover: hover) and (pointer: fine) { .similar button:hover { background: var(--paper); } }
+.similar button:focus-visible { outline: 2px solid var(--accent); }
+.similar .tile { width: 32px; height: 32px; border-radius: 9px; font-size: 13px; }
+.similar b { margin-left: auto; font-family: var(--display); font-variant-numeric: tabular-nums; }
+.research { display: none; margin-top: 14px; padding: 14px 16px; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--rule); }
+.research.on { display: block; }
+.research ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.research li { display: flex; gap: 10px; align-items: center; color: var(--slate); transition: color 200ms ease; }
+.research li i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--rule); display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700; color: #fff; transition: background-color 200ms ease, border-color 200ms ease; flex: none; }
+.research li.run i { border-color: var(--accent); border-right-color: transparent; animation: spin 700ms linear infinite; }
+.research li.done { color: var(--ink); }
+.research li.done i { background: var(--ok); border-color: var(--ok); }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- outreach ---------- */
+.o-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 13px 16px; }
+.o-row .tile { width: 40px; height: 40px; font-size: 15px; }
+.o-row p { margin: 2px 0 0; font-size: 13px; color: var(--slate); }
+.o-row .acts { margin: 0; gap: 6px; flex-wrap: nowrap; }
+.step { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
+.step i { width: 14px; height: 4px; border-radius: 2px; background: var(--rule); }
+.step i.on { background: var(--accent); }
+.member { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; font-size: 14px; margin-top: 12px; }
+.member .bar { grid-column: 2 / -1; margin-top: 0; }
+.seq { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; counter-reset: s; }
+.seq li { counter-increment: s; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--paper); font-size: 14px; }
+.seq li::before { content: counter(s); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); font-weight: 700; font-size: 13px; box-shadow: 0 0 0 1px var(--rule); }
+.seq small { color: var(--slate); }
+.menu { position: absolute; z-index: 8; min-width: 210px; padding: 6px; border-radius: 14px; background: var(--surface); box-shadow: 0 16px 40px -12px rgb(18 26 46 / .35), 0 0 0 1px var(--rule);
+  opacity: 0; visibility: hidden; transform: scale(.96); transform-origin: var(--origin, top right); transition: opacity 120ms ease, transform 120ms var(--ease-out), visibility 0s linear 120ms; }
+.menu.open { opacity: 1; visibility: visible; transform: none; transition: opacity 160ms ease, transform 180ms var(--ease-out), visibility 0s; }
+.menu button { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 9px; font-size: 14px; }
+@media (hover: hover) and (pointer: fine) { .menu button:hover { background: var(--paper); } }
+.menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.menu hr { border: 0; border-top: 1px solid var(--rule); margin: 6px 4px; }
+.menu .lbl { font-size: 12px; color: var(--slate); padding: 6px 10px 2px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+
+/* ---------- sources ---------- */
+.src { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--rule); }
+.src:first-child { border-top: 0; }
+.src .ic { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 12px; background: var(--paper); }
+.src b { font-weight: 650; }
+.src p { margin: 1px 0 0; color: var(--slate); font-size: 13.5px; }
+.src details { margin-top: 4px; font-size: 13.5px; color: var(--slate); }
+.src summary { cursor: pointer; color: var(--accent-deep); font-weight: 600; font-size: 13px; list-style: none; }
+.src summary::-webkit-details-marker { display: none; }
+.src summary::after { content: " +"; } .src details[open] summary::after { content: " –"; }
+.src details p { margin-top: 6px; }
+.weights { display: grid; gap: 12px; margin-top: 12px; }
+.weights label { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 4px 10px; align-items: center; font-size: 14px; }
+.weights input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.weights output { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.setrow { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--rule); font-size: 14px; }
+.setrow:first-of-type { border-top: 0; }
+.setrow small { display: block; color: var(--slate); font-size: 12.5px; }
+.runs { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13.5px; }
+.runs li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--rule); }
+.runs li:first-child { border-top: 0; }
+.runs span { color: var(--slate); text-align: right; }
+
+/* ---------- stats ---------- */
+.chart { display: block; width: 100%; height: 180px; margin-top: 10px; }
+.chart .line, .chart .line2 { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1000; stroke-dashoffset: 1000; vector-effect: non-scaling-stroke; }
+.chart .line { stroke: var(--accent); } .chart .line2 { stroke: var(--hot); }
+.chart .area { fill: var(--accent-soft); opacity: 0; transition: opacity 500ms ease 300ms; }
+.screen.on .chart .line, .screen.on .chart .line2 { animation: draw 1100ms var(--ease-out) forwards; }
+.screen.on .chart .area { opacity: 1; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.chart .grid { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--slate); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; background: var(--c); margin-right: 6px; vertical-align: middle; }
+.funnel { display: grid; gap: 8px; margin-top: 12px; }
+.funnel div { display: grid; grid-template-columns: 90px minmax(0, 1fr) 40px; gap: 10px; align-items: center; font-size: 13.5px; }
+.funnel .bar { margin: 0; height: 10px; border-radius: 5px; }
+.funnel b { text-align: right; font-variant-numeric: tabular-nums; }
+.tbl { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
+.tbl th, .tbl td { text-align: left; padding: 8px 6px; border-top: 1px solid var(--rule); }
+.tbl th { color: var(--slate); font-weight: 600; font-size: 12.5px; border-top: 0; }
+.tbl .n { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- settings, plans, sign-in ---------- */
+.mem { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--rule); font-size: 14px; }
+.mem:first-child { border-top: 0; }
+.mem small { display: block; color: var(--slate); font-size: 12.5px; }
+.plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.plan { background: var(--surface); border-radius: 18px; box-shadow: 0 0 0 1px var(--rule); padding: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.plan.pop { box-shadow: 0 0 0 2px var(--accent); }
+.plan h3 { font-family: var(--display); font-size: 18px; font-weight: 700; }
+.plan .price { font-family: var(--display); font-size: 30px; font-weight: 700; font-stretch: 84%; }
+.plan .price small { font-family: var(--text); font-size: 13px; font-weight: 500; color: var(--slate); }
+.plan ul { margin: 0; padding-left: 18px; color: var(--slate); }
+.plan .btn { margin-top: auto; }
+.signin { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: radial-gradient(80% 60% at 50% 0%, var(--accent-soft), var(--paper)); opacity: 0; visibility: hidden; transition: opacity 200ms ease, visibility 0s linear 200ms; }
+.signin.on { opacity: 1; visibility: visible; transition: opacity 240ms ease, visibility 0s; }
+.signin .card { width: min(380px, 100%); padding: 26px; display: grid; gap: 12px; }
+.signin h2 { font-family: var(--display); font-size: 26px; font-weight: 700; }
+.signin p { margin: 0; color: var(--slate); font-size: 14px; }
+.signin .or { text-align: center; font-size: 12.5px; color: var(--slate); }
+
+/* toast and quick navigation */
+.toast { position: absolute; left: 50%; bottom: 20px; z-index: 30; transform: translate(-50%, calc(100% + 40px)); visibility: hidden; padding: 10px 16px; border-radius: 12px; background: var(--ink); color: var(--paper); font-size: 14px; font-weight: 550; box-shadow: 0 12px 30px -10px rgb(0 0 0 / .4); transition: transform 400ms ease, visibility 0s linear 400ms; white-space: nowrap; pointer-events: none; }
+.toast.on { transform: translate(-50%, 0); visibility: visible; transition: transform 400ms ease, visibility 0s; }
+.cmd { position: absolute; inset: 0; z-index: 25; background: rgb(18 26 46 / .3); display: none; padding: 80px 20px 20px; }
+.cmd.on { display: block; }
+.cmd .box { margin: 0 auto; max-width: 520px; background: var(--surface); border-radius: 16px; box-shadow: 0 24px 60px -16px rgb(0 0 0 / .45); overflow: hidden; }
+.cmd input { all: unset; box-sizing: border-box; width: 100%; padding: 14px 16px; font-size: 16px; border-bottom: 1px solid var(--rule); }
+.cmd ul { list-style: none; margin: 0; padding: 6px; max-height: 300px; overflow: auto; }
+.cmd li button { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: flex; justify-content: space-between; padding: 9px 10px; border-radius: 9px; font-size: 14px; }
+.cmd li button[aria-selected="true"] { background: var(--accent-soft); }
+.cmd li small { color: var(--slate); }
+
+/* ---------- phone-sized container ---------- */
+@container (max-width: 760px) {
+  .rail { display: none; }
+  .app { flex-direction: column; }
+  .phone-top { display: flex; align-items: center; gap: 10px; padding: 12px 16px 4px; }
+  .phone-top .brand { padding: 0; font-size: 17px; }
+  .phone-top .me { margin-left: auto; padding: 0; }
+  .screen { padding: 12px 16px 20px; }
+  .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--rule); padding: 6px 4px calc(8px + env(safe-area-inset-bottom, 16px)); }
+  .tab { all: unset; cursor: pointer; text-align: center; font-size: 11px; font-weight: 600; color: var(--slate); padding: 6px 0 2px; position: relative; }
+  .tab svg { display: block; margin: 0 auto 3px; width: 22px; height: 22px; }
+  .tab[aria-current="page"] { color: var(--accent); }
+  .tab:focus-visible { outline: 2px solid var(--accent); }
+  .tab .badge { position: absolute; top: 2px; left: 55%; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--hot); color: #1B1300; font-size: 10px; line-height: 16px; }
+  .head .right .btn.quiet { display: none; }
+  .feature { grid-template-columns: auto minmax(0, 1fr); padding: 18px; gap: 14px; }
+  .best-track .feature { flex-basis: calc(100% - 28px); }
+  .arrows { display: none; }
+  .feature > .btn { grid-column: 1 / -1; }
+  .feature h3 { font-size: 22px; }
+  .row { grid-template-columns: 40px minmax(0, 1fr) 46px; padding: 13px 12px; gap: 12px; }
+  .row .when { display: none; }
+  .tile { width: 40px; height: 40px; }
+  .search { max-width: none; flex-basis: 100%; }
+  .grid2, .fields { grid-template-columns: minmax(0, 1fr); }
+  .kpis, .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plans { grid-template-columns: minmax(0, 1fr); }
+  .d-head .right { width: 100%; } .d-head .right .btn { flex: 1; }
+  .o-row { grid-template-columns: 40px minmax(0, 1fr); }
+  .o-row .acts { grid-column: 2; }
+  .peek { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 88%; border-radius: 24px 24px 0 0; padding: 10px 18px calc(22px + env(safe-area-inset-bottom, 16px)); transform: translateY(100%); touch-action: pan-y; }
+  .peek.open { transform: none; }
+  .peek.dragging { transition: none; }
+  .handle { display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--rule); margin: 0 auto 14px; }
+  .screen[data-screen="dossier"] { transform: translateX(24px); transition: opacity 140ms ease, transform 200ms var(--ease-out), visibility 0s linear 200ms; }
+  .screen[data-screen="dossier"].on { transform: none; transition: opacity 200ms ease, transform 340ms var(--ease-drawer), visibility 0s; }
+  .toast { bottom: 84px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .peek, .peek.open { transform: none; opacity: 0; transition: opacity 180ms ease, visibility 0s linear 180ms; }
+  .peek.open { opacity: 1; transition: opacity 180ms ease, visibility 0s; }
+  .screen[data-screen="dossier"], .screen[data-screen="dossier"].on { transform: none; }
+  .dial .f, .seg .ind, .sw::after { transition: none; }
+  .btn:active, .x:active { transform: none; }
+  .row.enter { animation: fade 240ms ease both; }
+  .screen.on .chart .line, .screen.on .chart .line2 { animation: none; stroke-dashoffset: 0; }
+  .menu, .menu.open { transform: none; }
+  .toast { transition: opacity 200ms ease; opacity: 0; transform: translate(-50%, 0); } .toast.on { opacity: 1; }
+  .research li.run i { animation: none; }
+}
+@keyframes fade { from { opacity: 0; } }
+</style>
+</head>
+<body>
+<div class="doc">
+  <div class="doc-head">
+    <div>
+      <h1>LeadSense design direction, v3: full prototype (draft for approval)</h1>
+      <p>Every screen, current and planned, is clickable. Use the side navigation (bottom tabs on phone), open a lead, open its full dossier and run research, log a reply in Outreach, open the account menu, sign out and back in. On desktop, Ctrl+K (⌘K on Mac) opens quick navigation.</p>
+    </div>
+    <div class="picker" role="group" aria-label="Accent colour">Accent
+      <button type="button" aria-pressed="false" data-a="cobalt" aria-label="Cobalt" style="background:#2F5BFF"></button>
+      <button type="button" aria-pressed="false" data-a="emerald" aria-label="Emerald" style="background:#0E9F6E"></button>
+      <button type="button" aria-pressed="true" data-a="ink" aria-label="Ink" style="background:#121A2E"></button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div><p class="label">Laptop and desktop</p><div class="frame" id="f-desk"></div></div>
+    <div><p class="label">Phone (iOS and Android)</p><div class="frame phone" id="f-phone"></div></div>
+  </div>
+
+  <section class="map">
+    <h2>Where every feature lives</h2>
+    <table>
+      <thead><tr><th>Screen</th><th>What's on it</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Sign in</td><td>Email and password or a sign-in link, password reset, choosing a workspace when you belong to several</td><td><span class="tag plan">Planned</span></td></tr>
+        <tr><td>Leads</td><td>Best lead today, search, filters by signal and score, Active and Archive tabs, restoring archived leads, expiry warnings, CSV export, quick look, new leads arriving after a scan</td><td><span class="tag">Built</span> <span class="tag plan">Archive restore, expiry</span></td></tr>
+        <tr><td>Lead dossier</td><td>Score dial and reasons, status, research again (with live steps), not a fit, mark booked; website, category, source and original post; what we noticed (summary, gaps, tech); activity timeline; people with found or guessed email; socials; email or DM composer with send from Gmail or Resend, open in Gmail, copy, new version; similar leads</td><td><span class="tag">Built</span> <span class="tag plan">Similar leads, evidence links</span></td></tr>
+        <tr><td>Outreach</td><td>Due today, Ready, Sent, Replied; 4-step progress per lead; log a reply (interested, question, not interested, unsubscribe); team sending limits and inbox rotation; sequence editor; do-not-contact list; sent messages</td><td><span class="tag">Built</span> <span class="tag plan">Sequence editor, reply types, rotation</span></td></tr>
+        <tr><td>Sources</td><td>Agency mode, ideal client, the 8 sources with explainers, scoring weights and learning from booked or skipped leads, find leads now, next scan time, scan history, alerts to Discord or Slack, daily summary</td><td><span class="tag">Built</span> <span class="tag plan">Scan history, alerts</span></td></tr>
+        <tr><td>Stats</td><td>Leads found, reply rate, positive replies, booked; 30-day sends and replies; pipeline; which sources work; team leaderboard; export</td><td><span class="tag">Built</span> <span class="tag plan">Source conversion, leaderboard</span></td></tr>
+        <tr><td>Settings</td><td>Team members, roles and invites, sending accounts, profile and password, install the app, API key for the self-hosted version, export or delete data</td><td><span class="tag plan">Planned</span></td></tr>
+        <tr><td>Plans</td><td>Usage this cycle (never drops when leads expire), Starter, Growth, Scale and Enterprise</td><td><span class="tag">Built</span> <span class="tag plan">Enterprise, limits</span></td></tr>
+        <tr><td>Everywhere</td><td>Account menu with workspace switcher, quick navigation, connection status, lead quota, confirmations, dark mode, installable app</td><td><span class="tag">Built</span> <span class="tag plan">Switcher, install</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="motion-notes">
+    <h2>Motion, screen by screen</h2>
+    <dl>
+      <dt>Switching screens</dt><dd>A quick 160 ms fade, no sliding: you switch dozens of times a day, so it stays out of the way. Quick navigation opens instantly.</dd>
+      <dt>Opening a lead</dt><dd>Desktop: a quick-look panel glides in from the right (380 ms, iOS drawer curve) and closes faster than it opens. Phone: a pull-up sheet you can flick down; the full dossier slides in from the right.</dd>
+      <dt>Score dial</dt><dd>Fills to the score when a lead opens (700 ms), so the number feels earned.</dd>
+      <dt>Running research</dt><dd>Each step ticks off as it really finishes: homepage, team pages, people, email checks, pitch. Honest progress instead of a spinner.</dd>
+      <dt>New leads after a scan</dt><dd>Rows slide in one after another, 60 ms apart. The only animation that isn't a direct answer to a tap.</dd>
+      <dt>Tabs and switches</dt><dd>The tab highlight slides to the chosen tab; switches slide their knob (180 ms).</dd>
+      <dt>Menus</dt><dd>Grow from the button that opened them (180 ms) and close in 120 ms.</dd>
+      <dt>Buttons</dt><dd>Press in slightly. Hover effects only on devices with a mouse.</dd>
+      <dt>Confirmations</dt><dd>Rise from the bottom ("Pitch copied", "Marked as booked") and leave after a couple of seconds.</dd>
+      <dt>Charts</dt><dd>Lines draw in when Stats opens.</dd>
+      <dt>Reduce motion</dt><dd>With the device setting on, everything becomes a short fade; nothing slides or spins.</dd>
+    </dl>
+  </section>
+</div>
+
+<template id="tpl">
+  <div class="app">
+    <nav class="rail" aria-label="Primary">
+      <div class="brand"><span class="mark"></span>LeadSense</div>
+      <button class="nav" type="button" data-go="leads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Leads <span class="count">24</span></button>
+      <button class="nav" type="button" data-go="outreach"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l16-7-6 16-3-7-7-2z"/></svg>Outreach <span class="count">3 due</span></button>
+      <button class="nav" type="button" data-go="sources"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Sources</button>
+      <button class="nav" type="button" data-go="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>Stats</button>
+      <div class="spacer"></div>
+      <div class="quota"><b>164 of 250</b> leads this cycle<span class="bar"><i style="--w:66%"></i></span></div>
+      <button class="me" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false"><span class="av" style="--c:#6D4AFF">AS</span><span>Ashu<small>Frame Studio</small></span></button>
+      <div class="health"><i></i>All systems working</div>
+    </nav>
+    <div class="phone-top"><div class="brand"><span class="mark"></span>LeadSense</div><button class="me" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false" aria-label="Account"><span class="av" style="--c:#6D4AFF">AS</span></button></div>
+
+    <div class="main">
+      <section class="screen" data-screen="leads" aria-label="Leads">
+        <div class="head"><h2>Good morning. 6 new leads.</h2><div class="right"><button class="btn quiet sm" type="button" data-toast="Exported 24 leads to CSV">Export</button><button class="btn" type="button" data-run>Find leads</button></div><p>Sorted by how ready they are to hear from you.</p></div>
+        <div class="best" aria-roledescription="carousel" aria-label="Best leads today">
+          <div class="best-track" data-best></div>
+          <div class="best-foot"><div class="dots" data-dots></div><small data-best-count>1 of 3</small>
+            <div class="arrows"><button class="x" type="button" aria-label="Previous lead" data-best-step="-1"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 6l-6 6 6 6"/></svg></button><button class="x" type="button" aria-label="Next lead" data-best-step="1"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6"/></svg></button></div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div class="seg" data-seg="leadtab"><span class="ind"></span><button type="button" aria-pressed="true" data-tab="active">Active<span class="n">24</span></button><button type="button" aria-pressed="false" data-tab="archive">Archive<span class="n">9</span></button></div>
+          <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" placeholder="Search companies" aria-label="Search leads"></label>
+          <div class="seg" data-seg="filter"><span class="ind"></span><button type="button" aria-pressed="true">All</button><button type="button" aria-pressed="false">Launches</button><button type="button" aria-pressed="false">Funding</button><button type="button" aria-pressed="false">Hiring</button><button type="button" aria-pressed="false">70+</button></div>
+        </div>
+        <ul class="list" role="listbox" aria-label="Leads" data-list></ul>
+        <div class="archive-note"><span>Untouched leads move to Archive after 14 days (30 for YouTube) and can be restored for 14 more. Leads you're talking to never expire.</span><button class="btn quiet sm" type="button" data-tabjump="archive">Open archive</button></div>
+      </section>
+
+      <section class="screen" data-screen="dossier" aria-label="Lead dossier" data-dossier></section>
+
+      <section class="screen" data-screen="outreach" aria-label="Outreach">
+        <div class="head"><h2>3 follow-ups due today.</h2><div class="right"><button class="btn quiet sm" type="button" data-toast="Opened sent messages">Sent messages</button></div><p>Plain-text emails from your own inbox. No tracking pixels, no blasts.</p></div>
+        <div class="kpis"><div class="kpi"><small>Sent this week</small><b>38</b><span>+12 vs last week</span></div><div class="kpi"><small>Reply rate</small><b>18%</b><span>7 replies</span></div><div class="kpi"><small>Interested</small><b>4</b><span>11% of sent</span></div><div class="kpi"><small>Calls booked</small><b>2</b><span>this month</span></div></div>
+        <div class="grid2">
+          <div class="stack">
+            <div><div class="seg" data-seg="otab"><span class="ind"></span><button type="button" aria-pressed="true">Due today<span class="n">3</span></button><button type="button" aria-pressed="false">Ready<span class="n">5</span></button><button type="button" aria-pressed="false">Sent<span class="n">38</span></button><button type="button" aria-pressed="false">Replied<span class="n">7</span></button></div></div>
+            <ul class="list" data-olist></ul>
+          </div>
+          <div class="stack">
+            <div class="card"><h3>Team sending today</h3><p class="hint">Sends rotate across inboxes so nobody passes 25 a day.</p>
+              <div class="member"><span class="av" style="--c:#6D4AFF">AS</span><span>Ashu</span><span class="pill">14 / 25</span><span class="bar"><i style="--w:56%"></i></span></div>
+              <div class="member"><span class="av" style="--c:#0E9F6E">RK</span><span>Riya</span><span class="pill">9 / 25</span><span class="bar"><i style="--w:36%"></i></span></div>
+              <div class="member"><span class="av" style="--c:#E0533D">DV</span><span>Dev</span><span class="pill warn">23 / 25</span><span class="bar"><i style="--w:92%"></i></span></div>
+            </div>
+            <div class="card"><div class="head"><h3>Follow-up sequence</h3><div class="right"><button class="btn quiet sm" type="button" data-toast="Sequence editor opened">Edit</button></div></div>
+              <ol class="seq"><li><span>First email<br><small>Day 0, the pitch</small></span><span class="pill acc">Email</span></li><li><span>Gentle nudge<br><small>Day 3, one line</small></span><span class="pill acc">Email</span></li><li><span>Share an idea<br><small>Day 7, a quick concept</small></span><span class="pill">DM</span></li><li><span>Close the loop<br><small>Day 14, last note</small></span><span class="pill acc">Email</span></li></ol>
+            </div>
+            <div class="card"><h3>Do not contact</h3><p class="hint">12 addresses and domains are blocked from every send, including unsubscribes.</p><div class="acts"><button class="btn quiet sm" type="button" data-toast="Do-not-contact list opened">Manage list</button></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="sources" aria-label="Sources">
+        <div class="head"><h2>Where we look, and what for.</h2><div class="right"><button class="btn" type="button" data-run>Find leads now</button></div><p>Next automatic scan in 2 h 14 min. The last one found 6 new leads.</p></div>
+        <div class="grid2">
+          <div class="stack">
+            <div class="card"><h3>Agency mode</h3><p class="hint">Changes the scoring, AI checks and pitch style.</p><div style="margin-top:12px"><div class="seg" data-seg="mode"><span class="ind"></span><button type="button" aria-pressed="true">Video and creative</button><button type="button" aria-pressed="false">AI and software</button></div></div></div>
+            <div class="card"><h3>Your ideal client</h3><p class="hint">Who should your next client look like?</p>
+              <div class="fields">
+                <label class="field">Industry<input value="B2B SaaS, AI tools"></label>
+                <label class="field">Company size<input value="2 to 50 people"></label>
+                <label class="field">What you offer<input value="Launch videos and product demos"></label>
+                <label class="field">Location<input value="United States, Europe, India"></label>
+                <label class="field">Skip these sites<input placeholder="e.g. substack.com"></label>
+                <label class="field">Skip posts that mention<input value="for hire, resume"></label>
+              </div>
+              <div class="acts"><button class="btn" type="button" data-toast="Saved. Searches updated for your profile">Save</button></div>
+            </div>
+            <div class="card"><h3>Sources</h3><p class="hint">Public pages and feeds only. Nothing behind a login.</p><div data-sources style="margin-top:6px"></div></div>
+          </div>
+          <div class="stack">
+            <div class="card"><h3>What matters most</h3><p class="hint">How the score is weighted.</p>
+              <div class="weights">
+                <label>Video or content gap<output>40%</output><input type="range" min="0" max="100" value="40"></label>
+                <label>How recent<output>30%</output><input type="range" min="0" max="100" value="30"></label>
+                <label>Fits your ideal client<output>20%</output><input type="range" min="0" max="100" value="20"></label>
+                <label>Can reach a person<output>10%</output><input type="range" min="0" max="100" value="10"></label>
+              </div>
+              <div class="setrow" style="margin-top:8px"><span>Learn from booked and skipped leads<small>Adjusts weights slowly, within limits</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-label="Learn from feedback"></button></div>
+            </div>
+            <div class="card"><h3>Alerts</h3>
+              <div class="setrow"><span>Tell the team about leads scoring 80+<small>Posts to your Discord or Slack channel</small></span><button class="sw" type="button" role="switch" aria-checked="false" aria-label="High score alerts"></button></div>
+              <div class="setrow"><span>Daily summary email<small>8:00 every weekday</small></span><button class="sw" type="button" role="switch" aria-checked="true" aria-label="Daily summary"></button></div>
+            </div>
+            <div class="card"><h3>Recent scans</h3><ul class="runs"><li>Today, 07:00<span>6 new, 41 checked</span></li><li>Yesterday, 19:00<span>3 new, 38 checked</span></li><li>Yesterday, 07:00<span>Reddit was busy, retried</span></li><li>Mon, 19:00<span>8 new, 52 checked</span></li></ul></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="stats" aria-label="Stats">
+        <div class="head"><h2>This month: 2 calls booked.</h2><div class="right"><div class="seg" data-seg="range"><span class="ind"></span><button type="button" aria-pressed="false">7 days</button><button type="button" aria-pressed="true">30 days</button><button type="button" aria-pressed="false">90 days</button></div><button class="btn quiet sm" type="button" data-toast="Report exported">Export</button></div><p>Every number comes from your own leads and replies.</p></div>
+        <div class="kpis"><div class="kpi"><small>Leads found</small><b>164</b><span>+22%</span></div><div class="kpi"><small>Reply rate</small><b>18%</b><span>7 of 38</span></div><div class="kpi"><small>Interested</small><b>11%</b><span>4 of 38</span></div><div class="kpi"><small>Booked</small><b>2</b><span>5% of sent</span></div></div>
+        <div class="grid2">
+          <div class="card"><h3>Sends and replies</h3>
+            <svg class="chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Sends and replies over 30 days, both rising">
+              <line class="grid" x1="0" y1="45" x2="600" y2="45"/><line class="grid" x1="0" y1="90" x2="600" y2="90"/><line class="grid" x1="0" y1="135" x2="600" y2="135"/>
+              <path class="area" d="M0,150 C60,140 90,120 140,118 S220,95 260,100 S340,70 390,74 S470,52 520,48 S580,36 600,34 L600,180 L0,180Z"/>
+              <path class="line" pathLength="1000" d="M0,150 C60,140 90,120 140,118 S220,95 260,100 S340,70 390,74 S470,52 520,48 S580,36 600,34"/>
+              <path class="line2" pathLength="1000" d="M0,172 C80,170 120,166 170,160 S260,158 300,150 S380,146 420,136 S500,130 540,122 S585,118 600,116"/>
+            </svg>
+            <div class="legend"><span><i style="--c:var(--accent)"></i>Sent</span><span><i style="--c:var(--hot)"></i>Replies</span></div>
+          </div>
+          <div class="card"><h3>Pipeline</h3>
+            <div class="funnel">
+              <div>Found<span class="bar"><i style="--w:100%"></i></span><b>164</b></div>
+              <div>Researched<span class="bar"><i style="--w:44%"></i></span><b>72</b></div>
+              <div>Contacted<span class="bar"><i style="--w:23%"></i></span><b>38</b></div>
+              <div>Replied<span class="bar"><i style="--w:6%"></i></span><b>7</b></div>
+              <div>Booked<span class="bar"><i style="--w:2%"></i></span><b>2</b></div>
+            </div>
+          </div>
+          <div class="card"><h3>Which sources work</h3>
+            <table class="tbl"><thead><tr><th>Source</th><th class="n">Leads</th><th class="n">Reply rate</th><th class="n">Booked</th></tr></thead>
+              <tbody><tr><td>Launch HN</td><td class="n">22</td><td class="n">31%</td><td class="n">1</td></tr><tr><td>Funding news</td><td class="n">41</td><td class="n">19%</td><td class="n">1</td></tr><tr><td>HN Hiring</td><td class="n">35</td><td class="n">14%</td><td class="n">0</td></tr><tr><td>Product Hunt</td><td class="n">38</td><td class="n">9%</td><td class="n">0</td></tr><tr><td>Reddit</td><td class="n">28</td><td class="n">4%</td><td class="n">0</td></tr></tbody></table>
+          </div>
+          <div class="card"><h3>Team this month</h3>
+            <table class="tbl"><thead><tr><th>Person</th><th class="n">Sent</th><th class="n">Replies</th><th class="n">Booked</th></tr></thead>
+              <tbody><tr><td>Ashu</td><td class="n">16</td><td class="n">4</td><td class="n">1</td></tr><tr><td>Riya</td><td class="n">12</td><td class="n">2</td><td class="n">1</td></tr><tr><td>Dev</td><td class="n">10</td><td class="n">1</td><td class="n">0</td></tr></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="settings" aria-label="Settings">
+        <div class="head"><h2>Settings</h2><p>Frame Studio workspace</p></div>
+        <div class="grid2">
+          <div class="stack">
+            <div class="card"><h3>Team</h3><p class="hint">Owners manage billing and members; members work leads.</p>
+              <div style="margin-top:8px">
+                <div class="mem"><span class="av" style="--c:#6D4AFF">AS</span><span>Ashu<small>Owner</small></span><span class="pill acc">You</span></div>
+                <div class="mem"><span class="av" style="--c:#0E9F6E">RK</span><span>Riya Kapoor<small>Member</small></span><button class="btn quiet sm" type="button" data-toast="Choose Owner or Member">Member</button></div>
+                <div class="mem"><span class="av" style="--c:#E0533D">DV</span><span>Dev Verma<small>Member, invite pending</small></span><button class="btn quiet sm" type="button" data-toast="Invite sent again">Resend</button></div>
+              </div>
+              <div class="acts"><button class="btn sm" type="button" data-toast="Invite link copied">Invite someone</button></div>
+            </div>
+            <div class="card"><h3>Sending</h3>
+              <div class="setrow"><span>Gmail, ashu@framestudio.co<small>Used for your sends</small></span><span class="pill ok">Connected</span></div>
+              <div class="setrow"><span>Resend, team address<small>For follow-ups from the business domain</small></span><button class="btn quiet sm" type="button" data-toast="Resend setup opened">Connect</button></div>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="card"><h3>Profile</h3><div class="fields" style="grid-template-columns:1fr"><label class="field">Name<input value="Ashu"></label><label class="field">Email<input value="ashu@framestudio.co"></label></div><div class="acts"><button class="btn quiet sm" type="button" data-toast="Password reset email sent">Change password</button></div></div>
+            <div class="card"><h3>Apps</h3>
+              <div class="setrow"><span>Install LeadSense<small>On your phone, Mac or Windows PC</small></span><button class="btn quiet sm" type="button" data-toast="Use your browser's Install or Add to Home Screen">Install</button></div>
+              <div class="setrow"><span>API key<small>For the self-hosted version</small></span><button class="btn quiet sm" type="button" data-toast="Key kept for this session only">Set key</button></div>
+            </div>
+            <div class="card"><h3>Your data</h3>
+              <div class="setrow"><span>Export everything<small>Leads, research and outreach as CSV</small></span><button class="btn quiet sm" type="button" data-toast="Export started">Export</button></div>
+              <div class="setrow"><span>Delete workspace<small>Removes all leads and research for everyone</small></span><button class="btn quiet sm" type="button" style="color:var(--bad)" data-toast="You'll be asked to type the workspace name first">Delete</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="plans" aria-label="Plans">
+        <div class="head"><h2>Plans</h2><p>You're on the free pilot: 164 of 250 leads used this cycle. Resets on 1 January.</p></div>
+        <div class="card" style="margin-top:16px"><span class="bar" style="height:10px;margin:0"><i style="--w:66%"></i></span><p class="hint" style="margin-top:8px">Archived or deleted leads still count, so the meter only goes up until the cycle resets.</p></div>
+        <div class="plans">
+          <div class="plan"><h3>Starter</h3><div class="price">$399<small> / month</small></div><ul><li>500 leads a month</li><li>2 team members</li><li>All sources and research</li></ul><button class="btn quiet" type="button" data-toast="Checkout would open here">Choose Starter</button></div>
+          <div class="plan pop"><h3>Growth</h3><div class="price">$999<small> / month</small></div><ul><li>2,000 leads a month</li><li>5 members, inbox rotation</li><li>Learning score weights</li></ul><button class="btn" type="button" data-toast="Checkout would open here">Choose Growth</button></div>
+          <div class="plan"><h3>Scale</h3><div class="price">$2,499<small> / month</small></div><ul><li>6,000 leads a month</li><li>15 members</li><li>Priority scans, custom signals</li></ul><button class="btn quiet" type="button" data-toast="Checkout would open here">Choose Scale</button></div>
+          <div class="plan"><h3>Enterprise</h3><div class="price">Custom</div><ul><li>Your own sources</li><li>Security review and SSO</li><li>Dedicated onboarding</li></ul><button class="btn quiet" type="button" data-toast="We'll be in touch">Talk to us</button></div>
+        </div>
+      </section>
+    </div>
+
+    <nav class="tabbar" aria-label="Primary">
+      <button class="tab" type="button" data-go="leads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Leads</button>
+      <button class="tab" type="button" data-go="outreach"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l16-7-6 16-3-7-7-2z"/></svg>Outreach<span class="badge">3</span></button>
+      <button class="tab" type="button" data-go="sources"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Sources</button>
+      <button class="tab" type="button" data-go="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>Stats</button>
+    </nav>
+  </div>
+
+  <div class="scrim" data-scrim></div>
+  <aside class="peek" aria-label="Lead quick look" aria-hidden="true" data-peek></aside>
+
+  <div class="menu" role="menu" data-menu-box="account">
+    <div class="lbl">Workspaces</div>
+    <button type="button" role="menuitem" data-toast="You're already in Frame Studio"><span class="dot" style="--c:#6D4AFF"></span>Frame Studio<span class="pill acc" style="margin-left:auto">Current</span></button>
+    <button type="button" role="menuitem" data-toast="Switched to Client Zero test"><span class="dot" style="--c:#0E9F6E"></span>Client Zero test</button>
+    <hr>
+    <button type="button" role="menuitem" data-go="settings">Settings</button>
+    <button type="button" role="menuitem" data-go="plans">Plans and usage</button>
+    <button type="button" role="menuitem" data-toast="Use your browser's Install or Add to Home Screen">Install the app</button>
+    <hr>
+    <button type="button" role="menuitem" data-signout>Sign out</button>
+  </div>
+  <div class="menu" role="menu" data-menu-box="reply">
+    <div class="lbl">Log a reply</div>
+    <button type="button" role="menuitem" data-toast="Logged as interested. Moved to Replied">Interested</button>
+    <button type="button" role="menuitem" data-toast="Logged as a question">Question or objection</button>
+    <button type="button" role="menuitem" data-toast="Logged as not interested. Sequence stopped">Not interested</button>
+    <button type="button" role="menuitem" data-toast="Unsubscribed and added to Do not contact">Unsubscribe</button>
+  </div>
+
+  <div class="signin" data-signin aria-hidden="true">
+    <form class="card" data-signin-form>
+      <span class="mark" style="width:30px;height:30px;border-radius:9px"></span>
+      <h2>Welcome back</h2><p>Sign in to see today's best leads.</p>
+      <label class="field">Email<input type="email" value="ashu@framestudio.co" autocomplete="email"></label>
+      <label class="field">Password<input type="password" value="prototype" autocomplete="current-password"></label>
+      <button class="btn" type="submit">Sign in</button>
+      <div class="or">or</div>
+      <button class="btn quiet" type="button" data-toast="Check your inbox for a sign-in link">Email me a sign-in link</button>
+      <p style="text-align:center;font-size:13px">Forgot your password? <a href="#" data-toast="Reset link sent" style="color:var(--accent-deep)">Reset it</a></p>
+    </form>
+  </div>
+
+  <div class="cmd" data-cmd role="dialog" aria-modal="true" aria-label="Quick navigation"><div class="box"><input placeholder="Go to a screen or a lead" aria-label="Search screens and leads"><ul data-cmd-list></ul></div></div>
+  <div class="toast" role="status" aria-live="polite" data-toast-box></div>
+</template>
+
+<script>
+// Invented companies and people for the mock-up.
+const LEADS = [
+  { n: "Quillset", w: "Turns support tickets into help-centre articles", why: ["Launched 2 days ago", "Fits: AI, SaaS", "No demo video on their site"], s: 91, src: "Launch HN", age: "2 days", exp: 12, c: "#6D4AFF", site: "quillset.io", cat: "AI support tools", status: "New", people: [["Dana Ruiz", "Co-founder and CEO", "dana@quillset.io", "found"], ["Theo Park", "Co-founder and CTO", "theo@quillset.io", "guessed"]], pitch: "Hi Dana, came across Quillset. Watching a messy ticket turn into a clean article is the whole product in five seconds; that would make a sharp 30-second launch video. Open to a quick idea?" },
+  { n: "Parcelwise", w: "Shipping rates API for small online stores", why: ["Funded within 30 days", "Fits: e-commerce"], s: 84, src: "Funding news", age: "3 weeks", exp: 6, c: "#0E9F6E", site: "parcelwise.com", cat: "E-commerce API", status: "Researched", people: [["Omar Haddad", "CEO", "omar@parcelwise.com", "found"]], pitch: "Hi Omar, came across Parcelwise. A short walkthrough of a store going from checkout to printed label could explain the API faster than the docs do. Worth a look?" },
+  { n: "Ferrule", w: "Command-line tool for safe database migrations", why: ["Hiring a growth lead", "Fits: developer tools"], s: 77, src: "HN Hiring", age: "5 days", exp: 9, c: "#E0533D", site: "ferrule.dev", cat: "Developer tools", status: "New", people: [["Priya Nair", "Founder", "priya@ferrule.dev", "found"]], pitch: "Hi Priya, came across Ferrule. Terminal tools look great on video when the edit keeps pace with the typing. Happy to share a quick idea for a launch clip." },
+  { n: "Ostra Health", w: "Patient intake forms that fill themselves", why: ["Launched yesterday"], s: 73, src: "Show HN", age: "1 day", exp: 13, c: "#0B84C6", site: "ostra.health", cat: "Health software", status: "New", people: [["Leo Brandt", "Co-founder", "", "none"]], pitch: "Hi Leo, came across Ostra Health. A 20-second clip of a form filling itself would show the idea instantly. Open to a quick look?" },
+  { n: "Tidepool Studio", w: "Collaborative mood boards for brand teams", why: ["Asked for video help"], s: 66, src: "Reddit", age: "4 days", exp: 10, c: "#D9468F", site: "tidepool.studio", cat: "Design tools", status: "In outreach", people: [["Mei Tan", "Founder", "hello@tidepool.studio", "found"]], pitch: "Hi Mei, came across Tidepool. Mood boards are begging to move; a short reel of a board coming together would sell it. Want to see an idea?" },
+  { n: "Gridline", w: "Energy usage dashboards for warehouses", why: ["Funded within 90 days"], s: 58, src: "Funding news", age: "7 weeks", exp: 3, c: "#3E7C3A", site: "gridline.energy", cat: "Industrial software", status: "New", people: [], pitch: "Hi there, came across Gridline and had an idea for turning a warehouse's energy curve into a 30-second story. Open to a look?" },
+  { n: "Kitewire", w: "Record and replay webhooks while you develop", why: ["Launched 6 weeks ago"], s: 44, src: "Product Hunt", age: "6 weeks", exp: 1, c: "#8A6A2F", site: "kitewire.app", cat: "Developer tools", status: "New", people: [], pitch: "Hi there, came across Kitewire and had a quick idea for showing replays in action. Open to a 30-second look?" },
+];
+const ARCHIVED = [
+  { n: "Bramble Pay", w: "Invoices for freelance studios", c: "#7C5CFF", left: "Can be restored for 9 more days" },
+  { n: "Lumen Notes", w: "Voice notes that become summaries", c: "#0891B2", left: "Can be restored for 4 more days" },
+];
+const NEW_LEADS = [
+  { n: "Halcyon Audio", w: "Noise-free podcast recording in the browser", why: ["Launched 12 minutes ago", "Fits: creator tools"], s: 88, src: "Launch HN", age: "12 min", exp: 14, c: "#C026D3", site: "halcyon.fm", cat: "Creator tools", status: "New", people: [["Ravi Mehta", "Co-founder", "ravi@halcyon.fm", "found"]], pitch: "Hi Ravi, came across Halcyon. A before-and-after of a noisy room going silent is the kind of 15-second clip people share. Open to a quick idea?" },
+  { n: "Sprocket", w: "Bookkeeping for bike shops", why: ["Hiring a marketer"], s: 63, src: "HN Hiring", age: "1 hour", exp: 14, c: "#0F766E", site: "sprocket.shop", cat: "Small business", status: "New", people: [], pitch: "Hi there, came across Sprocket and had a quick idea for a shop-floor video. Open to a look?" },
+];
+const OUT = [
+  { i: 4, step: 2, who: "Ashu", due: "Gentle nudge due today" },
+  { i: 1, step: 3, who: "Riya", due: "Share an idea, due today" },
+  { i: 2, step: 1, who: "Dev", due: "First email ready to send" },
+];
+const SOURCES = [
+  ["PH", "Product Hunt", "New launches and product updates", true, "A daily launch site where makers post new products. We read its public feed, no login. A team that just launched needs launch videos and social clips now."],
+  ["VC", "Funding news", "Startup funding announcements", true, "Public feeds from TechCrunch Venture and the Y Combinator blog. Freshly funded companies spend on launches, hiring and content."],
+  ["SH", "Show HN", "Founders showing what they built", true, "Hacker News posts where founders share products, read through HN's free public search. Early products, often with a founder you can reach."],
+  ["LH", "Launch HN", "YC startups announcing their company", true, "Launch posts from the last 90 days. YC-backed means funded, and the post usually names the founders."],
+  ["HH", "HN Who is hiring", "Companies hiring this month", true, "The monthly hiring thread. A company hiring is a company spending, and many posts include a direct email."],
+  ["RD", "Reddit", "People asking for help or sharing launches", false, "Public search on r/SaaS, r/startups and r/Entrepreneur. The noisiest source; AI checks filter out rants and job seekers."],
+  ["GH", "GitHub", "Teams asking for help in public", false, "Open issues that mention your keywords, through GitHub's official search. Best for AI and software mode."],
+  ["YT", "YouTube", "Channels that stopped posting", false, "Public upload feeds of the channels you choose. A channel that went quiet has a content gap you can fill."],
+];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const tone = s => s >= 70 ? "hot" : s >= 50 ? "" : "cool";
+const ini = n => n.split(" ").map(w => w[0]).join("").slice(0, 2);
+const dial = (s, cls = "", v = s) => `<span class="dial ${cls} ${tone(s)}" role="img" aria-label="Score ${s} of 100"><svg viewBox="0 0 40 40"><circle class="t" cx="20" cy="20" r="15.9"/><circle class="f" cx="20" cy="20" r="15.9" pathLength="100" style="--v:${v}"/></svg><b>${s}</b></span>`;
+const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fillDials = root => requestAnimationFrame(() => requestAnimationFrame(() => root.querySelectorAll(".dial[data-to] .f").forEach(f => f.style.setProperty("--v", f.closest(".dial").dataset.to))));
+
+function mount(frame) {
+  frame.appendChild(document.getElementById("tpl").content.cloneNode(true));
+  const $ = s => frame.querySelector(s), $$ = s => [...frame.querySelectorAll(s)];
+  const leads = LEADS.slice();
+  let tab = "active", current = "leads", opener = null, toastTimer = 0;
+
+  function toast(msg) { const t = $("[data-toast-box]"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 2400); }
+
+  function go(name) {
+    closePeek(); closeMenus();
+    $$(".screen").forEach(s => s.classList.toggle("on", s.dataset.screen === name));
+    const navName = name === "dossier" ? "leads" : name;
+    $$(".rail [data-go], .tabbar [data-go]").forEach(b => b.dataset.go === navName ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+    current = name;
+    const scr = $(`.screen[data-screen="${name}"]`); scr.scrollTop = 0;
+    requestAnimationFrame(() => scr.querySelectorAll(".seg").forEach(placeInd));
+  }
+
+  function placeInd(seg) {
+    const on = seg.querySelector('button[aria-pressed="true"]'), ind = seg.querySelector(".ind");
+    if (!on || !ind || !seg.offsetWidth) return;
+    ind.style.width = on.offsetWidth + "px"; ind.style.transform = `translateX(${on.offsetLeft}px)`;
+  }
+
+  const BEST = 3;
+  const bestTrack = () => $("[data-best]");
+  const bestIndex = () => { const t = bestTrack(), sl = t.children; if (!sl.length) return 0; let best = 0, d = Infinity; [...sl].forEach((el, i) => { const dd = Math.abs(el.offsetLeft - t.offsetLeft - t.scrollLeft); if (dd < d) { d = dd; best = i; } }); return best; };
+  function syncBest() { const i = bestIndex(); $$("[data-dots] button").forEach((b, k) => b.setAttribute("aria-current", String(k === i))); $("[data-best-count]").textContent = `${i + 1} of ${BEST}`; $('[data-best-step="-1"]').disabled = i === 0; $('[data-best-step="1"]').disabled = i === BEST - 1; }
+  function bestGo(i) { const t = bestTrack(), el = t.children[Math.max(0, Math.min(BEST - 1, i))]; t.scrollTo({ left: el.offsetLeft - t.offsetLeft, behavior: reduce() ? "auto" : "smooth" }); }
+
+  function renderLeads(fresh = []) {
+    $("[data-best]").innerHTML = leads.slice(0, BEST).map((f, i) => `<div class="feature" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${BEST}">${dial(f.s)}<div><small>${i === 0 ? "Best lead today" : `Also worth a look, #${i + 1}`}</small><h3>${esc(f.n)}</h3><p>${esc(f.w)}</p><div class="chips">${f.why.slice(0, 2).map(w => `<span>${esc(w)}</span>`).join("")}</div></div><button class="btn" type="button" data-open="${i}">See the pitch</button></div>`).join("");
+    $("[data-dots]").innerHTML = Array.from({ length: BEST }, (_, i) => `<button type="button" aria-label="Show lead ${i + 1} of ${BEST}" data-best-go="${i}"></button>`).join("");
+    $("[data-best]").scrollLeft = 0; syncBest();
+    const list = $("[data-list]");
+    if (tab === "archive") {
+      list.innerHTML = ARCHIVED.map(a => `<li><div class="row" style="cursor:default"><span class="tile" style="--c:${a.c}">${esc(ini(a.n))}</span><span class="who"><b>${esc(a.n)}</b><p>${esc(a.w)}</p><span class="expires">${esc(a.left)}</span></span><span class="when"></span><button class="btn quiet sm" type="button" data-toast="${esc(a.n)} is back in Active">Restore</button></div></li>`).join("");
+      return;
+    }
+    list.innerHTML = leads.slice(BEST).map((l, k) => `<li><button class="row ${fresh.includes(l) ? "enter" : ""}" style="--dl:${Math.max(0, fresh.indexOf(l)) * 60}ms" type="button" role="option" aria-selected="false" data-open="${k + BEST}">
+      <span class="tile" style="--c:${l.c}">${esc(ini(l.n))}</span>
+      <span class="who"><b>${esc(l.n)}</b><p>${esc(l.w)}</p><span class="chips">${l.why.map((w, j) => `<span class="${j === 0 && l.s >= 70 ? "hot" : ""}">${esc(w)}</span>`).join("")}</span></span>
+      <span class="when">${esc(l.age)}<small>${esc(l.src)}</small>${l.exp <= 3 ? `<small class="expires">Archives in ${l.exp} d</small>` : ""}</span>
+      ${dial(l.s, "sm")}</button></li>`).join("");
+  }
+
+  function openPeek(i, from) {
+    const l = leads[i], peek = $("[data-peek]"); opener = from;
+    $$(".row").forEach(r => r.setAttribute("aria-selected", String(r.dataset.open === String(i))));
+    peek.innerHTML = `<div class="handle" aria-hidden="true"></div>
+      <div class="p-top"><span class="tile" style="--c:${l.c}">${esc(ini(l.n))}</span><div><h3>${esc(l.n)}</h3><p>${esc(l.w)}</p></div><button class="x" type="button" aria-label="Close" data-close><svg width="13" height="13" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+      <div class="score-row">${dial(l.s, "", 0).replace('class="dial', `data-to="${l.s}" class="dial`)}<ul class="checks">${l.why.map(w => `<li>${esc(w)}</li>`).join("")}<li>Seen on ${esc(l.src)}, ${esc(l.age)} ago</li></ul></div>
+      <div class="blk"><h4>Who to talk to</h4>${l.people.length ? `<div class="person"><span class="av" style="--c:${l.c}">${esc(ini(l.people[0][0]))}</span><span>${esc(l.people[0][0])}<small>${esc(l.people[0][1])}</small></span></div>` : `<p class="hint">No one named yet. Research finds decision makers.</p>`}</div>
+      <div class="blk"><h4>Suggested pitch</h4><div class="pitch">${esc(l.pitch)}</div></div>
+      <div class="acts"><button class="btn" type="button" data-dossier-open="${i}">Open full dossier</button><button class="btn quiet" type="button" data-toast="Pitch copied">Copy pitch</button></div>`;
+    peek.classList.add("open"); peek.setAttribute("aria-hidden", "false"); $("[data-scrim]").classList.add("on");
+    fillDials(peek);
+    peek.querySelector("[data-close]").focus({ preventScroll: true });
+  }
+  function closePeek() {
+    const peek = $("[data-peek]"); if (!peek.classList.contains("open")) return;
+    peek.style.transform = ""; peek.classList.remove("open", "dragging"); peek.setAttribute("aria-hidden", "true"); $("[data-scrim]").classList.remove("on");
+    $$(".row").forEach(r => r.setAttribute("aria-selected", "false"));
+    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+  }
+
+  function openDossier(i) {
+    const l = leads[i], d = $("[data-dossier]");
+    const ppl = l.people.length ? l.people.map(([n, r, e, st]) => `<div class="person"><span class="av" style="--c:${l.c}">${esc(ini(n))}</span><span>${esc(n)}<small>${esc(r)}${e ? `, ${esc(e)}` : ""}</small></span>${st === "found" ? `<span class="pill ok">Email found</span>` : st === "guessed" ? `<span class="pill warn">Email guessed</span>` : `<span class="pill">No email yet</span>`}</div>`).join("") : `<p class="hint">No one named on their site yet. Try research again after their next update.</p>`;
+    d.innerHTML = `<button class="back" type="button" data-go="leads"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg>Leads</button>
+      <div class="d-head"><span class="tile" style="--c:${l.c}">${esc(ini(l.n))}</span><div><h2>${esc(l.n)}</h2><p>${esc(l.w)}</p></div>
+        <div class="right"><button class="btn quiet sm" type="button" data-research>Research again</button><button class="btn quiet sm" type="button" data-toast="Moved to Archive">Not a fit</button><button class="btn sm" type="button" data-toast="Marked as booked. Nice work">Mark booked</button></div></div>
+      <div class="research" data-research-box><b style="font-size:14px">Researching ${esc(l.n)}</b><ol><li><i></i>Reading their homepage</li><li><i></i>Checking about, team and contact pages</li><li><i></i>Finding the people in charge</li><li><i></i>Checking which emails can receive mail</li><li><i></i>Writing a fresh pitch</li></ol></div>
+      <div class="facts"><div><small>Website</small><b>${esc(l.site)}</b></div><div><small>Category</small><b>${esc(l.cat)}</b></div><div><small>Found on</small><b>${esc(l.src)}, ${esc(l.age)} ago</b></div><div><small>Status</small><b>${esc(l.status)}</b></div></div>
+      <div class="grid2">
+        <div class="stack">
+          <div class="card"><div class="score-row" style="margin:0;background:none;padding:0">${dial(l.s, "", 0).replace('class="dial', `data-to="${l.s}" class="dial`)}<div><h3>Why now</h3><ul class="checks" style="margin-top:6px">${l.why.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div></div></div>
+          <div class="card"><h3>What we noticed</h3><p class="hint">${esc(l.n)} sells to small teams and explains itself with screenshots only.</p>
+            <div class="gaps"><div class="gap"><b>No product video near the top of the page</b>Visitors read three sections before they see the product work.</div><div class="gap"><b>The launch post has no demo clip</b>It links straight to sign-up.</div></div>
+            <div class="chips" style="margin-top:12px"><span>Next.js</span><span>Stripe</span><span>Intercom</span><span>Vercel</span></div>
+            <div class="links"><a href="#" data-toast="Opens their original post">Original post</a><a href="#" data-toast="Opens their website">Website</a></div>
+          </div>
+          <div class="card"><h3>Activity</h3><ul class="timeline"><li>Found on ${esc(l.src)}<small>${esc(l.age)} ago</small></li><li>Researched: 5 pages read, ${l.people.length} people found<small>Yesterday, 18:20</small></li><li>Pitch drafted<small>Yesterday, 18:21</small></li></ul></div>
+        </div>
+        <div class="stack">
+          <div class="card"><h3>Who to talk to</h3><div class="people">${ppl}</div><div class="links"><a href="#" data-toast="Opens their LinkedIn">LinkedIn</a><a href="#" data-toast="Opens their X profile">X</a><a href="#" data-toast="Opens their YouTube">YouTube</a></div></div>
+          <div class="card composer"><div class="head"><h3>Your message</h3><div class="right"><div class="seg" data-seg="ch"><span class="ind"></span><button type="button" aria-pressed="true">Email</button><button type="button" aria-pressed="false">DM</button></div></div></div>
+            <label class="field">Subject<input value="quick idea for ${esc(l.n)}"></label>
+            <label class="field">Message<textarea rows="5">${esc(l.pitch)}</textarea></label>
+            <div class="meta">Plain text, no tracking. Never mentions where we found them.</div>
+            <label class="field">Send from<select><option>Gmail (ashu@framestudio.co)</option><option>Resend (team address)</option></select></label>
+            <div class="acts"><button class="btn" type="button" data-toast="Sent. Follow-up scheduled for Friday">Send</button><button class="btn quiet" type="button" data-toast="Opening Gmail with this draft">Open in Gmail</button><button class="btn quiet" type="button" data-toast="Copied">Copy</button><button class="btn quiet" type="button" data-toast="Wrote a new version">New version</button></div>
+          </div>
+          <div class="card"><h3>More like ${esc(l.n)}</h3><div class="similar">${leads.filter(x => x !== l).slice(0, 3).map(x => `<button type="button" data-dossier-open="${leads.indexOf(x)}"><span class="tile" style="--c:${x.c}">${esc(ini(x.n))}</span>${esc(x.n)}<b>${x.s}</b></button>`).join("")}</div></div>
+        </div>
+      </div>`;
+    go("dossier"); fillDials(d);
+  }
+
+  function research(btn) {
+    const box = $("[data-research-box]"), steps = [...box.querySelectorAll("li")];
+    btn.disabled = true; box.classList.add("on"); steps.forEach(s => { s.className = ""; s.querySelector("i").textContent = ""; });
+    let k = 0;
+    const tick = () => {
+      if (k > 0) { steps[k - 1].className = "done"; steps[k - 1].querySelector("i").textContent = "✓"; }
+      if (k === steps.length) { btn.disabled = false; toast("Research done"); setTimeout(() => box.classList.remove("on"), 1400); return; }
+      steps[k].className = "run"; k++; setTimeout(tick, 650);
+    };
+    tick();
+  }
+
+  function setTab(t) {
+    tab = t; const seg = $('[data-seg="leadtab"]');
+    seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === t))); placeInd(seg); renderLeads();
+  }
+  function runDiscovery() {
+    if (current !== "leads") go("leads");
+    if (tab !== "active") setTab("active");
+    const fresh = NEW_LEADS.filter(n => !leads.includes(n));
+    if (!fresh.length) { toast("No new leads since the last scan"); return; }
+    leads.push(...fresh); leads.sort((a, b) => b.s - a.s); renderLeads(fresh); toast(`${fresh.length} new leads found`);
+  }
+
+  function renderOutreach() {
+    $("[data-olist]").innerHTML = OUT.map(o => { const l = LEADS[o.i]; return `<li><div class="o-row"><span class="tile" style="--c:${l.c}">${esc(ini(l.n))}</span><span><b>${esc(l.n)}</b><span class="step" role="img" aria-label="Step ${o.step} of 4">${[1, 2, 3, 4].map(n => `<i class="${n <= o.step ? "on" : ""}"></i>`).join("")}</span><p>${esc(o.due)}, from ${esc(o.who)}'s inbox</p></span><span class="acts"><button class="btn sm" type="button" data-toast="Opening Gmail with step ${o.step}">Send</button><button class="btn quiet sm" type="button" data-menu="reply" aria-haspopup="menu" aria-expanded="false">Log reply</button></span></div></li>`; }).join("");
+  }
+  function renderSources() {
+    $("[data-sources]").innerHTML = SOURCES.map(([ic, n, d, on, about]) => `<div class="src"><span class="ic">${ic}</span><span><b>${esc(n)}</b><p>${esc(d)}</p><details><summary>About this source</summary><p>${esc(about)}</p></details></span><button class="sw" type="button" role="switch" aria-checked="${on}" aria-label="${esc(n)}"></button></div>`).join("");
+  }
+
+  function closeMenus() { $$("[data-menu-box]").forEach(m => m.classList.remove("open")); $$("[data-menu]").forEach(b => b.setAttribute("aria-expanded", "false")); }
+  function openMenu(btn) {
+    const box = $(`[data-menu-box="${btn.dataset.menu}"]`), fr = frame.getBoundingClientRect(), r = btn.getBoundingClientRect();
+    const wasOpen = box.classList.contains("open"); closeMenus(); if (wasOpen) return;
+    const below = r.top - fr.top < fr.height / 2, left = r.left - fr.left < fr.width / 2;
+    box.style.left = box.style.right = box.style.top = box.style.bottom = "";
+    if (left) box.style.left = Math.max(8, r.left - fr.left) + "px"; else box.style.right = Math.max(8, fr.right - r.right) + "px";
+    if (below) box.style.top = (r.bottom - fr.top + 6) + "px"; else box.style.bottom = (fr.bottom - r.top + 6) + "px";
+    box.style.setProperty("--origin", `${below ? "top" : "bottom"} ${left ? "left" : "right"}`);
+    box.classList.add("open"); btn.setAttribute("aria-expanded", "true");
+    box.querySelector("button").focus({ preventScroll: true });
+  }
+
+  const CMD = [["Leads", "leads"], ["Outreach", "outreach"], ["Sources", "sources"], ["Stats", "stats"], ["Settings", "settings"], ["Plans", "plans"], ...LEADS.map((l, i) => [l.n, "lead:" + i])];
+  function cmdOpen() { const c = $("[data-cmd]"); c.classList.add("on"); const inp = c.querySelector("input"); inp.value = ""; cmdFill(""); inp.focus(); }
+  function cmdFill(q) { $("[data-cmd-list]").innerHTML = CMD.filter(([n]) => n.toLowerCase().includes(q.toLowerCase())).slice(0, 8).map(([n, t], k) => `<li><button type="button" data-cmd-go="${t}" aria-selected="${k === 0}">${esc(n)}<small>${t.startsWith("lead:") ? "Lead" : "Screen"}</small></button></li>`).join(""); }
+  function cmdGo(t) { $("[data-cmd]").classList.remove("on"); if (t.startsWith("lead:")) openDossier(Number(t.slice(5))); else go(t); }
+
+  frame.addEventListener("click", e => {
+    const t = e.target;
+    if (t.closest("a[href='#']")) e.preventDefault();
+    const menuBtn = t.closest("[data-menu]"); if (menuBtn) { openMenu(menuBtn); return; }
+    if (!t.closest("[data-menu-box]")) closeMenus();
+    if (t.closest("[data-cmd]") && !t.closest(".box")) { $("[data-cmd]").classList.remove("on"); return; }
+    const cg = t.closest("[data-cmd-go]"); if (cg) { cmdGo(cg.dataset.cmdGo); return; }
+    const g = t.closest("[data-go]"); if (g) { go(g.dataset.go); return; }
+    const bs = t.closest("[data-best-step]"); if (bs) { bestGo(bestIndex() + Number(bs.dataset.bestStep)); return; }
+    const bg = t.closest("[data-best-go]"); if (bg) { bestGo(Number(bg.dataset.bestGo)); return; }
+    const o = t.closest("[data-open]"); if (o) { openPeek(Number(o.dataset.open), o); return; }
+    const dOpen = t.closest("[data-dossier-open]"); if (dOpen) { openDossier(Number(dOpen.dataset.dossierOpen)); return; }
+    if (t.closest("[data-close]") || t.closest("[data-scrim]")) { closePeek(); return; }
+    if (t.closest("[data-run]")) { runDiscovery(); return; }
+    const rb = t.closest("[data-research]"); if (rb) { research(rb); return; }
+    const tj = t.closest("[data-tabjump]"); if (tj) { setTab(tj.dataset.tabjump); $("[data-list]").scrollIntoView({ behavior: reduce() ? "auto" : "smooth", block: "start" }); return; }
+    const segBtn = t.closest(".seg button");
+    if (segBtn) { const seg = segBtn.parentElement; if (seg.dataset.seg === "leadtab") { setTab(segBtn.dataset.tab); return; } seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === segBtn))); placeInd(seg); return; }
+    const sw = t.closest(".sw"); if (sw) { sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true")); return; }
+    if (t.closest("[data-signout]")) { closeMenus(); const s = $("[data-signin]"); s.classList.add("on"); s.setAttribute("aria-hidden", "false"); s.querySelector("input").focus({ preventScroll: true }); return; }
+    const ts = t.closest("[data-toast]"); if (ts) { closeMenus(); toast(ts.dataset.toast); }
+  });
+  $("[data-signin-form]").addEventListener("submit", e => { e.preventDefault(); const s = $("[data-signin]"); s.classList.remove("on"); s.setAttribute("aria-hidden", "true"); go("leads"); toast("Welcome back, Ashu"); });
+  frame.addEventListener("input", e => {
+    if (e.target.type === "range") e.target.parentElement.querySelector("output").textContent = e.target.value + "%";
+    if (e.target.closest("[data-cmd]")) cmdFill(e.target.value);
+  });
+  frame.addEventListener("keydown", e => {
+    const cmd = $("[data-cmd]");
+    if (e.key === "Escape") { if (cmd.classList.contains("on")) cmd.classList.remove("on"); else { closeMenus(); closePeek(); } }
+    if (e.key === "Enter" && cmd.classList.contains("on")) { const first = $('[data-cmd-list] [aria-selected="true"]'); if (first) { e.preventDefault(); cmdGo(first.dataset.cmdGo); } }
+  });
+  frame.cmdOpen = cmdOpen;
+
+  // phone: flick the quick look sheet down to close it; dragging up meets friction
+  const peek = $("[data-peek]"); let y0 = null, t0 = 0;
+  peek.addEventListener("pointerdown", e => { if (!frame.classList.contains("phone") || e.target.closest("button") || peek.scrollTop > 0 || y0 !== null) return; y0 = e.clientY; t0 = performance.now(); peek.setPointerCapture(e.pointerId); peek.classList.add("dragging"); });
+  peek.addEventListener("pointermove", e => { if (y0 === null) return; const dy = e.clientY - y0; peek.style.transform = `translateY(${dy > 0 ? dy : -Math.sqrt(-dy) * 2}px)`; });
+  const end = e => { if (y0 === null) return; const dy = e.clientY - y0, v = Math.abs(dy) / (performance.now() - t0); y0 = null; peek.classList.remove("dragging"); if (dy > peek.offsetHeight * .25 || (dy > 10 && v > .11)) closePeek(); else peek.style.transform = ""; };
+  peek.addEventListener("pointerup", end); peek.addEventListener("pointercancel", end);
+
+  let bestRaf = 0; $("[data-best]").addEventListener("scroll", () => { cancelAnimationFrame(bestRaf); bestRaf = requestAnimationFrame(syncBest); }, { passive: true });
+  renderLeads(); renderOutreach(); renderSources(); go("leads");
+  new ResizeObserver(() => $$(".screen.on .seg").forEach(placeInd)).observe(frame);
+}
+mount(document.getElementById("f-desk"));
+mount(document.getElementById("f-phone"));
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); document.getElementById("f-desk").cmdOpen(); } });
+document.querySelector(".picker").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  document.documentElement.dataset.accent = b.dataset.a;
+  document.querySelectorAll(".picker button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+});
+</script>
+</body>
+</html>

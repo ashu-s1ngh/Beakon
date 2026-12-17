@@ -1,4 +1,9 @@
 (() => {
+    'use strict';
+
+    // ---------- where the API lives ----------
+    // The address set by hand, else this page's own origin when it came over http(s) from below /dashboard/,
+    // else the local development server.
     const API_BASE = window.LEADSENSE_API_URL || (
         ['http:', 'https:'].includes(location.protocol) && location.pathname.startsWith('/dashboard/')
             ? location.origin
@@ -6,7 +11,12 @@
     );
 
     const $ = (id) => document.getElementById(id);
+    const qs = (sel, root = document) => root.querySelector(sel);
+    const qsa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+    const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 
+    // ---------- API key (kept in this browser only) ----------
     const API_KEY_STORAGE = 'leadsense_api_key';
 
     function getApiKey() {
@@ -23,83 +33,76 @@
             if (clean) localStorage.setItem(API_KEY_STORAGE, clean);
             else localStorage.removeItem(API_KEY_STORAGE);
         } catch {
-            // ignore storage errors
+            // storage can be off in private windows; the key then lives for nothing
         }
+        renderKeyState();
     }
 
-    function updateApiKeyButton() {
-        const btn = $('api-key-btn');
-        if (!btn) return;
-        btn.textContent = getApiKey() ? '🔑 Key set' : '🔑 Key';
+    function renderKeyState() {
+        const el = $('key-state');
+        if (el) el.textContent = getApiKey() ? 'Set in this browser' : 'Not set in this browser';
     }
 
-    function promptForApiKey() {
-        const current = getApiKey();
-        const entered = window.prompt(
-            'Enter your LeadSense API key (X-API-Key). Leave blank to clear:',
-            current
-        );
-        if (entered === null) return false;
-        setApiKey(entered);
-        updateApiKeyButton();
-        showToast(entered.trim() ? 'API key saved for this browser.' : 'API key cleared.');
-        return Boolean(entered.trim());
+    // Opens the key dialog and resolves true when a key was saved.
+    let keyDialogPromise = null;
+    function askForKey() {
+        if (keyDialogPromise) return keyDialogPromise;
+        const dialog = $('key-dialog');
+        const input = $('key-input');
+        input.value = getApiKey();
+        keyDialogPromise = new Promise((resolve) => {
+            const done = () => {
+                dialog.removeEventListener('close', done);
+                keyDialogPromise = null;
+                if (dialog.returnValue === 'ok') {
+                    setApiKey(input.value);
+                    showToast(input.value.trim() ? 'Key saved in this browser' : 'Key removed');
+                    resolve(Boolean(input.value.trim()));
+                } else {
+                    resolve(false);
+                }
+                input.value = '';
+            };
+            dialog.addEventListener('close', done);
+            dialog.returnValue = '';
+            dialog.showModal();
+        });
+        return keyDialogPromise;
     }
 
-    // Reads need the key too, so the page's first parallel loads can all get 401 together. Only the first one asks;
-    // the others see the key changed since they were sent and retry with it.
-    let keyPromptOpen = false;
-
+    // Reads need the key too, so the first parallel loads can all get 401 together. Only the first one asks;
+    // the others wait for the same answer and retry with it.
     async function apiFetch(url, options = {}) {
-        const buildInit = () => {
+        const build = () => {
             const headers = new Headers(options.headers || {});
             const key = getApiKey();
-            if (key && !headers.has('X-API-Key')) {
-                headers.set('X-API-Key', key);
-            }
+            if (key && !headers.has('X-API-Key')) headers.set('X-API-Key', key);
             return { ...options, headers };
         };
-
         const sentKey = getApiKey();
-        let resp = await fetch(url, buildInit());
+        let resp = await fetch(url, build());
         if (resp.status === 401) {
-            let retry = getApiKey() !== sentKey && Boolean(getApiKey());
-            if (!retry && !keyPromptOpen) {
-                keyPromptOpen = true;
-                try {
-                    retry = promptForApiKey();
-                } finally {
-                    keyPromptOpen = false;
-                }
-            }
-            if (retry) {
-                resp = await fetch(url, buildInit());
-            }
+            const changed = getApiKey() !== sentKey && Boolean(getApiKey());
+            const retry = changed || await askForKey();
+            if (retry) resp = await fetch(url, build());
         }
         return resp;
     }
 
+    async function readError(resp, fallback) {
+        const body = await resp.json().catch(() => ({}));
+        return typeof body.detail === 'string' ? body.detail : fallback;
+    }
+
+    // ---------- small helpers ----------
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>'"]/g, (ch) => ({
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            "'": '&#39;',
-            '"': '&quot;',
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;',
         }[ch]));
     }
 
     function safeUrl(value) {
         return typeof value === 'string' && /^https?:\/\//i.test(value) ? value : '#';
-    }
-
-    function showToast(message) {
-        const toast = $('toast');
-        if (!toast) return;
-        toast.textContent = message;
-        toast.classList.add('toast-shown');
-        clearTimeout(showToast.timer);
-        showToast.timer = setTimeout(() => toast.classList.remove('toast-shown'), 3200);
     }
 
     function hostLabel(url) {
@@ -110,6 +113,118 @@
         }
     }
 
+    function initials(name) {
+        const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+        const letters = words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2);
+        return letters.toUpperCase();
+    }
+
+    function tileClass(name) {
+        let h = 0;
+        for (const ch of String(name || '')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+        return `t${h % 8}`;
+    }
+
+    function timeAgo(value) {
+        if (!value) return 'recently';
+        const t = new Date(value).getTime();
+        if (Number.isNaN(t)) return 'recently';
+        const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+        if (mins < 60) return `${Math.max(1, mins)} min`;
+        const hours = Math.round(mins / 60);
+        if (hours < 24) return `${hours} h`;
+        const days = Math.round(hours / 24);
+        if (days < 14) return `${days} day${days === 1 ? '' : 's'}`;
+        const weeks = Math.round(days / 7);
+        if (weeks < 9) return `${weeks} weeks`;
+        return `${Math.round(days / 30)} months`;
+    }
+
+    function shortDate(value) {
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return '';
+        return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d);
+    }
+
+    const tone = (s) => (s >= 70 ? 'hot' : s >= 50 ? '' : 'cool');
+
+    // The dial's fill is set from script (the page's security policy allows no inline styles), so it can start at 0
+    // and grow to the score.
+    function dial(score, cls = '', start = null) {
+        const s = Math.round(Number(score) || 0);
+        return `<span class="dial ${cls} ${tone(s)}" role="img" aria-label="Score ${s} of 100" data-v="${start ?? s}" data-to="${s}"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="t" cx="20" cy="20" r="15.9"/><circle class="f" cx="20" cy="20" r="15.9" pathLength="100"/></svg><b>${s}</b></span>`;
+    }
+
+    function paint(root) {
+        qsa('[data-v]', root).forEach((el) => qs('.f', el)?.style.setProperty('--v', el.dataset.v));
+        qsa('[data-w]', root).forEach((el) => el.style.setProperty('--w', el.dataset.w));
+    }
+
+    // Dials drawn at 0 fill to their score on the next frames, so the change is animated.
+    function fillDials(root) {
+        paint(root);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            qsa('.dial[data-to]', root).forEach((el) => qs('.f', el)?.style.setProperty('--v', el.dataset.to));
+        }));
+    }
+
+    let toastTimer = 0;
+    function showToast(message) {
+        const toast = $('toast');
+        toast.textContent = message;
+        toast.classList.add('toast-shown');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('toast-shown'), 2800);
+    }
+
+    function confirmAction({ title, body, ok = 'OK', provider = false }) {
+        const dialog = $('confirm-dialog');
+        $('confirm-title').textContent = title;
+        $('confirm-body').textContent = body || '';
+        $('confirm-ok').textContent = ok;
+        $('confirm-provider-wrap').hidden = !provider;
+        $('confirm-provider').value = 'auto';
+        return new Promise((resolve) => {
+            const done = () => {
+                dialog.removeEventListener('close', done);
+                resolve(dialog.returnValue === 'ok' ? { provider: $('confirm-provider').value } : null);
+            };
+            dialog.addEventListener('close', done);
+            dialog.returnValue = '';
+            dialog.showModal();
+        });
+    }
+
+    function busy(btn, on, label) {
+        if (!btn) return;
+        if (on) {
+            btn.dataset.label = btn.textContent;
+            btn.disabled = true;
+            btn.innerHTML = `<span class="spin" aria-hidden="true"></span>${escapeHtml(label)}`;
+        } else {
+            btn.disabled = false;
+            btn.textContent = label || btn.dataset.label || '';
+        }
+    }
+
+    // ---------- a pitch never says where we found them ----------
+    // The same words as app/services/pitch_rules.py: a pitch that names the platform, the funding or the job post
+    // tells the reader how they were found. tests/test_dashboard.py checks both lists agree.
+    const SOURCE_TERMS = [
+        'hacker\\s?news', 'show\\s?hn', 'launch\\s?hn', 'ask\\s?hn', '\\bhn\\b', 'y\\s?combinator', '\\byc\\b',
+        'product\\s?hunt', 'reddit', 'subreddit', '\\br/[a-z0-9_]+', 'github', 'techcrunch',
+        'who\\s?is\\s?hiring', 'job\\s?(?:post|posting|listing|ad|opening)s?', "you(?:'re| are)\\s?hiring",
+        '\\bhiring\\b', 'open\\s?roles?',
+        'trademark', 'uspto', '\\bfiling\\b', '\\bfiled\\b', '\\bsba\\b', '\\bloan\\b',
+        '\\braised?\\b', '\\braising\\b', 'funding', 'funded', 'seed\\s?round', 'pre-seed', 'series\\s?[a-d]\\b',
+        'investors?', '\\bvc\\b', '\\bbatch\\b',
+        'scrap(?:e|ed|ing)', 'crawl(?:ed|ing)?', 'our\\s?(?:tool|software|system|radar|bot)', 'leadsense',
+        '(?:we|i)\\s?(?:audited|analy[sz]ed|researched)', 'your\\s?(?:website|site)\\s?(?:lacks|is missing|has no)',
+    ];
+    const SOURCE_TERM_RE = new RegExp(SOURCE_TERMS.map((t) => `(?:${t})`).join('|'), 'i');
+    const revealsSource = (text) => Boolean(text) && SOURCE_TERM_RE.test(text);
+
+    // ---------- leads, as the API gives them ----------
     const NON_COMPANY_HOSTS = new Set([
         'arxiv.org', 'biorxiv.org', 'medrxiv.org', 'github.com', 'huggingface.co',
         'pypi.org', 'npmjs.com', 'crates.io', 'news.ycombinator.com', 'ycombinator.com',
@@ -118,1519 +233,1525 @@
         'linkedin.com', 'medium.com', 'substack.com', 'notion.site', 'notion.so', 'figma.com',
     ]);
 
-    function isNonCompanyHost(url) {
-        const host = hostLabel(url).toLowerCase();
-        return NON_COMPANY_HOSTS.has(host);
-    }
-
     const SOURCE_LABELS = {
-        github: 'GitHub',
-        show_hn: 'Show HN',
-        launch_hn: 'Launch HN',
-        hn_hiring: 'HN Hiring',
-        product_hunt: 'Product Hunt',
-        vc_funding: 'VC Funding',
-        reddit: 'Reddit',
-        youtube: 'YouTube',
-        rss: 'RSS',
-        greenhouse: 'Greenhouse',
-        manual: 'Manual',
+        github: 'GitHub', show_hn: 'Show HN', launch_hn: 'Launch HN', hn_hiring: 'HN Hiring',
+        product_hunt: 'Product Hunt', vc_funding: 'Funding news', reddit: 'Reddit', youtube: 'YouTube',
+        rss: 'RSS', greenhouse: 'Greenhouse', manual: 'Added by hand',
+    };
+    const SOURCE_KIND = {
+        product_hunt: 'launch', show_hn: 'launch', launch_hn: 'launch',
+        vc_funding: 'funding', hn_hiring: 'hiring', greenhouse: 'hiring',
+        reddit: 'talk', github: 'talk',
     };
 
     function normalizeSourceSlug(raw) {
         const key = String(raw || 'github').trim().toLowerCase().replace(/[\s-]+/g, '_');
-        return SOURCE_LABELS[key] ? key : String(raw || 'github').trim().toLowerCase();
+        return SOURCE_LABELS[key] ? key : key || 'github';
     }
 
-    function formatSourceLabel(raw) {
-        const slug = normalizeSourceSlug(raw);
-        return SOURCE_LABELS[slug] || String(raw || 'github');
-    }
-
-    function formatDate(value) {
-        if (!value) return 'Recently';
-        const d = new Date(value);
-        if (Number.isNaN(d.getTime())) return 'Recently';
-        return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(d);
-    }
-
-    function normalizeStatus(raw) {
-        const map = {
-            new: 'New',
-            qualified: 'Qualified',
-            contacted: 'In outreach',
-            replied: 'Replied',
-            booked: 'Booked',
-            proposal: 'Proposal',
-            won: 'Won',
-            lost: 'Lost',
-            archived: 'Archived',
-        };
-        return map[String(raw || 'new').toLowerCase()] || 'New';
-    }
+    const STATUS_LABELS = {
+        new: 'New', qualified: 'Qualified', contacted: 'In outreach', replied: 'Replied', booked: 'Booked',
+        proposal: 'Proposal', won: 'Won', lost: 'Not a fit', archived: 'Archived',
+    };
+    const PINNED = new Set(['contacted', 'replied', 'booked', 'proposal', 'won']);
 
     function mapBackendLead(row, prev = null) {
         const comfort = Number(row.comfort_score ?? 0);
-        const stack = Array.isArray(row.tech_stack) ? row.tech_stack : [];
-        const rationale = Array.isArray(row.score_rationale) ? row.score_rationale : [];
-        const radarEntry = rationale.find((item) => typeof item === 'string' && /^Radar score:\s*(\d+)\/100/i.test(item));
+        const stack = Array.isArray(row.tech_stack) ? row.tech_stack.filter((t) => typeof t === 'string') : [];
+        const rationale = Array.isArray(row.score_rationale) ? row.score_rationale.filter((t) => typeof t === 'string') : [];
+        const radarEntry = rationale.find((item) => /^Radar score:\s*(\d+)\/100/i.test(item));
         const radarMatch = radarEntry ? radarEntry.match(/(\d+)\/100/) : null;
-        const score = radarMatch
-            ? Math.min(100, Math.max(0, Number(radarMatch[1])))
-            : Math.min(100, Math.max(0, Math.round((comfort / 5) * 100)));
-        const status = normalizeStatus(row.status);
-        const archived = String(row.status || '').toLowerCase() === 'archived';
+        const score = Math.min(100, Math.max(0, radarMatch ? Number(radarMatch[1]) : Math.round((comfort / 5) * 100)));
+        const statusKey = String(row.status || 'new').toLowerCase();
         const companyName = row.company_name ? String(row.company_name).trim() : null;
         const author = row.author ? String(row.author).trim() : null;
         const sourceUrl = safeUrl(row.url);
         const websiteUrl = row.website_url ? safeUrl(row.website_url) : null;
-        const resolvedSite = (websiteUrl && websiteUrl !== '#' && !isNonCompanyHost(websiteUrl))
-            ? websiteUrl
-            : null;
+        const resolvedSite = websiteUrl && websiteUrl !== '#' && !NON_COMPANY_HOSTS.has(hostLabel(websiteUrl).toLowerCase()) ? websiteUrl : null;
         const company = companyName || author || hostLabel(resolvedSite || row.url);
+        const slug = normalizeSourceSlug(row.source);
 
-        let parsedEnrichment = null;
+        let enr = null;
         if (row.enrichment_json) {
             try {
                 const raw = JSON.parse(row.enrichment_json);
-                if (raw && typeof raw === 'object') parsedEnrichment = raw;
+                if (raw && typeof raw === 'object' && !Array.isArray(raw)) enr = raw;
             } catch {
-                parsedEnrichment = null;
+                enr = null;
             }
         }
-        const hydratedSummary = parsedEnrichment?.company_summary || prev?.companySummary || null;
-        const hydratedGaps = Array.isArray(parsedEnrichment?.detected_gaps)
-            ? parsedEnrichment.detected_gaps
-            : (prev?.detectedGaps || []);
-        const hydratedPages = Array.isArray(parsedEnrichment?.pages_checked)
-            ? parsedEnrichment.pages_checked
-            : (prev?.pagesChecked || []);
-        const hydratedPitch = (typeof parsedEnrichment?.outreach_pitch === 'string' && parsedEnrichment.outreach_pitch.trim())
-            ? parsedEnrichment.outreach_pitch.trim()
-            : (prev?.aiPitch || null);
-        const hasDossier = Boolean(parsedEnrichment || prev?.dossierLoaded);
+        const list = (v, fallback) => (Array.isArray(v) ? v : fallback || []);
+        // A pitch saved before the source rule existed can still name the source: drop it, as the server does.
+        const savedPitch = typeof enr?.outreach_pitch === 'string' ? enr.outreach_pitch.trim() : '';
+        const pitch = savedPitch && !revealsSource(savedPitch) ? savedPitch : (prev?.aiPitch || null);
 
         return {
             id: String(row.id),
             company,
             companyName,
             author,
-            tagline: row.title || 'Untitled opportunity',
-            shortDesc: resolvedSite
-                ? hostLabel(resolvedSite)
-                : (stack.length ? stack.slice(0, 3).join(' · ') : hostLabel(row.url)),
+            signal: row.title || 'Untitled signal',
             sourceUrl,
-            sourceLabel: hostLabel(row.url),
+            sourceHost: hostLabel(row.url),
             websiteUrl: resolvedSite,
-            website: resolvedSite || sourceUrl,
-            websiteLabel: resolvedSite ? hostLabel(resolvedSite) : hostLabel(row.url),
-            category: row.category || 'ai_dev',
-            confidenceTier: row.confidence_tier || 'medium_fit',
-            signal: row.title || 'Untitled opportunity',
-            source: formatSourceLabel(row.source || 'github'),
-            sourceSlug: normalizeSourceSlug(row.source || 'github'),
+            category: row.category || '',
+            confidenceTier: row.confidence_tier || '',
+            source: SOURCE_LABELS[slug] || slug,
+            sourceSlug: slug,
+            kind: SOURCE_KIND[slug] || 'other',
             comfortScore: comfort,
             score,
-            status,
-            archived,
-            pinned: ['In outreach', 'Replied', 'Booked', 'Won'].includes(status),
+            statusKey,
+            status: STATUS_LABELS[statusKey] || 'New',
+            archived: statusKey === 'archived',
+            pinned: PINNED.has(statusKey),
             contactName: author || company,
             contactEmail: row.contact_email || null,
-            contactEmails: Array.isArray(parsedEnrichment?.contact_emails) ? parsedEnrichment.contact_emails : (prev?.contactEmails || []),
+            contactEmails: list(enr?.contact_emails, prev?.contactEmails).filter((e) => e && typeof e.email === 'string'),
             contactSocialUrl: row.contact_social_url ? safeUrl(row.contact_social_url) : null,
-            socials: Array.isArray(parsedEnrichment?.socials) ? parsedEnrichment.socials : (prev?.socials || []),
-            people: Array.isArray(parsedEnrichment?.people) ? parsedEnrichment.people : (prev?.people || []),
-            founderName: parsedEnrichment?.founder_name || prev?.founderName || null,
-            founderRole: parsedEnrichment?.founder_role || prev?.founderRole || null,
+            socials: list(enr?.socials, prev?.socials).filter((s) => s && typeof s.url === 'string'),
+            people: list(enr?.people, prev?.people).filter((p) => p && typeof p.name === 'string'),
+            founderName: enr?.founder_name || prev?.founderName || null,
+            founderRole: enr?.founder_role || prev?.founderRole || null,
             emailSource: row.email_source || null,
             mxVerified: Boolean(row.mx_verified),
             techStack: stack,
-            rationale,
+            reasons: rationale.filter((r) => r !== radarEntry && !isCaution(r)),
+            cautions: rationale.filter((r) => isCaution(r)),
             createdAt: row.created_at || null,
-            companySummary: hydratedSummary,
-            detectedGaps: hydratedGaps,
-            pagesChecked: hydratedPages,
-            dossierLoaded: hasDossier,
-            dossierCached: Boolean(parsedEnrichment ? true : prev?.dossierCached),
+            companySummary: (typeof enr?.company_summary === 'string' && enr.company_summary) || prev?.companySummary || null,
+            detectedGaps: list(enr?.detected_gaps, prev?.detectedGaps).filter((g) => typeof g === 'string'),
+            pagesChecked: list(enr?.pages_checked, prev?.pagesChecked),
+            researched: Boolean(enr || prev?.researched),
             // Fallback text names no source: no post title, no username, no host. Only a real company name.
             emailSubject: prev?.emailSubject || (companyName ? `quick idea for ${companyName}` : 'quick idea'),
-            emailPitch: hydratedPitch || prev?.emailPitch || `hi there,\n\ncame across ${companyName || 'your product'} and had a quick idea for how it could come across in its first few seconds.\n\nopen to a 30-second look?`,
-            dmPitch: hydratedPitch || prev?.dmPitch || `hi, came across ${companyName || 'your product'} and had a quick idea for it. open to a 30-second look?`,
-            aiPitch: hydratedPitch,
+            emailPitch: pitch || prev?.emailPitch || `hi there,\n\ncame across ${companyName || 'your product'} and had a quick idea for how it could come across in its first few seconds.\n\nopen to a 30-second look?`,
+            dmPitch: pitch || prev?.dmPitch || `hi, came across ${companyName || 'your product'} and had a quick idea for it. open to a 30-second look?`,
+            aiPitch: pitch,
         };
     }
 
+    // A score's reasons hold minuses too ("Old signal", a low AI verdict). Only pluses get a tick or a chip.
+    function isCaution(reason) {
+        return /^(old signal|ai triage: low|ai fit:\s*[0-4]\b|no contact|non-company)/i.test(reason);
+    }
+
+    // Days left before an untouched lead leaves Active: 14 days, 30 for YouTube. Leads in a conversation never expire.
+    function daysLeft(lead) {
+        if (lead.pinned || lead.archived || !lead.createdAt) return null;
+        const age = (Date.now() - new Date(lead.createdAt).getTime()) / 86400000;
+        if (Number.isNaN(age)) return null;
+        return Math.max(0, Math.ceil((lead.sourceSlug === 'youtube' ? 30 : 14) - age));
+    }
+
+    function whyChips(lead) {
+        const chips = lead.reasons.map((r) => r.replace(/\s*\(.*\)\s*$/, '')).filter((r) => r.length <= 34).slice(0, 2);
+        if (!chips.length) chips.push(`Seen on ${lead.source}`);
+        return chips;
+    }
+
+    // ---------- state ----------
     const state = {
-        route: 'radar',
-        queueTab: 'active',
+        route: 'leads',
+        leadTab: 'active',
+        kind: 'all',
+        search: '',
+        sort: 'score',
+        shown: 20,
+        leads: [],
+        loaded: false,
+        loadFailed: false,
+        due: [],
+        team: [],
+        runs: [],
+        suppressions: [],
         outreachTab: 'due',
         currentLeadId: null,
         pitchMode: 'email',
-        leads: [],
-        dueOutreach: [],
-        team: [],
-        lastSyncAt: null,
-        search: '',
-        sourceFilter: 'all',
-        minScore: 0,
-        sortBy: 'score',
-        page: 1,
-        perPage: 8,
+        researching: null,
+        researchResult: null,
+        similar: new Map(),
+        agencyMode: 'video_creative',
+        menuLeadId: null,
     };
+    const BEST = 3;
+    const leadById = (id) => state.leads.find((l) => l.id === String(id));
 
-    const ROUTE_BREADCRUMBS = {
-        radar: 'Workspace / <strong>Signal radar</strong>',
-        queue: 'Workspace / <strong>Lead queue</strong>',
-        archive: 'Workspace / Lead queue / <strong>Archive</strong>',
-        dossier: 'Workspace / <strong>Lead dossier</strong>',
-        outreach: 'Workspace / <strong>Outreach</strong>',
-        analytics: 'Workspace / <strong>Analytics</strong>',
-        billing: 'Workspace / <strong>Plans &amp; billing</strong>',
-    };
+    // ---------- routing: the address says where you are, so Back (and the iOS back swipe) work ----------
+    const SCREENS = ['leads', 'dossier', 'outreach', 'sources', 'stats', 'settings', 'plans'];
+    const TITLES = { leads: 'Leads', dossier: 'Lead', outreach: 'Outreach', sources: 'Sources', stats: 'Stats', settings: 'Settings', plans: 'Plans' };
 
-    function updateGlobalCounts() {
-        const total = state.leads.length;
-        const active = state.leads.filter((l) => !l.archived).length;
-        const outreach = state.leads.filter((l) => !l.archived && l.status === 'In outreach').length;
-        const pct = Math.min(100, Math.round((total / 250) * 100));
-
-        $('nav-queue-count').textContent = String(active);
-        $('nav-outreach-count').textContent = String(outreach);
-        $('sidebar-quota-text').textContent = `${total} of 250 leads discovered`;
-        $('sidebar-footer-sub').textContent = `${total} lead${total === 1 ? '' : 's'} in database`;
-        $('radar-lead-count').textContent = String(total);
-        $('billing-usage-text').textContent = `${total} / 250 used this cycle`;
-        $('billing-usage-pct').textContent = `${pct}% used`;
-
-        // Update source filter options dynamically from actual leads
-        const sourceSelect = $('queue-source-filter');
-        if (sourceSelect) {
-            const current = state.sourceFilter;
-            const sources = Array.from(new Set(state.leads.map((l) => l.source))).sort();
-            sourceSelect.innerHTML = '<option value="all">All sources</option>' +
-                sources.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-            sourceSelect.value = sources.includes(current) ? current : 'all';
-        }
+    function go(route, leadId) {
+        const hash = route === 'dossier' && leadId ? `#lead/${encodeURIComponent(leadId)}` : `#${route}`;
+        if (location.hash === hash) show();
+        else location.hash = hash;
     }
 
-    function navigate(route, options = {}) {
-        if (route === 'archive') {
-            state.route = 'queue';
-            state.queueTab = 'archive';
-        } else {
-            state.route = route;
-            if (options.tab) state.queueTab = options.tab;
-        }
-        if (options.leadId) state.currentLeadId = options.leadId;
+    function parseHash() {
+        const raw = location.hash.slice(1);
+        const m = raw.match(/^lead\/(\d+)$/);
+        if (m) return { route: 'dossier', leadId: m[1] };
+        return { route: SCREENS.includes(raw) && raw !== 'dossier' ? raw : 'leads', leadId: null };
+    }
 
-        const views = ['radar', 'queue', 'dossier', 'outreach', 'analytics', 'billing'];
-        for (const v of views) {
-            const el = $(`view-${v}`);
-            if (el) el.classList.toggle('hidden', v !== state.route);
+    function show() {
+        const { route, leadId } = parseHash();
+        closePeek(false);
+        closeMenus();
+        if (leadId && leadId !== state.currentLeadId) {
+            state.currentLeadId = leadId;
+            state.researchResult = null;
+            state.pitchMode = 'email';
         }
-
-        const navKey = state.route === 'dossier' ? 'queue' : state.route;
-        document.querySelectorAll('.signal-nav-btn[data-route]').forEach((btn) => {
-            btn.classList.toggle('active', btn.dataset.route === navKey);
+        state.route = route;
+        qsa('.screen').forEach((s) => s.classList.toggle('on', s.dataset.screen === route));
+        const navRoute = route === 'dossier' ? 'leads' : route;
+        qsa('.rail [data-go], .tabbar [data-go]').forEach((b) => {
+            if (b.dataset.go === navRoute) b.setAttribute('aria-current', 'page');
+            else b.removeAttribute('aria-current');
         });
+        const screen = qs(`.screen[data-screen="${route}"]`);
+        screen.scrollTop = 0;
+        updatePhoneTitle();
+        renderRoute();
+        requestAnimationFrame(() => qsa('.seg', screen).forEach(placeInd));
+        document.title = route === 'dossier' && leadById(state.currentLeadId)
+            ? `${leadById(state.currentLeadId).company} · LeadSense`
+            : `${TITLES[route]} · LeadSense`;
+    }
 
-        const crumbKey = state.route === 'queue' && state.queueTab === 'archive' ? 'archive' : state.route;
-        $('topbar-breadcrumb').innerHTML = ROUTE_BREADCRUMBS[crumbKey] || ROUTE_BREADCRUMBS.radar;
-
-        if (state.route === 'queue') renderQueue();
+    function renderRoute() {
+        if (state.route === 'leads') renderLeads();
         if (state.route === 'dossier') renderDossier();
         if (state.route === 'outreach') renderOutreach();
-        if (state.route === 'analytics') renderAnalytics();
-
-        $('signal-main')?.scrollTo({ top: 0, behavior: 'auto' });
+        if (state.route === 'stats') renderStats();
+        if (state.route === 'settings') renderTeam();
+        if (state.route === 'plans') renderPlans();
     }
 
-    function statusBadgeClass(status) {
-        if (['In outreach', 'Replied', 'Booked', 'Won'].includes(status)) return 'pill-green';
-        if (['New', 'Qualified'].includes(status)) return 'pill-violet';
-        return 'pill-neutral';
+    // On a phone the big title scrolls away and its name moves into the top bar, as in iOS.
+    function updatePhoneTitle() {
+        const screen = qs('.screen.on');
+        const scrolled = screen && screen.scrollTop > 48;
+        qs('.phone-top').classList.toggle('scrolled', Boolean(scrolled));
+        const h = screen ? qs('h1', screen) : null;
+        $('phone-title').textContent = scrolled && h ? h.textContent : 'LeadSense';
+    }
+    qsa('.screen').forEach((s) => s.addEventListener('scroll', () => requestAnimationFrame(updatePhoneTitle), { passive: true }));
+
+    // ---------- segmented controls ----------
+    function placeInd(seg) {
+        const on = qs('button[aria-pressed="true"]', seg);
+        const ind = qs('.ind', seg);
+        if (!on || !ind || !seg.offsetWidth) return;
+        ind.style.width = `${on.offsetWidth}px`;
+        ind.style.transform = `translateX(${on.offsetLeft}px)`;
+    }
+    function pressSeg(seg, btn) {
+        qsa('button', seg).forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        placeInd(seg);
+    }
+    new ResizeObserver(() => qsa('.screen.on .seg').forEach(placeInd)).observe($('main'));
+
+    // ---------- counts in the chrome ----------
+    function renderCounts() {
+        const active = state.leads.filter((l) => !l.archived);
+        const total = state.leads.length;
+        $('nav-leads-count').textContent = state.loaded ? String(active.length) : '';
+        const due = state.due.length;
+        $('nav-outreach-count').textContent = due ? `${due} due` : '';
+        $('tab-badge').hidden = !due;
+        $('tab-badge').textContent = String(due);
+        $('quota-text').textContent = `${total} of 250`;
+        $('quota-bar').dataset.w = String(Math.min(1, total / 250));
+        $('active-n').textContent = String(active.length);
+        $('archive-n').textContent = String(total - active.length);
+        paint(qs('.rail'));
     }
 
-    function renderQueue() {
-        const isArchive = state.queueTab === 'archive';
-        $('tab-active-leads').classList.toggle('active', !isArchive);
-        $('tab-archived-leads').classList.toggle('active', isArchive);
-
-        const activeLeads = state.leads.filter((l) => !l.archived);
-        const archivedLeads = state.leads.filter((l) => l.archived);
-        $('active-count-badge').textContent = String(activeLeads.length);
-        $('archive-count-badge').textContent = String(archivedLeads.length);
-
-        const highIntentCount = activeLeads.filter((l) => l.score >= 80).length;
-        const readyContactCount = activeLeads.filter((l) => Boolean(l.contactEmail || l.contactSocialUrl)).length;
-        const bookedCount = activeLeads.filter((l) => l.status === 'Booked' || l.status === 'Won').length;
-
-        if (isArchive) {
-            $('queue-eyebrow').textContent = 'LEAD LIFECYCLE · ARCHIVE';
-            $('queue-title').textContent = 'Archived signals';
-            $('queue-subtitle').textContent = 'Restore an archived lead back to the active queue.';
-            $('queue-primary-cta').textContent = 'Back to active →';
-            $('banner-title').textContent = 'Archive policy';
-            $('banner-sub').textContent = 'Archived leads are excluded from the active queue until restored.';
-            $('banner-action-btn').textContent = 'Back to active →';
-            $('queue-kpis').innerHTML = `
-                <article class="kpi-card"><p class="kpi-label">Archived leads</p><div class="kpi-bottom"><p class="kpi-value">${archivedLeads.length}</p><span class="kpi-meta-muted">Excluded from active</span></div></article>
-                <article class="kpi-card"><p class="kpi-label">Active leads</p><div class="kpi-bottom"><p class="kpi-value">${activeLeads.length}</p><span class="kpi-meta-muted">In pipeline</span></div></article>
-                <article class="kpi-card"><p class="kpi-label">Total stored</p><div class="kpi-bottom"><p class="kpi-value">${state.leads.length}</p><span class="kpi-meta-muted">Database rows</span></div></article>
-                <article class="kpi-card"><p class="kpi-label">Booked</p><div class="kpi-bottom"><p class="kpi-value">${bookedCount}</p><span class="kpi-meta">Total booked</span></div></article>
-            `;
-        } else {
-            const modeBadge = currentAgencyMode === 'ai_software' ? '🤖 AI & SOFTWARE' : '🎬 VIDEO & CREATIVE';
-            $('queue-eyebrow').textContent = `DISCOVER · QUALIFY · CONNECT · ${modeBadge}`;
-            $('queue-title').textContent = 'Lead queue';
-            $('queue-subtitle').textContent = 'Live opportunities loaded from your FastAPI database.';
-            $('queue-primary-cta').textContent = '↻ Discover leads';
-            $('banner-title').textContent = 'Fresh signals. Protected conversations.';
-            $('banner-sub').textContent = 'Leads in Outreach, Replied, or Booked stay pinned in your active pipeline.';
-            $('banner-action-btn').textContent = 'View archive →';
-            $('queue-kpis').innerHTML = `
-                <article class="kpi-card"><p class="kpi-label">Active leads</p><div class="kpi-bottom"><p class="kpi-value">${activeLeads.length}</p><span class="kpi-meta-muted">From database</span></div></article>
-                <article class="kpi-card"><p class="kpi-label">High intent</p><div class="kpi-bottom"><p class="kpi-value">${highIntentCount}</p><span class="kpi-meta">Score 80+</span></div></article>
-                <article class="kpi-card"><p class="kpi-label">Contact ready</p><div class="kpi-bottom"><p class="kpi-value">${readyContactCount}</p><span class="kpi-meta-muted">Email or social</span></div></article>
-                <article class="kpi-card"><p class="kpi-label">Booked</p><div class="kpi-bottom"><p class="kpi-value">${bookedCount}</p><span class="kpi-meta">Converted</span></div></article>
-            `;
-        }
-
-        const pool = isArchive ? archivedLeads : activeLeads;
+    // ---------- Leads ----------
+    function filteredLeads() {
+        const pool = state.leads.filter((l) => (state.leadTab === 'archive' ? l.archived : !l.archived));
         const q = state.search.trim().toLowerCase();
-        const filtered = pool.filter((lead) => {
-            if (state.sourceFilter !== 'all' && lead.source !== state.sourceFilter) return false;
-            if (!isArchive && lead.score < state.minScore) return false;
+        const out = pool.filter((l) => {
+            if (state.kind !== 'all' && l.kind !== state.kind) return false;
             if (!q) return true;
-            return [lead.company, lead.companyName, lead.author, lead.websiteLabel, lead.signal, lead.source, ...lead.techStack]
+            return [l.company, l.author, l.signal, l.source, l.websiteUrl, ...l.techStack, ...l.people.map((p) => p.name)]
                 .some((f) => String(f ?? '').toLowerCase().includes(q));
         });
+        out.sort((a, b) => (state.sort === 'newest'
+            ? new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+            : b.score - a.score));
+        return out;
+    }
 
-        filtered.sort((a, b) => {
-            if (state.sortBy === 'newest') return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-            return b.score - a.score;
-        });
+    function renderLeads(fresh = new Set()) {
+        renderCounts();
+        const active = state.leads.filter((l) => !l.archived);
+        const newToday = active.filter((l) => l.createdAt && Date.now() - new Date(l.createdAt).getTime() < 86400000).length;
+        const hour = new Date().getHours();
+        const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+        $('leads-title').textContent = !state.loaded ? 'Your leads'
+            : newToday ? `${greet}. ${newToday} new lead${newToday === 1 ? '' : 's'}.` : `${greet}.`;
+        $('leads-sub').textContent = state.leadTab === 'archive'
+            ? 'Archived leads. Restore one to bring it back.'
+            : 'Sorted by how ready they are to hear from you.';
 
-        const totalPages = Math.max(1, Math.ceil(filtered.length / state.perPage));
-        state.page = Math.min(state.page, totalPages);
-        const start = (state.page - 1) * state.perPage;
-        const pageRows = filtered.slice(start, start + state.perPage);
+        const all = filteredLeads();
+        const browsing = state.leadTab === 'active' && state.kind === 'all' && !state.search.trim() && state.sort === 'score';
+        const best = browsing ? all.slice(0, BEST) : [];
+        renderBest(best);
+        const rest = all.slice(best.length);
+        const list = $('lead-list');
 
-        $('queue-table-head').innerHTML = isArchive
-            ? '<tr><th>Company / Author</th><th>Signal</th><th>Source</th><th>Score</th><th>Created</th><th class="text-right">Action</th></tr>'
-            : '<tr><th>Company / Author</th><th>Buying signal</th><th>Source</th><th>Score</th><th>Status</th><th class="text-right">Action</th></tr>';
-
-        if (!pageRows.length) {
-            const emptyMsg = state.leads.length === 0
-                ? 'No leads in the database yet. Click <strong>↻ Discover leads</strong> or <strong>Run discovery</strong> to sync real leads.'
-                : 'No leads match the current filters.';
-            $('queue-table-body').innerHTML = `<tr><td colspan="6" class="py-10 text-center text-sm text-slate-400">${emptyMsg}</td></tr>`;
-        } else {
-            $('queue-table-body').innerHTML = pageRows.map((lead) => {
-                if (isArchive) {
-                    const authorTag = (lead.companyName && lead.author && lead.companyName.toLowerCase() !== lead.author.toLowerCase())
-                        ? ` <span class="text-xs font-normal text-slate-400">(@${escapeHtml(lead.author)})</span>`
-                        : '';
-                    return `
-                        <tr class="lead-row">
-                            <td><p class="row-title">${escapeHtml(lead.company)}${authorTag}</p><p class="row-sub">${escapeHtml(lead.shortDesc)}</p></td>
-                            <td><p class="row-title font-medium">${escapeHtml(lead.signal)}</p><p class="row-sub">${escapeHtml(formatDate(lead.createdAt))}</p></td>
-                            <td><span class="pill pill-neutral">${escapeHtml(lead.source)}</span></td>
-                            <td><span class="pill pill-green">${escapeHtml(lead.score)}</span></td>
-                            <td><span class="pill ${statusBadgeClass(lead.status)}">${escapeHtml(lead.status)}</span></td>
-                            <td class="text-right"><button type="button" class="quota-link text-indigo-600" data-open-lead="${escapeHtml(lead.id)}">View lead →</button></td>
-                        </tr>
-                    `;
-                }
-                return `
-                    <tr class="lead-row">
-                        <td><p class="row-title">${escapeHtml(lead.company)}</p><p class="row-sub">${escapeHtml(lead.shortDesc)}</p></td>
-                        <td><p class="row-title font-medium">${escapeHtml(lead.signal)}</p><p class="row-sub">${escapeHtml(formatDate(lead.createdAt))}</p></td>
-                        <td><span class="pill pill-neutral">${escapeHtml(lead.source)}</span></td>
-                        <td><span class="pill pill-green">${escapeHtml(lead.score)}</span></td>
-                        <td><span class="pill ${statusBadgeClass(lead.status)}">${escapeHtml(lead.status)}</span></td>
-                        <td class="text-right"><button type="button" class="quota-link text-indigo-600" data-open-lead="${escapeHtml(lead.id)}">View lead →</button></td>
-                    </tr>
-                `;
-            }).join('');
+        if (!state.loaded) {
+            list.innerHTML = '<li class="skeleton"></li><li class="skeleton"></li><li class="skeleton"></li>';
+            $('list-info').textContent = 'Loading';
+            $('more-btn').hidden = true;
+            return;
         }
+        if (!rest.length) {
+            const msg = state.loadFailed ? '<b>Can\'t reach the server</b>Start the API, then reload this page.'
+                : !state.leads.length ? '<b>No leads yet</b>Press Find leads to run your first scan.'
+                    : best.length ? '<b>That\'s everyone</b>Your best leads are above.'
+                        : '<b>Nothing matches</b>Try another filter or search.';
+            list.innerHTML = `<li class="empty">${msg}</li>`;
+        } else if (state.leadTab === 'archive') {
+            list.innerHTML = rest.slice(0, state.shown).map((l) => `<li><div class="row static">
+                <span class="tile ${tileClass(l.company)}" aria-hidden="true">${escapeHtml(initials(l.company))}</span>
+                <span class="who"><b>${escapeHtml(l.company)}</b><p>${escapeHtml(l.signal)}</p></span>
+                <span class="acts"><button class="btn quiet sm" type="button" data-open="${escapeHtml(l.id)}">View</button><button class="btn sm" type="button" data-restore="${escapeHtml(l.id)}">Restore</button></span>
+            </div></li>`).join('');
+        } else {
+            let k = 0;
+            list.innerHTML = rest.slice(0, state.shown).map((l) => {
+                const left = daysLeft(l);
+                const enter = fresh.has(l.id) ? ' enter' : '';
+                const delay = fresh.has(l.id) ? k++ : 0;
+                return `<li><button class="row${enter}" type="button" data-open="${escapeHtml(l.id)}" data-dl="${delay}" aria-current="${l.id === state.currentLeadId && $('peek').classList.contains('open')}">
+                    <span class="tile ${tileClass(l.company)}" aria-hidden="true">${escapeHtml(initials(l.company))}</span>
+                    <span class="who"><b>${escapeHtml(l.company)}</b><p>${escapeHtml(l.signal)}</p><span class="chips">${whyChips(l).map((w, j) => `<span class="${j === 0 && l.score >= 70 ? 'hot' : ''}">${escapeHtml(w)}</span>`).join('')}</span></span>
+                    <span class="when">${escapeHtml(timeAgo(l.createdAt))}<small>${escapeHtml(l.source)}</small>${left !== null && left <= 3 ? `<small class="expires">Leaves Active in ${left} d</small>` : ''}${l.pinned ? `<small>${escapeHtml(l.status)}</small>` : ''}</span>
+                    ${dial(l.score, 'sm')}</button></li>`;
+            }).join('');
+            qsa('.row.enter', list).forEach((r) => r.style.setProperty('--dl', `${Number(r.dataset.dl) * 55}ms`));
+        }
+        paint(list);
+        const shown = Math.min(state.shown, rest.length);
+        $('list-info').textContent = rest.length ? `${best.length + shown} of ${all.length}` : '';
+        $('more-btn').hidden = rest.length <= state.shown;
+        $('archive-note').hidden = state.leadTab === 'archive';
+    }
 
-        const shownFrom = filtered.length ? start + 1 : 0;
-        const shownTo = start + pageRows.length;
-        $('queue-pagination-info').textContent = `Showing ${shownFrom}–${shownTo} of ${filtered.length} ${isArchive ? 'archived' : 'active'} leads`;
-        $('queue-page-num').textContent = String(state.page);
-        $('queue-prev-btn').disabled = state.page <= 1;
-        $('queue-next-btn').disabled = state.page >= totalPages;
+    function renderBest(best) {
+        const wrap = $('best');
+        wrap.hidden = !best.length;
+        if (!best.length) return;
+        const track = $('best-track');
+        const ids = best.map((l) => l.id).join();
+        if (track.dataset.ids !== ids) {
+            track.dataset.ids = ids;
+            track.innerHTML = best.map((l, i) => `<div class="feature" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${best.length}">
+                ${dial(l.score, '', 0)}
+                <div><small>${i === 0 ? 'Best lead today' : `Also worth a look, #${i + 1}`}</small><h2>${escapeHtml(l.company)}</h2><p>${escapeHtml(l.signal)}</p><div class="chips">${whyChips(l).map((w) => `<span>${escapeHtml(w)}</span>`).join('')}</div></div>
+                <button class="btn" type="button" data-open="${escapeHtml(l.id)}">See the pitch</button></div>`).join('');
+            $('best-dots').innerHTML = best.map((_, i) => `<button type="button" aria-label="Show lead ${i + 1} of ${best.length}" data-best-go="${i}"></button>`).join('');
+            track.scrollLeft = 0;
+            fillDials(track);
+        }
+        syncBest();
+    }
+
+    function bestIndex() {
+        const track = $('best-track');
+        const slides = Array.from(track.children);
+        let best = 0;
+        let dist = Infinity;
+        slides.forEach((el, i) => {
+            const d = Math.abs(el.offsetLeft - track.offsetLeft - track.scrollLeft);
+            if (d < dist) { dist = d; best = i; }
+        });
+        return best;
+    }
+    function syncBest() {
+        const n = $('best-track').children.length;
+        const i = bestIndex();
+        qsa('#best-dots button').forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
+        $('best-count').textContent = n > 1 ? `${i + 1} of ${n}` : '';
+        qs('[data-best-step="-1"]').disabled = i === 0;
+        qs('[data-best-step="1"]').disabled = i >= n - 1;
+        $('best-dots').hidden = n < 2;
+    }
+    function bestGo(i) {
+        const track = $('best-track');
+        const slides = track.children;
+        const el = slides[Math.max(0, Math.min(slides.length - 1, i))];
+        if (el) track.scrollTo({ left: el.offsetLeft - track.offsetLeft, behavior: reduceMotion() ? 'auto' : 'smooth' });
+    }
+    let bestRaf = 0;
+    $('best-track').addEventListener('scroll', () => { cancelAnimationFrame(bestRaf); bestRaf = requestAnimationFrame(syncBest); }, { passive: true });
+
+    // ---------- quick look ----------
+    let peekOpener = null;
+    function openPeek(id, opener) {
+        const l = leadById(id);
+        if (!l) return;
+        // On a phone the full dossier is one tap away; the sheet is the quick look.
+        state.currentLeadId = l.id;
+        peekOpener = opener || null;
+        const peek = $('peek');
+        const person = l.people[0] || (l.founderName ? { name: l.founderName, role: l.founderRole } : null);
+        peek.innerHTML = `<div class="handle" aria-hidden="true"></div>
+            <div class="p-top"><span class="tile ${tileClass(l.company)}" aria-hidden="true">${escapeHtml(initials(l.company))}</span><div><h2>${escapeHtml(l.company)}</h2><p>${escapeHtml(l.signal)}</p></div>
+            <button class="x" type="button" aria-label="Close" data-close><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+            <div class="score-row">${dial(l.score, '', 0)}<ul class="checks">${whyChips(l).map((w) => `<li>${escapeHtml(w)}</li>`).join('')}<li>Seen on ${escapeHtml(l.source)}, ${escapeHtml(timeAgo(l.createdAt))} ago</li></ul></div>
+            <div class="blk"><h3>Who to talk to</h3>${person
+                ? `<div class="person"><span class="av" aria-hidden="true">${escapeHtml(initials(person.name))}</span><span>${escapeHtml(person.name)}<small>${escapeHtml(person.role || 'Decision maker')}</small></span></div>`
+                : `<p class="hint">${l.researched ? 'No one named on their site.' : 'Research finds the people in charge.'}</p>`}</div>
+            <div class="blk"><h3>Suggested pitch</h3><div class="pitch">${escapeHtml(l.emailPitch)}</div></div>
+            <div class="acts"><button class="btn" type="button" data-dossier="${escapeHtml(l.id)}">Open full dossier</button><button class="btn quiet" type="button" data-copy-pitch="${escapeHtml(l.id)}">Copy pitch</button></div>`;
+        peek.classList.add('open');
+        peek.setAttribute('aria-hidden', 'false');
+        $('scrim').classList.add('on');
+        qsa('#lead-list .row').forEach((r) => r.setAttribute('aria-current', String(r.dataset.open === l.id)));
+        fillDials(peek);
+        peek.scrollTop = 0;
+        qs('[data-close]', peek).focus({ preventScroll: true });
+    }
+
+    function closePeek(returnFocus = true) {
+        const peek = $('peek');
+        if (!peek.classList.contains('open')) return;
+        peek.style.transform = '';
+        peek.classList.remove('open', 'dragging');
+        peek.setAttribute('aria-hidden', 'true');
+        $('scrim').classList.remove('on');
+        qsa('#lead-list .row').forEach((r) => r.setAttribute('aria-current', 'false'));
+        if (returnFocus && peekOpener && peekOpener.isConnected) peekOpener.focus({ preventScroll: true });
+    }
+
+    // Phone: flick the sheet down to close it. Speed counts as much as distance; dragging up meets friction.
+    (() => {
+        const peek = $('peek');
+        let y0 = null;
+        let t0 = 0;
+        let pointer = null;
+        peek.addEventListener('pointerdown', (e) => {
+            if (!isPhone() || y0 !== null || peek.scrollTop > 0) return;
+            if (e.target.closest('button, a, input, textarea, select')) return;
+            y0 = e.clientY; t0 = performance.now(); pointer = e.pointerId;
+            peek.setPointerCapture(pointer);
+            peek.classList.add('dragging');
+        });
+        peek.addEventListener('pointermove', (e) => {
+            if (y0 === null || e.pointerId !== pointer) return;
+            const dy = e.clientY - y0;
+            peek.style.transform = `translateY(${dy > 0 ? dy : -Math.sqrt(-dy) * 2}px)`;
+        });
+        const end = (e) => {
+            if (y0 === null || e.pointerId !== pointer) return;
+            const dy = e.clientY - y0;
+            const v = Math.abs(dy) / Math.max(1, performance.now() - t0);
+            y0 = null;
+            peek.classList.remove('dragging');
+            if (dy > peek.offsetHeight * 0.25 || (dy > 10 && v > 0.11)) closePeek();
+            else peek.style.transform = '';
+        };
+        peek.addEventListener('pointerup', end);
+        peek.addEventListener('pointercancel', end);
+    })();
+
+    // ---------- Dossier ----------
+    const RESEARCH_STEPS = [
+        ['home', 'Reading their homepage'],
+        ['pages', 'Checking about, team and contact pages'],
+        ['people', 'Finding the people in charge'],
+        ['email', 'Checking which emails can receive mail'],
+        ['pitch', 'Writing a fresh pitch'],
+    ];
+
+    function researchBox(lead) {
+        const running = state.researching === lead.id;
+        const result = state.researchResult && state.researchResult.id === lead.id ? state.researchResult : null;
+        if (!running && !result) return '';
+        const notes = result ? result.notes : {};
+        return `<div class="research${running ? ' busy' : ''}" id="research-box" aria-live="polite"><b>${running ? `Researching ${escapeHtml(lead.company)}. This takes up to a minute.` : 'Research done'}</b>
+            <ol>${RESEARCH_STEPS.map(([key, label]) => `<li data-step="${key}"><i aria-hidden="true"></i>${escapeHtml(label)}${notes[key] ? `<small>${escapeHtml(notes[key])}</small>` : ''}</li>`).join('')}</ol></div>`;
     }
 
     function renderDossier() {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId) || state.leads[0];
-        if (!lead) {
-            $('dossier-company').textContent = 'No lead selected';
-            $('dossier-tagline').textContent = 'Sync or select a lead from the Lead queue.';
+        const el = $('dossier');
+        const l = leadById(state.currentLeadId);
+        const back = `<button class="back" type="button" data-go="leads"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Leads</button>`;
+        if (!l) {
+            el.innerHTML = `${back}<div class="empty"><b>${state.loaded ? 'Lead not found' : 'Loading lead'}</b>${state.loaded ? 'It may have been deleted.' : ''}</div>`;
             return;
         }
-
-        $('dossier-company').textContent = lead.company;
-        $('dossier-score-pill').textContent = `${lead.score} score (${lead.comfortScore}/5)`;
-        $('dossier-status-pill').textContent = lead.status;
-
-        const forceBtn = $('dossier-force-research-btn');
-        if (forceBtn) {
-            forceBtn.classList.toggle('hidden', !lead.dossierLoaded);
-        }
-
-        const bookedBtn = $('dossier-booked-btn');
-        if (bookedBtn) {
-            const isBooked = lead.status === 'Booked';
-            bookedBtn.textContent = isBooked ? '✓ Booked' : '✓ Mark booked';
-            bookedBtn.classList.toggle('btn-primary', !isBooked);
-            bookedBtn.classList.toggle('btn-secondary', isBooked);
-            bookedBtn.setAttribute('aria-pressed', String(isBooked));
-        }
-        $('dossier-tagline').textContent = lead.tagline;
-
-        const siteEl = $('dossier-website');
-        if (lead.websiteUrl && lead.websiteUrl !== '#') {
-            siteEl.href = safeUrl(lead.websiteUrl);
-            siteEl.textContent = `${hostLabel(lead.websiteUrl)} ↗`;
-            siteEl.classList.remove('text-slate-400');
-        } else {
-            siteEl.href = safeUrl(lead.sourceUrl);
-            siteEl.textContent = 'Not resolved yet';
-            siteEl.classList.add('text-slate-400');
-        }
-
-        $('dossier-size').textContent = lead.category;
-        $('dossier-industry').textContent = lead.confidenceTier;
-        $('dossier-source').textContent = lead.source;
-
-        const auditMeta = lead.dossierLoaded
-            ? ` · ${lead.pagesChecked.length} page(s) checked${lead.dossierCached ? ' (cached)' : ''}`
-            : '';
-        $('dossier-protection-note').textContent = `Discovered ${formatDate(lead.createdAt)}${auditMeta}`;
-
-        const signalLinkEl = $('dossier-signal-link');
-        if (signalLinkEl) {
-            signalLinkEl.href = safeUrl(lead.sourceUrl);
-            signalLinkEl.textContent = `Original signal (${lead.sourceLabel}) ↗`;
-        }
-
-        const summaryEl = $('dossier-company-summary');
-        if (summaryEl) {
-            if (lead.companySummary) {
-                summaryEl.textContent = lead.companySummary;
-                summaryEl.classList.remove('hidden');
-            } else {
-                summaryEl.textContent = '';
-                summaryEl.classList.add('hidden');
-            }
-        }
-
-        const gapsEl = $('dossier-detected-gaps');
-        if (gapsEl) {
-            if (lead.detectedGaps && lead.detectedGaps.length) {
-                gapsEl.innerHTML = lead.detectedGaps
-                    .map((gap) => `<div class="gap-item">• ${escapeHtml(gap)}</div>`)
-                    .join('');
-                gapsEl.classList.remove('hidden');
-            } else {
-                gapsEl.innerHTML = '';
-                gapsEl.classList.add('hidden');
-            }
-        }
-
-        $('dossier-gap-title').textContent = lead.rationale.length ? 'Matched scoring signals' : 'Matched lead criteria';
-        $('dossier-gap-body').textContent = lead.rationale.length
-            ? lead.rationale.join(' · ')
-            : `Matched via ${lead.source} with a comfort score of ${lead.comfortScore}/5.`;
-        $('dossier-stack-pills').innerHTML = lead.techStack.length
-            ? lead.techStack.map((tag) => `<span class="pill pill-neutral">${escapeHtml(tag)}</span>`).join('')
-            : '<span class="text-slate-400">No tech stack tags recorded</span>';
-
-        $('dossier-timeline').innerHTML = `
-            <div class="timeline-item">
-                <span class="timeline-date">${escapeHtml(formatDate(lead.createdAt))}</span>
-                <span class="timeline-dot primary"></span>
-                <div>
-                    <p class="row-title">${escapeHtml(lead.signal)}</p>
-                    <p class="row-sub">${escapeHtml(lead.source)}</p>
-                </div>
-            </div>
-        `;
-
-        $('dossier-contact-name').textContent = lead.founderName || lead.contactName;
-        $('dossier-contact-role').textContent = lead.founderName
-            ? `${lead.founderRole || 'Decision maker'} · ${lead.companyName || lead.source}`
-            : (lead.companyName && lead.companyName !== lead.contactName ? `${lead.companyName} · ${lead.source}` : `Source: ${lead.source}`);
-
-        const sourceTag = lead.emailSource ? ` · via ${escapeHtml(lead.emailSource)}` : '';
-        const altEmails = (lead.contactEmails || []).filter((item) => item?.email);
-        const altEmailHtml = altEmails.length > 1
-            ? `<div class="mt-2 flex flex-wrap gap-1.5">${altEmails.map((item) => {
-                const active = item.email === lead.contactEmail;
-                return `<button type="button" class="pill ${active ? 'pill-green' : 'pill-neutral'}" data-select-email="${escapeHtml(item.email)}" title="${escapeHtml(item.category || 'contact')} · ${escapeHtml(item.source || '')}">${escapeHtml(item.email)}</button>`;
-            }).join('')}</div>`
-            : '';
-
-        $('dossier-email-status').innerHTML = lead.contactEmail
-            ? `<span class="pill pill-green">${lead.mxVerified ? '✓ Domain accepts email (MX)' : 'Public email found'}${sourceTag}</span><p class="mt-2 text-sm font-medium text-slate-800">${escapeHtml(lead.contactEmail)}</p>${altEmailHtml}`
-            : `<span class="pill pill-neutral">${lead.mxVerified ? 'Domain accepts email (MX) · No public email' : 'No email extracted yet'}</span>`;
-
-        renderPeople(lead);
-
-        document.querySelectorAll('[data-select-email]').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                const chosen = btn.dataset.selectEmail;
-                if (!chosen || chosen === lead.contactEmail) return;
-                lead.contactEmail = chosen;
-                renderDossier();
-                try {
-                    await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ contact_email: chosen }),
-                        signal: AbortSignal.timeout(5000),
-                    });
-                    showToast(`Selected ${chosen}`);
-                } catch {
-                    showToast(`Switched to ${chosen} locally.`);
-                }
-            });
-        });
-
-        const socialEl = $('dossier-social-status');
-        if (socialEl) {
-            const socialsList = Array.isArray(lead.socials) && lead.socials.length
-                ? lead.socials
-                : (lead.contactSocialUrl && lead.contactSocialUrl !== '#' ? [{ platform: hostLabel(lead.contactSocialUrl), url: lead.contactSocialUrl }] : []);
-            socialEl.innerHTML = socialsList
-                .filter((s) => s?.url && safeUrl(s.url) !== '#')
-                .map((s) => `<a href="${escapeHtml(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer" class="pill pill-violet mr-1.5 mb-1.5">${escapeHtml(String(s.platform || 'Social').toUpperCase())} ↗</a>`)
-                .join('');
-        }
-
-        updatePitchBox(lead);
-    }
-
-    // Decision makers found on the company's own site. A "found" address was published there and can be chosen as
-    // the send address; a "guessed" one only follows the company's proven pattern, so it is shown, marked, and
-    // never offered as a one-click choice.
-    function renderPeople(lead) {
-        const el = $('dossier-people');
-        if (!el) return;
-        const people = (Array.isArray(lead.people) ? lead.people : []).filter((p) => p && p.name);
-        if (!people.length) {
-            el.innerHTML = '';
-            return;
-        }
-        el.innerHTML = `<p class="field-label">DECISION MAKERS</p>` + people.map((p) => {
-            const links = [['LinkedIn', p.linkedin], ['X', p.x]]
-                .filter(([, url]) => url && safeUrl(url) !== '#')
-                .map(([label, url]) => `<a href="${escapeHtml(safeUrl(url))}" target="_blank" rel="noopener noreferrer" class="pill pill-violet">${label} \u2197</a>`)
-                .join(' ');
-            let email = '';
-            if (p.email && p.email_status === 'found') {
-                const active = p.email === lead.contactEmail;
-                email = `<button type="button" class="pill ${active ? 'pill-green' : 'pill-neutral'}" data-select-email="${escapeHtml(p.email)}" title="Published on their website">${escapeHtml(p.email)}</button>`;
-            } else if (p.email && p.email_status === 'guessed') {
-                email = `<span class="pill pill-neutral" title="Not published: follows the address pattern of a colleague's published email. Check before sending.">${escapeHtml(p.email)} \u00b7 guessed</span>`;
-            }
-            return `<div class="mt-2 text-sm"><p class="font-medium text-slate-800">${escapeHtml(p.name)}<span class="text-xs text-slate-500">${p.role ? ' \u00b7 ' + escapeHtml(p.role) : ''}</span></p><div class="mt-1 flex flex-wrap gap-1.5">${email} ${links}</div></div>`;
-        }).join('');
-    }
-
-    function updatePitchBox(lead) {
+        const people = l.people.length ? l.people
+            : (l.founderName ? [{ name: l.founderName, role: l.founderRole }] : []);
+        const altEmails = l.contactEmails.map((e) => e.email).filter((e, i, a) => a.indexOf(e) === i);
+        const socials = l.socials.length ? l.socials
+            : (l.contactSocialUrl && l.contactSocialUrl !== '#' ? [{ platform: hostLabel(l.contactSocialUrl), url: l.contactSocialUrl }] : []);
         const isEmail = state.pitchMode === 'email';
-        $('pitch-tab-email').classList.toggle('active', isEmail);
-        $('pitch-tab-dm').classList.toggle('active', !isEmail);
-        const text = isEmail ? `Subject: ${lead.emailSubject}\n\n${lead.emailPitch}` : lead.dmPitch;
-        $('dossier-pitch-box').value = text;
-        const words = text.trim().split(/\s+/).filter(Boolean).length;
-        $('dossier-pitch-meta').textContent = `${words} words · Plain text · No tracking pixels`;
+        const booked = l.statusKey === 'booked';
+        document.title = `${l.company} · LeadSense`;
 
-        const to = lead.contactEmail ? encodeURIComponent(lead.contactEmail) : '';
-        const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(lead.emailSubject)}&body=${encodeURIComponent(lead.emailPitch)}`;
-        $('open-gmail-btn').href = safeUrl(gmailUrl);
-    }
-
-    function renderOutreach() {
-        const active = state.leads.filter((l) => !l.archived);
-        const queuedLeadIds = new Set(state.dueOutreach.map((item) => Number(item.lead_id)));
-        const ready = active.filter((l) => !queuedLeadIds.has(Number(l.id)) && ['New', 'Qualified'].includes(l.status));
-        const sent = active.filter((l) => l.status === 'In outreach');
-        const repliedList = active.filter((l) => ['Replied', 'Booked', 'Won'].includes(l.status));
-
-        const inOutreach = sent.length;
-        const replied = active.filter((l) => l.status === 'Replied').length;
-        const booked = active.filter((l) => l.status === 'Booked' || l.status === 'Won').length;
-
-        $('outreach-kpis').innerHTML = `
-            <article class="kpi-card"><p class="kpi-label">Active leads</p><div class="kpi-bottom"><p class="kpi-value">${active.length}</p><span class="kpi-meta-muted">In pipeline</span></div></article>
-            <article class="kpi-card"><p class="kpi-label">In outreach</p><div class="kpi-bottom"><p class="kpi-value">${inOutreach}</p><span class="kpi-meta-muted">Awaiting reply</span></div></article>
-            <article class="kpi-card"><p class="kpi-label">Replied</p><div class="kpi-bottom"><p class="kpi-value">${replied}</p><span class="kpi-meta">Responses</span></div></article>
-            <article class="kpi-card"><p class="kpi-label">Booked</p><div class="kpi-bottom"><p class="kpi-value">${booked}</p><span class="kpi-meta">Converted</span></div></article>
-        `;
-
-        if ($('outreach-tab-due')) $('outreach-tab-due').textContent = state.dueOutreach.length;
-        if ($('outreach-tab-ready')) $('outreach-tab-ready').textContent = ready.length;
-        if ($('outreach-tab-sent')) $('outreach-tab-sent').textContent = sent.length;
-        if ($('outreach-tab-replied')) $('outreach-tab-replied').textContent = repliedList.length;
-
-        document.querySelectorAll('[data-outreach-tab]').forEach((btn) => {
-            btn.classList.toggle('active', btn.dataset.outreachTab === state.outreachTab);
-        });
-
-        const listEl = $('outreach-due-list');
-        if (state.outreachTab === 'due') {
-            $('outreach-due-badge').textContent = `${state.dueOutreach.length} due`;
-            listEl.innerHTML = state.dueOutreach.length
-                ? state.dueOutreach.slice(0, 20).map((item) => {
-                    const lead = state.leads.find((l) => Number(l.id) === Number(item.lead_id));
-                    const company = lead ? lead.company : `Lead #${item.lead_id}`;
-                    return `
-                        <div class="flex flex-wrap items-center justify-between gap-4 py-3.5">
-                            <div class="min-w-[140px]">
-                                <p class="row-title">${escapeHtml(company)}</p>
-                                <p class="row-sub">Step ${escapeHtml(item.step_number)} · ${escapeHtml(item.channel)}</p>
-                            </div>
-                            <div class="flex-1 min-w-[180px]">
-                                <p class="row-title font-medium">${escapeHtml(item.subject)}</p>
-                                <p class="row-sub">${escapeHtml(item.body.slice(0, 90))}</p>
-                            </div>
-                            <div class="flex items-center gap-2">
-                                <button type="button" class="btn-secondary" data-open-lead="${escapeHtml(item.lead_id)}">Review</button>
-                                ${item.channel === 'email' ? `
-                                    <select class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700" data-send-provider="${escapeHtml(item.id)}" aria-label="Email sender">
-                                        <option value="auto">Auto</option>
-                                        <option value="smtp">Personal (Gmail)</option>
-                                        <option value="resend">Business (Resend)</option>
-                                    </select>
-                                    <button type="button" class="btn-primary" data-send-email="${escapeHtml(item.id)}">Send Email</button>
-                                ` : ''}
-                                <button type="button" class="btn-secondary" data-mark-sent="${escapeHtml(item.id)}">Mark sent</button>
-                            </div>
-                        </div>
-                    `;
-                }).join('')
-                : '<p class="py-6 text-sm text-slate-400">Nothing due right now. Switch to the Ready tab to queue Step 1.</p>';
-            return;
-        }
-
-        if (state.outreachTab === 'ready') {
-            $('outreach-due-badge').textContent = `${ready.length} ready`;
-            listEl.innerHTML = ready.length
-                ? ready.slice(0, 20).map((lead) => `
-                    <div class="flex flex-wrap items-center justify-between gap-4 py-3.5">
-                        <div class="min-w-[140px]">
-                            <p class="row-title">${escapeHtml(lead.company)}</p>
-                            <p class="row-sub">${escapeHtml(lead.source)} · Score ${escapeHtml(lead.score)}</p>
-                        </div>
-                        <div class="flex-1 min-w-[180px]">
-                            <p class="row-title font-medium">${escapeHtml(lead.signal)}</p>
-                            <p class="row-sub">${escapeHtml(lead.status)}</p>
-                        </div>
-                        <div class="flex items-center gap-2">
-                            <button type="button" class="btn-secondary" data-queue-outreach="${escapeHtml(lead.id)}">Queue Step 1</button>
-                            <button type="button" class="btn-secondary" data-open-lead="${escapeHtml(lead.id)}">Review →</button>
-                        </div>
-                    </div>
-                `).join('')
-                : '<p class="py-6 text-sm text-slate-400">No uncontacted leads left. Run discovery for fresh signals.</p>';
-            return;
-        }
-
-        const items = state.outreachTab === 'sent' ? sent : repliedList;
-        $('outreach-due-badge').textContent = `${items.length} ${state.outreachTab}`;
-        listEl.innerHTML = items.length
-            ? items.slice(0, 20).map((lead) => `
-                <div class="flex flex-wrap items-center justify-between gap-4 py-3.5">
-                    <div class="min-w-[140px]">
-                        <p class="row-title">${escapeHtml(lead.company)}</p>
-                        <p class="row-sub">${escapeHtml(lead.source)} · Score ${escapeHtml(lead.score)}</p>
-                    </div>
-                    <div class="flex-1 min-w-[180px]">
-                        <p class="row-title font-medium">${escapeHtml(lead.signal)}</p>
-                        <p class="row-sub">${escapeHtml(lead.status)}</p>
-                    </div>
-                    <button type="button" class="btn-secondary" data-open-lead="${escapeHtml(lead.id)}">Review →</button>
-                </div>
-            `).join('')
-            : `<p class="py-6 text-sm text-slate-400">No leads in ${escapeHtml(state.outreachTab)} yet.</p>`;
-    }
-
-    function renderAnalytics() {
-        const total = state.leads.length;
-        const contacted = state.leads.filter((l) => ['In outreach', 'Replied', 'Booked', 'Won'].includes(l.status)).length;
-        const replied = state.leads.filter((l) => ['Replied', 'Booked', 'Won'].includes(l.status)).length;
-        const booked = state.leads.filter((l) => ['Booked', 'Won'].includes(l.status)).length;
-        const replyRate = contacted ? `${((replied / contacted) * 100).toFixed(1)}%` : '0%';
-
-        $('analytics-kpis').innerHTML = `
-            <article class="kpi-card"><p class="kpi-label">Total leads</p><div class="kpi-bottom"><p class="kpi-value">${total}</p><span class="kpi-meta-muted">Stored in DB</span></div></article>
-            <article class="kpi-card"><p class="kpi-label">Contacted</p><div class="kpi-bottom"><p class="kpi-value">${contacted}</p><span class="kpi-meta-muted">In outreach+</span></div></article>
-            <article class="kpi-card"><p class="kpi-label">Reply rate</p><div class="kpi-bottom"><p class="kpi-value">${replyRate}</p><span class="kpi-meta-muted">${replied} replied</span></div></article>
-            <article class="kpi-card"><p class="kpi-label">Booked</p><div class="kpi-bottom"><p class="kpi-value">${booked}</p><span class="kpi-meta-muted">Converted</span></div></article>
-        `;
-
-        // 7-day trend SVG from real created_at timestamps
-        const trendSvg = $('analytics-trend-svg');
-        if (trendSvg) {
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const days = Array.from({ length: 7 }, (_, i) => {
-                const d = new Date(today);
-                d.setDate(today.getDate() - 6 + i);
-                return d;
-            });
-            const counts = days.map((d) => {
-                const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-                return state.leads.filter((l) => {
-                    if (!l.createdAt) return false;
-                    const ld = new Date(l.createdAt);
-                    return `${ld.getFullYear()}-${ld.getMonth()}-${ld.getDate()}` === key;
-                }).length;
-            });
-            const max = Math.max(1, ...counts);
-            const pts = counts.map((v, i) => `${24 + i * 92},${148 - (v / max) * 110}`).join(' ');
-            trendSvg.innerHTML = `
-                <line x1="24" y1="38" x2="580" y2="38" stroke="#eef0f6" stroke-width="1"/>
-                <line x1="24" y1="93" x2="580" y2="93" stroke="#eef0f6" stroke-width="1"/>
-                <line x1="24" y1="148" x2="580" y2="148" stroke="#e2e6f0" stroke-width="1"/>
-                <polyline fill="none" stroke="#6342ff" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>
-                ${days.map((d, i) => `<text x="${24 + i * 92}" y="170" text-anchor="middle" font-size="11" fill="#8b92a5">${escapeHtml(formatDate(d))}</text>`).join('')}
-            `;
-        }
-
-        // Funnel
-        const funnelSteps = [
-            { label: 'Total leads', val: total },
-            { label: 'Contacted', val: contacted },
-            { label: 'Replied', val: replied },
-            { label: 'Booked', val: booked },
-        ];
-        $('analytics-funnel').innerHTML = funnelSteps.map((s) => `
-            <div class="flex items-center justify-between text-xs font-semibold border-b border-slate-100 pb-2">
-                <span>${escapeHtml(s.label)}</span>
-                <span>${s.val}</span>
+        el.innerHTML = `${back}
+            <div class="d-head"><span class="tile ${tileClass(l.company)}" aria-hidden="true">${escapeHtml(initials(l.company))}</span>
+                <div><h1>${escapeHtml(l.company)}</h1><p>${escapeHtml(l.signal)}</p></div>
+                <div class="right">
+                    <button class="btn quiet sm" type="button" data-research="${l.researched ? 'force' : 'first'}">${l.researched ? 'Research again' : 'Research'}</button>
+                    ${l.archived
+                        ? `<button class="btn quiet sm" type="button" data-restore="${escapeHtml(l.id)}">Restore</button>`
+                        : `<button class="btn quiet sm" type="button" data-skip>Not a fit</button>`}
+                    <button class="btn sm${booked ? ' quiet' : ''}" type="button" data-book aria-pressed="${booked}">${booked ? '✓ Booked' : 'Mark booked'}</button>
+                </div></div>
+            ${researchBox(l)}
+            <div class="facts">
+                <div><small>Website</small>${l.websiteUrl ? `<a href="${escapeHtml(safeUrl(l.websiteUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(hostLabel(l.websiteUrl))}</a>` : '<b>Not found yet</b>'}</div>
+                <div><small>Found on</small><a href="${escapeHtml(safeUrl(l.sourceUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.source)}, ${escapeHtml(timeAgo(l.createdAt))} ago</a></div>
+                <div><small>Fit</small><b>${escapeHtml((l.confidenceTier || 'unrated').replace(/_/g, ' '))}</b></div>
+                <div><small>Status</small><b>${escapeHtml(l.status)}</b></div>
             </div>
-        `).join('');
-
-        // Sources breakdown
-        const bySource = new Map();
-        state.leads.forEach((l) => bySource.set(l.source, (bySource.get(l.source) || 0) + 1));
-        const sourceRows = Array.from(bySource.entries()).sort((a, b) => b[1] - a[1]);
-        $('analytics-sources').innerHTML = sourceRows.length
-            ? sourceRows.map(([src, cnt]) => `
-                <div class="flex items-center justify-between text-xs font-semibold border-b border-slate-100 pb-2">
-                    <span>${escapeHtml(src)}</span>
-                    <span>${cnt} lead${cnt === 1 ? '' : 's'}</span>
+            <div class="grid2">
+                <div class="stack">
+                    <div class="card"><div class="score-row">${dial(l.score, '', 0)}<div><h2>Why now</h2><ul class="checks mt-s">${(l.reasons.length ? l.reasons : [`Seen on ${l.source}`]).slice(0, 6).map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div></div>
+                        ${l.cautions.length ? `<div class="blk"><h3>Holding it back</h3><ul class="checks minus">${l.cautions.slice(0, 4).map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div>` : ''}</div>
+                    <div class="card"><h2>What we noticed</h2>
+                        ${l.researched
+                            ? `${l.companySummary ? `<p class="hint">${escapeHtml(l.companySummary)}</p>` : ''}
+                               ${l.detectedGaps.length ? `<div class="gaps">${l.detectedGaps.map((g) => `<div class="gap">${escapeHtml(g)}</div>`).join('')}</div>` : '<p class="hint">No obvious gaps on their site.</p>'}`
+                            : '<p class="hint">Research reads their site and lists what\'s missing, like a demo video or a clear launch page.</p>'}
+                        ${l.techStack.length ? `<div class="chips mt">${l.techStack.slice(0, 12).map((t) => `<span>${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+                    </div>
+                    <div class="card"><h2>Activity</h2><ul class="timeline">
+                        <li>Found on ${escapeHtml(l.source)}<small>${escapeHtml(shortDate(l.createdAt) || 'Recently')}</small></li>
+                        ${l.researched ? `<li>Researched: ${l.pagesChecked.length} page${l.pagesChecked.length === 1 ? '' : 's'} read, ${people.length} ${people.length === 1 ? 'person' : 'people'} found</li>` : ''}
+                        ${l.statusKey !== 'new' ? `<li>${escapeHtml(l.status)}</li>` : ''}
+                    </ul></div>
                 </div>
-            `).join('')
-            : '<p class="text-xs text-slate-400">No leads stored yet.</p>';
+                <div class="stack">
+                    <div class="card"><h2>Who to talk to</h2>
+                        <div class="people">${people.length ? people.map((p) => {
+                            let badge = '';
+                            if (p.email && p.email_status === 'found') {
+                                badge = `<button type="button" class="pill" data-pick-email="${escapeHtml(p.email)}" aria-pressed="${p.email === l.contactEmail}">${escapeHtml(p.email)}</button><span class="pill ok">Email found</span>`;
+                            } else if (p.email && p.email_status === 'guessed') {
+                                badge = `<span class="pill warn" title="Not published: follows the address pattern of a colleague's published email. Check before sending.">${escapeHtml(p.email)}, guessed</span>`;
+                            }
+                            const links = [['LinkedIn', p.linkedin], ['X', p.x]].filter(([, u]) => typeof u === 'string' && safeUrl(u) !== '#');
+                            return `<div class="person"><span class="av" aria-hidden="true">${escapeHtml(initials(p.name))}</span><span>${escapeHtml(p.name)}<small>${escapeHtml(p.role || 'Decision maker')}</small></span>
+                                ${badge || links.length ? `<span class="chips">${badge}${links.map(([label, u]) => `<a class="pill acc" href="${escapeHtml(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</span>` : ''}</div>`;
+                        }).join('') : `<p class="hint">${l.researched ? 'No one named on their site yet.' : 'Run research to find the founders and decision makers.'}</p>`}</div>
+                        <div class="blk"><h3>Send to</h3>${l.contactEmail
+                            ? `<p class="mt-s"><b>${escapeHtml(l.contactEmail)}</b> <span class="pill ${l.mxVerified ? 'ok' : ''}">${l.mxVerified ? 'Receives mail' : 'Not checked'}</span></p>`
+                            : `<p class="hint">${l.mxVerified ? 'Their domain receives mail, but no public address was found.' : 'No email found yet.'}</p>`}
+                            ${altEmails.length > 1 ? `<div class="chips mt-s">${altEmails.map((e) => `<button type="button" class="pill" data-pick-email="${escapeHtml(e)}" aria-pressed="${e === l.contactEmail}">${escapeHtml(e)}</button>`).join('')}</div>` : ''}
+                        </div>
+                        ${socials.length ? `<div class="links">${socials.filter((s) => safeUrl(s.url) !== '#').slice(0, 6).map((s) => `<a href="${escapeHtml(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(String(s.platform || 'Social'))}</a>`).join('')}</div>` : ''}
+                    </div>
+                    <div class="card composer"><div class="head"><h2>Your message</h2><div class="right"><div class="seg" id="pitch-seg" role="group" aria-label="Message type"><span class="ind"></span><button type="button" aria-pressed="${isEmail}" data-pitch="email">Email</button><button type="button" aria-pressed="${!isEmail}" data-pitch="dm">DM</button></div></div></div>
+                        ${isEmail ? `<label class="field">Subject<input id="pitch-subject" maxlength="255" value="${escapeHtml(l.emailSubject)}"></label>` : ''}
+                        <label class="field">Message<textarea id="pitch-body" rows="7" maxlength="2000">${escapeHtml(isEmail ? l.emailPitch : l.dmPitch)}</textarea></label>
+                        <div class="meta" id="pitch-meta"></div>
+                        <div class="acts">
+                            ${isEmail ? '<button class="btn" type="button" data-send>Send</button><a class="btn quiet" id="gmail-link" target="_blank" rel="noopener noreferrer">Open in Gmail</a>' : ''}
+                            <button class="btn quiet" type="button" data-copy>Copy</button>
+                            <button class="btn quiet" type="button" data-regenerate>New version</button>
+                        </div>
+                    </div>
+                    <div class="card"><h2>More like ${escapeHtml(l.company)}</h2><div class="similar" id="similar"><p class="hint">Looking…</p></div></div>
+                </div>
+            </div>`;
+        updateComposerMeta(l);
+        fillDials(el);
+        requestAnimationFrame(() => qsa('.seg', el).forEach(placeInd));
+        if (state.researchResult && state.researchResult.id === l.id) tickResearch();
+        loadSimilar(l);
+    }
 
-        // Score buckets SVG
-        const calSvg = $('analytics-calibration-svg');
-        if (calSvg) {
-            const buckets = [
-                { label: '0–39', count: state.leads.filter((l) => l.score < 40).length },
-                { label: '40–59', count: state.leads.filter((l) => l.score >= 40 && l.score < 60).length },
-                { label: '60–79', count: state.leads.filter((l) => l.score >= 60 && l.score < 80).length },
-                { label: '80–100', count: state.leads.filter((l) => l.score >= 80).length },
-            ];
-            const maxB = Math.max(1, ...buckets.map((b) => b.count));
-            calSvg.innerHTML = `
-                <line x1="36" y1="120" x2="400" y2="120" stroke="#e2e6f0" stroke-width="1"/>
-                ${buckets.map((b, idx) => {
-                    const h = Math.round((b.count / maxB) * 95);
-                    const x = 66 + idx * 86;
-                    const y = 120 - h;
-                    const fill = idx === 3 ? '#6342ff' : '#e2dbfb';
-                    return `<rect x="${x}" y="${y}" width="44" height="${h}" rx="6" fill="${fill}"/><text x="${x + 22}" y="${Math.max(14, y - 6)}" text-anchor="middle" font-size="11" fill="#5e6478">${b.count}</text><text x="${x + 22}" y="140" text-anchor="middle" font-size="11" fill="#5e6478">${b.label}</text>`;
-                }).join('')}
-            `;
+    function updateComposerMeta(l) {
+        const body = $('pitch-body');
+        if (!body) return;
+        const words = body.value.trim().split(/\s+/).filter(Boolean).length;
+        const leak = revealsSource(`${l.emailSubject}\n${body.value}`);
+        const meta = $('pitch-meta');
+        meta.classList.toggle('warn', leak);
+        meta.textContent = leak
+            ? `${words} words. This mentions where we found them (a platform, funding or hiring). Reads as tracking; consider cutting it.`
+            : `${words} words. Plain text, no tracking.`;
+        const gmail = $('gmail-link');
+        if (gmail) {
+            const to = l.contactEmail ? encodeURIComponent(l.contactEmail) : '';
+            gmail.href = safeUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(l.emailSubject)}&body=${encodeURIComponent(l.emailPitch)}`);
         }
     }
 
-    async function loadBackendLeads() {
-        try {
-            const pageSize = 500;
-            const maxPages = 10;
-            const allRows = [];
-            for (let page = 0; page < maxPages; page++) {
-                const offset = page * pageSize;
-                const resp = await apiFetch(`${API_BASE}/leads/?limit=${pageSize}&offset=${offset}`, {
-                    signal: AbortSignal.timeout(8000),
-                });
-                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                const rows = await resp.json();
-                if (!Array.isArray(rows) || !rows.length) break;
-                allRows.push(...rows);
-                if (rows.length < pageSize) break;
+    // After a research run, each step ticks off one after another with what it found.
+    function tickResearch() {
+        const box = $('research-box');
+        if (!box || box.dataset.ticked) return;
+        box.dataset.ticked = '1';
+        const result = state.researchResult;
+        const steps = qsa('li', box);
+        steps.forEach((li, i) => {
+            const key = li.dataset.step;
+            const ok = result.done[key];
+            const apply = () => {
+                li.classList.add(ok ? 'done' : 'skip');
+                qs('i', li).textContent = ok ? '✓' : '–';
+            };
+            if (reduceMotion()) apply();
+            else setTimeout(apply, 120 + i * 140);
+        });
+    }
+
+    async function loadSimilar(l) {
+        const el = $('similar');
+        if (!el) return;
+        let rows = state.similar.get(l.id);
+        if (!rows) {
+            try {
+                const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}/similar`, { signal: AbortSignal.timeout(6000) });
+                const data = resp.ok ? await resp.json() : [];
+                rows = Array.isArray(data) ? data.map((r) => mapBackendLead(r)) : [];
+            } catch {
+                rows = [];
             }
-            const prevById = new Map(state.leads.map((l) => [l.id, l]));
-            state.leads = allRows.map((row) => mapBackendLead(row, prevById.get(String(row.id)) || null));
-            if (!state.currentLeadId && state.leads.length) {
-                state.currentLeadId = state.leads[0].id;
-            }
-            $('system-status-text').textContent = 'API connected';
-            $('queue-scan-label').textContent = `Loaded ${state.leads.length} leads`;
-        } catch {
-            state.leads = [];
-            $('system-status-text').textContent = 'API unreachable (start uvicorn)';
-            $('queue-scan-label').textContent = 'API offline';
+            state.similar.set(l.id, rows);
         }
-        updateGlobalCounts();
-        if (state.route === 'queue') renderQueue();
-        if (state.route === 'dossier') renderDossier();
-        if (state.route === 'outreach') renderOutreach();
-        if (state.route === 'analytics') renderAnalytics();
+        const target = $('similar');
+        if (!target || state.currentLeadId !== l.id) return;
+        target.innerHTML = rows.length
+            ? rows.slice(0, 4).map((x) => `<button type="button" data-dossier="${escapeHtml(x.id)}"><span class="tile ${tileClass(x.company)}" aria-hidden="true">${escapeHtml(initials(x.company))}</span><span>${escapeHtml(x.company)}</span><b>${x.score}</b></button>`).join('')
+            : '<p class="hint">No similar leads yet.</p>';
     }
 
-    async function loadRecentRuns() {
+    async function runResearch(force) {
+        const l = leadById(state.currentLeadId);
+        if (!l || state.researching) return;
+        state.researching = l.id;
+        state.researchResult = null;
+        renderDossier();
+        qs('#dossier [data-research]').disabled = true;
         try {
-            const resp = await apiFetch(`${API_BASE}/runs/recent?limit=8`, { signal: AbortSignal.timeout(5000) });
-            if (!resp.ok) return;
-            const runs = await resp.json();
-            if (!Array.isArray(runs) || !runs.length) return;
-            const latestTime = new Date(runs[0].started_at).getTime();
-            const batch = runs.filter((r) => Math.abs(latestTime - new Date(r.started_at).getTime()) <= 120000);
-            const totalSaved = batch.reduce((sum, r) => sum + (Number(r.saved_count) || 0), 0);
-            const sourcesList = Array.from(new Set(batch.map((r) => formatSourceLabel(r.source))));
-            const el = $('radar-last-discovery');
-            if (el) {
-                el.textContent = `${formatDate(runs[0].started_at)} · +${totalSaved} (${sourcesList.length} source${sourcesList.length === 1 ? '' : 's'})`;
-                el.title = sourcesList.join(', ');
-            }
-        } catch {
-            // Keep default label if API is unreachable
-        }
-    }
-
-    async function loadDueOutreach() {
-        try {
-            const resp = await apiFetch(`${API_BASE}/outreach/due?limit=50`, { signal: AbortSignal.timeout(5000) });
-            if (!resp.ok) return;
-            const rows = await resp.json();
-            state.dueOutreach = Array.isArray(rows) ? rows : [];
-            if (state.route === 'outreach') renderOutreach();
-        } catch {
-            // Keep existing queue state if unreachable
-        }
-    }
-
-    async function loadTeamMembers() {
-        try {
-            const resp = await apiFetch(`${API_BASE}/team`, { signal: AbortSignal.timeout(5000) });
-            if (!resp.ok) return;
-            const rows = await resp.json();
-            state.team = Array.isArray(rows) ? rows : [];
-        } catch {
-            // Keep empty team list if unreachable
-        }
-    }
-
-    async function updateLeadStatus(leadId, backendStatus) {
-        try {
-            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(leadId)}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: backendStatus }),
-                signal: AbortSignal.timeout(5000),
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}/research${force ? '?force=true' : ''}`, {
+                method: 'POST', signal: AbortSignal.timeout(65000),
             });
             if (!resp.ok) {
-                showToast(`Could not update lead (${resp.status}).`);
+                showToast(await readError(resp, `Research failed (${resp.status})`));
+                return;
+            }
+            const data = await resp.json();
+            if (!data || typeof data !== 'object' || !data.lead) throw new Error('bad answer');
+            const idx = state.leads.findIndex((x) => x.id === String(data.lead.id));
+            const mapped = mapBackendLead(data.lead, idx !== -1 ? state.leads[idx] : l);
+            if (typeof data.company_summary === 'string') mapped.companySummary = data.company_summary;
+            if (Array.isArray(data.detected_gaps)) mapped.detectedGaps = data.detected_gaps.filter((g) => typeof g === 'string');
+            if (Array.isArray(data.contact_emails)) mapped.contactEmails = data.contact_emails.filter((e) => e && typeof e.email === 'string');
+            if (Array.isArray(data.socials)) mapped.socials = data.socials.filter((s) => s && typeof s.url === 'string');
+            if (Array.isArray(data.people)) mapped.people = data.people.filter((p) => p && typeof p.name === 'string');
+            if (typeof data.founder_name === 'string') mapped.founderName = data.founder_name;
+            if (typeof data.founder_role === 'string') mapped.founderRole = data.founder_role;
+            if (Array.isArray(data.pages_checked)) mapped.pagesChecked = data.pages_checked;
+            mapped.researched = true;
+            if (typeof data.outreach_pitch === 'string' && data.outreach_pitch.trim()) {
+                mapped.aiPitch = mapped.emailPitch = mapped.dmPitch = data.outreach_pitch.trim();
+            }
+            if (idx !== -1) state.leads[idx] = mapped;
+            const pages = mapped.pagesChecked.length;
+            const people = mapped.people.length;
+            state.researchResult = {
+                id: mapped.id,
+                done: { home: pages > 0, pages: pages > 1, people: people > 0, email: Boolean(mapped.contactEmail || mapped.mxVerified), pitch: Boolean(mapped.aiPitch) },
+                notes: {
+                    home: pages ? '' : 'site did not answer',
+                    pages: pages ? `${pages} read` : '',
+                    people: people ? `${people} found` : 'none named',
+                    email: typeof data.mx_label === 'string' ? data.mx_label : '',
+                    pitch: data.cached ? 'kept from last time' : '',
+                },
+            };
+            state.similar.delete(mapped.id);
+            showToast(data.cached ? 'Showing the last research' : 'Research done');
+        } catch (err) {
+            showToast(err?.name === 'TimeoutError' || err?.name === 'AbortError'
+                ? 'Their site took too long to answer. Try again.'
+                : 'Couldn\'t reach the server.');
+        } finally {
+            state.researching = null;
+            if (state.route === 'dossier') renderDossier();
+        }
+    }
+
+    async function regeneratePitch(btn) {
+        const l = leadById(state.currentLeadId);
+        if (!l) return;
+        busy(btn, true, 'Writing…');
+        try {
+            const previous = ($('pitch-body')?.value || l.aiPitch || '').trim();
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}/regenerate-pitch`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ previous_pitch: previous || null }),
+                signal: AbortSignal.timeout(45000),
+            });
+            if (!resp.ok) {
+                showToast(await readError(resp, `Couldn't write a new version (${resp.status})`));
+                return;
+            }
+            const data = await resp.json();
+            if (typeof data?.outreach_pitch === 'string' && data.outreach_pitch.trim()) {
+                l.aiPitch = l.emailPitch = l.dmPitch = data.outreach_pitch.trim();
+            }
+            renderDossier();
+            showToast('Wrote a new version');
+        } catch {
+            showToast('Couldn\'t reach the server.');
+        } finally {
+            busy(btn, false, 'New version');
+        }
+    }
+
+    async function saveLead(id, patch) {
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(id)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch),
+                signal: AbortSignal.timeout(6000),
+            });
+            if (!resp.ok) {
+                showToast(await readError(resp, `Couldn't save (${resp.status})`));
                 return null;
             }
-            const updatedRow = await resp.json();
-            const idx = state.leads.findIndex((l) => l.id === String(updatedRow.id));
-            const mapped = mapBackendLead(updatedRow, idx !== -1 ? state.leads[idx] : null);
-            if (idx !== -1) {
-                state.leads[idx] = mapped;
-            }
+            const row = await resp.json();
+            if (!row || typeof row !== 'object' || row.id === undefined) return null;
+            const idx = state.leads.findIndex((x) => x.id === String(row.id));
+            const mapped = mapBackendLead(row, idx !== -1 ? state.leads[idx] : null);
+            if (idx !== -1) state.leads[idx] = mapped;
             return mapped;
         } catch {
-            showToast('Could not reach FastAPI server to update lead.');
+            showToast('Couldn\'t reach the server.');
             return null;
         }
     }
 
-    function getEnabledRadarSources() {
-        return Array.from(document.querySelectorAll('[data-source-toggle]'))
-            .filter((btn) => btn.getAttribute('aria-checked') === 'true')
-            .map((btn) => btn.dataset.sourceToggle);
+    // The change shows at once; if the server refuses it, the lead goes back as it was.
+    async function setStatus(id, statusKey, message) {
+        const l = leadById(id);
+        if (!l) return null;
+        const before = { statusKey: l.statusKey, status: l.status, archived: l.archived, pinned: l.pinned };
+        Object.assign(l, { statusKey, status: STATUS_LABELS[statusKey] || 'New', archived: statusKey === 'archived', pinned: PINNED.has(statusKey) });
+        renderRoute();
+        renderCounts();
+        const saved = await saveLead(id, { status: statusKey });
+        if (!saved) {
+            Object.assign(l, before);
+            renderRoute();
+            renderCounts();
+            return null;
+        }
+        if (message) showToast(message.replace('{name}', saved.company));
+        renderRoute();
+        return saved;
     }
 
-    const AGENCY_MODE_PRESETS = {
-        video_creative: {
-            label: 'Video & Creative Agency',
-            industry: 'B2B SaaS, AI tools, Developer tools',
-            company_size: '2-50 employees',
-            offer: 'Product videos, launch trailers & creative strategy',
-            target_location: 'United States, Europe, India',
-            enabled_sources: ['product_hunt', 'vc_funding', 'show_hn', 'reddit', 'youtube'],
-            weight_gap: 40,
-            weight_recency: 30,
-            weight_fit: 20,
-            weight_contact: 10,
-        },
-        ai_software: {
-            label: 'AI & Software Agency',
-            industry: 'AI agents, SaaS, Fintech, Healthcare, E-commerce',
-            company_size: '5-200 employees',
-            offer: 'Custom AI agents, LLM automation & full-stack software',
-            target_location: 'United States, Europe, India',
-            enabled_sources: ['show_hn', 'vc_funding', 'reddit', 'product_hunt', 'github'],
-            weight_gap: 35,
-            weight_recency: 25,
-            weight_fit: 25,
-            weight_contact: 15,
-        },
-    };
-
-    let currentAgencyMode = 'video_creative';
-
-    function renderAgencyModeButtons(mode) {
-        currentAgencyMode = AGENCY_MODE_PRESETS[mode] ? mode : 'video_creative';
-        document.querySelectorAll('[data-agency-mode]').forEach((btn) => {
-            const active = btn.dataset.agencyMode === currentAgencyMode;
-            btn.setAttribute('aria-pressed', String(active));
-            btn.className = active ? 'btn-primary' : 'btn-secondary';
-        });
-    }
-
-    function applyAgencyModePreset(mode) {
-        const preset = AGENCY_MODE_PRESETS[mode];
-        if (!preset) return;
-        renderAgencyModeButtons(mode);
-        if ($('icp-industry')) $('icp-industry').value = preset.industry;
-        if ($('icp-size')) $('icp-size').value = preset.company_size;
-        if ($('icp-offer')) $('icp-offer').value = preset.offer;
-        if ($('icp-location')) $('icp-location').value = preset.target_location;
-        if ($('weight-gap')) { $('weight-gap').value = preset.weight_gap; $('weight-gap-val').textContent = `${preset.weight_gap}%`; }
-        if ($('weight-recency')) { $('weight-recency').value = preset.weight_recency; $('weight-recency-val').textContent = `${preset.weight_recency}%`; }
-        if ($('weight-fit')) { $('weight-fit').value = preset.weight_fit; $('weight-fit-val').textContent = `${preset.weight_fit}%`; }
-        if ($('weight-contact')) { $('weight-contact').value = preset.weight_contact; $('weight-contact-val').textContent = `${preset.weight_contact}%`; }
-        const enabled = new Set(preset.enabled_sources);
-        document.querySelectorAll('[data-source-toggle]').forEach((btn) => {
-            btn.setAttribute('aria-checked', String(enabled.has(btn.dataset.sourceToggle)));
-        });
-        showToast(`Switched to ${preset.label} preset. Click Save or Run discovery.`);
-    }
-
-    async function loadRadarConfig() {
+    async function sendFromDossier(btn) {
+        const l = leadById(state.currentLeadId);
+        if (!l) return;
+        if (!l.contactEmail) { showToast('No email for this lead yet. Run research first.'); return; }
+        if (!l.mxVerified) { showToast('Their email isn\'t checked yet. Run research first.'); return; }
+        const subject = (l.emailSubject || 'quick idea').slice(0, 255);
+        const body = (l.emailPitch || '').trim().slice(0, 2000);
+        if (!body) { showToast('Write a message first.'); return; }
+        const answer = await confirmAction({ title: `Send to ${l.contactEmail}?`, body: `Subject: ${subject}`, ok: 'Send', provider: true });
+        if (!answer) return;
+        busy(btn, true, 'Sending…');
         try {
-            const resp = await apiFetch(`${API_BASE}/leads/radar`, { signal: AbortSignal.timeout(5000) });
-            if (!resp.ok) return;
-            const cfg = await resp.json();
-            renderAgencyModeButtons(cfg.agency_mode || 'video_creative');
-            if ($('icp-industry')) $('icp-industry').value = cfg.industry || '';
-            if ($('icp-size')) $('icp-size').value = cfg.company_size || '';
-            if ($('icp-offer')) $('icp-offer').value = cfg.offer || '';
-            if ($('icp-location')) $('icp-location').value = cfg.target_location || '';
-            if ($('icp-excluded-domains')) $('icp-excluded-domains').value = cfg.excluded_domains || '';
-            if ($('icp-negative-keywords')) $('icp-negative-keywords').value = cfg.negative_keywords || '';
-            if ($('weight-gap')) { $('weight-gap').value = cfg.weight_gap; $('weight-gap-val').textContent = `${cfg.weight_gap}%`; }
-            if ($('weight-recency')) { $('weight-recency').value = cfg.weight_recency; $('weight-recency-val').textContent = `${cfg.weight_recency}%`; }
-            if ($('weight-fit')) { $('weight-fit').value = cfg.weight_fit; $('weight-fit-val').textContent = `${cfg.weight_fit}%`; }
-            if ($('weight-contact')) { $('weight-contact').value = cfg.weight_contact; $('weight-contact-val').textContent = `${cfg.weight_contact}%`; }
-            if ($('auto-tune-toggle')) $('auto-tune-toggle').setAttribute('aria-checked', String(Boolean(cfg.auto_tune)));
-            const enabled = new Set(cfg.enabled_sources || []);
-            document.querySelectorAll('[data-source-toggle]').forEach((btn) => {
-                btn.setAttribute('aria-checked', String(enabled.has(btn.dataset.sourceToggle)));
+            let draft = state.due.find((o) => String(o.lead_id) === l.id && o.channel === 'email' && o.status === 'draft');
+            if (!draft) {
+                const made = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}/outreach`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ step_number: 1, channel: 'email', subject, body }),
+                    signal: AbortSignal.timeout(6000),
+                });
+                if (!made.ok) { showToast(await readError(made, `Couldn't queue the email (${made.status})`)); return; }
+                draft = await made.json();
+            }
+            const sent = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(draft.id)}/send`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ provider: answer.provider }),
+                signal: AbortSignal.timeout(20000),
             });
+            if (!sent.ok) { showToast(await readError(sent, `Couldn't send (${sent.status})`)); return; }
+            showToast(`Sent to ${l.contactEmail}`);
+            await Promise.all([loadDue(), loadLeads()]);
         } catch {
-            // Keep form defaults if API is unreachable
+            showToast('Couldn\'t reach the server.');
+        } finally {
+            busy(btn, false, 'Send');
         }
     }
 
-    async function saveRadarConfig() {
+    // ---------- Outreach ----------
+    function outreachGroups() {
+        const active = state.leads.filter((l) => !l.archived);
+        const queued = new Set(state.due.map((o) => String(o.lead_id)));
+        return {
+            ready: active.filter((l) => !queued.has(l.id) && ['new', 'qualified'].includes(l.statusKey) && l.contactEmail).sort((a, b) => b.score - a.score),
+            sent: active.filter((l) => l.statusKey === 'contacted'),
+            replied: active.filter((l) => ['replied', 'booked', 'proposal', 'won'].includes(l.statusKey)),
+        };
+    }
+
+    function renderOutreach() {
+        renderCounts();
+        const g = outreachGroups();
+        const booked = g.replied.filter((l) => ['booked', 'won'].includes(l.statusKey)).length;
+        const contacted = g.sent.length + g.replied.length;
+        $('outreach-kpis').innerHTML = [
+            ['Due today', state.due.length, 'Drafts waiting'],
+            ['Waiting on reply', g.sent.length, 'Sent, no answer yet'],
+            ['Reply rate', contacted ? `${Math.round((g.replied.length / contacted) * 100)}%` : '–', `${g.replied.length} of ${contacted}`],
+            ['Calls booked', booked, 'All time'],
+        ].map(([k, v, s]) => `<div class="kpi"><small>${k}</small><b>${escapeHtml(v)}</b><span>${escapeHtml(s)}</span></div>`).join('');
+        $('o-due-n').textContent = String(state.due.length);
+        $('o-ready-n').textContent = String(g.ready.length);
+        $('o-sent-n').textContent = String(g.sent.length);
+        $('o-replied-n').textContent = String(g.replied.length);
+        qsa('#outreach-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.otab === state.outreachTab)));
+        placeInd($('outreach-tabs'));
+
+        const tile = (name) => `<span class="tile ${tileClass(name)}" aria-hidden="true">${escapeHtml(initials(name))}</span>`;
+        const list = $('outreach-list');
+        let rows = '';
+        if (state.outreachTab === 'due') {
+            rows = state.due.slice(0, 40).map((o) => {
+                const l = leadById(o.lead_id);
+                const name = l ? l.company : `Lead ${o.lead_id}`;
+                const step = Math.min(4, Math.max(1, Number(o.step_number) || 1));
+                return `<li><div class="o-row">${tile(name)}<span><b>${escapeHtml(name)}</b><span class="step" role="img" aria-label="Step ${step} of 4">${[1, 2, 3, 4].map((n) => `<i class="${n <= step ? 'on' : ''}"></i>`).join('')}</span><p>${escapeHtml(o.subject)}</p></span>
+                    <span class="acts">${o.channel === 'email' ? `<button class="btn sm" type="button" data-send-due="${escapeHtml(o.id)}">Send</button>` : ''}<button class="btn quiet sm" type="button" data-mark-sent="${escapeHtml(o.id)}">Mark sent</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(o.lead_id)}">Open</button></span></div></li>`;
+            }).join('');
+            if (!rows) rows = '<li class="empty"><b>Nothing due</b>Queue a first email from the Ready tab.</li>';
+        } else if (state.outreachTab === 'ready') {
+            rows = g.ready.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>Score ${l.score}, ${escapeHtml(l.contactEmail || '')}</p></span>
+                <span class="acts"><button class="btn sm" type="button" data-queue="${escapeHtml(l.id)}">Queue first email</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(l.id)}">Open</button></span></div></li>`).join('');
+            if (!rows) rows = '<li class="empty"><b>No one ready</b>Leads appear here once research finds an email.</li>';
+        } else {
+            const items = state.outreachTab === 'sent' ? g.sent : g.replied;
+            rows = items.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>${escapeHtml(l.status)}${l.contactEmail ? `, ${escapeHtml(l.contactEmail)}` : ''}</p></span>
+                <span class="acts">${state.outreachTab === 'sent' ? `<button class="btn sm" type="button" data-menu="reply" data-lead="${escapeHtml(l.id)}" aria-haspopup="menu" aria-expanded="false">Log reply</button>` : ''}<button class="btn quiet sm" type="button" data-dossier="${escapeHtml(l.id)}">Open</button></span></div></li>`).join('');
+            if (!rows) rows = `<li class="empty"><b>${state.outreachTab === 'sent' ? 'Nothing sent yet' : 'No replies yet'}</b>${state.outreachTab === 'sent' ? 'Sent emails wait here for an answer.' : 'Log a reply from the Sent tab.'}</li>`;
+        }
+        list.innerHTML = rows;
+        renderSuppressions();
+    }
+
+    function renderSuppressions() {
+        const list = $('suppress-list');
+        list.innerHTML = state.suppressions.length
+            ? state.suppressions.slice(0, 100).map((s) => `<li><span>${escapeHtml(s.email)} <small>${escapeHtml(s.reason)}</small></span><button class="btn quiet sm" type="button" data-unsuppress="${escapeHtml(s.id)}">Remove</button></li>`).join('')
+            : '<li><small>No one blocked yet.</small></li>';
+    }
+
+    async function postJson(path, payload, timeout = 6000) {
+        return apiFetch(`${API_BASE}${path}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(timeout),
+        });
+    }
+
+    async function logReply(kind) {
+        const l = leadById(state.menuLeadId);
+        closeMenus();
+        if (!l) return;
+        if (kind === 'interested') await setStatus(l.id, 'replied', 'Logged: {name} is interested');
+        if (kind === 'booked') await setStatus(l.id, 'booked', 'Call booked with {name}');
+        if (kind === 'lost') await setStatus(l.id, 'lost', 'Logged: {name} isn\'t interested');
+        if (kind === 'unsubscribe') {
+            if (l.contactEmail) {
+                try {
+                    const resp = await postJson('/outreach/suppressions', { email: l.contactEmail, reason: 'unsubscribe', source: 'dashboard' });
+                    if (!resp.ok && resp.status !== 409) { showToast(await readError(resp, 'Couldn\'t block that address')); return; }
+                } catch {
+                    showToast('Couldn\'t reach the server.');
+                    return;
+                }
+            }
+            await setStatus(l.id, 'lost', '{name} unsubscribed and won\'t be emailed again');
+            loadSuppressions();
+        }
+    }
+
+    // ---------- Sources ----------
+    const SOURCES = [
+        ['product_hunt', 'PH', 'Product Hunt', 'New launches and product updates', 'A daily launch site where makers post new products and people upvote them.', 'Product Hunt\'s public RSS feed (producthunt.com/feed), no login.', 'A team that just launched needs launch videos, demos and social clips right now.'],
+        ['vc_funding', 'VC', 'Funding news', 'Startup funding announcements', 'Startup news, mostly funding announcements.', 'The public RSS feeds of TechCrunch Venture and the Y Combinator blog.', 'Freshly funded companies spend on launches, hiring and content. Not every article is about one company, so expect some noise.'],
+        ['show_hn', 'SH', 'Show HN', 'Founders showing what they built', 'Hacker News, a tech community run by Y Combinator; "Show HN" posts are founders showing what they built.', 'HN\'s free public search API (hn.algolia.com), matched to your keywords.', 'Early products, often with a founder you can reach directly.'],
+        ['launch_hn', 'LH', 'Launch HN', 'YC startups announcing their company', '"Launch HN" posts, where Y Combinator startups announce their company, written by the founders.', 'HN\'s free public search API (hn.algolia.com), launches from the last 90 days.', 'YC-backed means funded, and the post usually names the founders.'],
+        ['hn_hiring', 'HH', 'HN Who is hiring', 'Companies hiring this month', 'The monthly "Ask HN: Who is hiring?" thread, where companies post open roles.', 'HN\'s free public search API, this month\'s thread, posts matching your keywords.', 'A company hiring is a company spending, and many posts include a founder\'s or hiring manager\'s email.'],
+        ['reddit', 'RD', 'Reddit', 'People asking for help or sharing launches', 'A forum site made of communities ("subreddits").', 'Reddit\'s public search on r/SaaS, r/startups and r/Entrepreneur, no login.', 'People ask for help or share launches here. The noisiest source: AI checks filter out rants and job seekers. Reddit rate-limits often.'],
+        ['github', 'GH', 'GitHub', 'Teams asking for help in public', 'The site where software is built and shared in the open.', 'GitHub\'s official search API for open issues that mention your keywords (a GITHUB_TOKEN raises the limit).', 'Teams asking for help in public. Best for the AI and software mode.'],
+        ['youtube', 'YT', 'YouTube', 'Channels that stopped posting', 'The video platform.', 'The public upload feeds of the channels listed in YOUTUBE_CHANNEL_IDS, no API key.', 'A channel that stopped posting has a content gap a video agency can fill.'],
+    ];
+
+    const AGENCY_MODE_PRESETS = {
+        video_creative: {
+            label: 'Video and creative', industry: 'B2B SaaS, AI tools, Developer tools', company_size: '2-50 employees',
+            offer: 'Product videos, launch trailers & creative strategy', target_location: 'United States, Europe, India',
+            enabled_sources: ['product_hunt', 'vc_funding', 'show_hn', 'reddit', 'youtube'],
+            weight_gap: 40, weight_recency: 30, weight_fit: 20, weight_contact: 10,
+        },
+        ai_software: {
+            label: 'AI and software', industry: 'AI agents, SaaS, Fintech, Healthcare, E-commerce', company_size: '5-200 employees',
+            offer: 'Custom AI agents, LLM automation & full-stack software', target_location: 'United States, Europe, India',
+            enabled_sources: ['show_hn', 'vc_funding', 'reddit', 'product_hunt', 'github'],
+            weight_gap: 35, weight_recency: 25, weight_fit: 25, weight_contact: 15,
+        },
+    };
+    const WEIGHTS = ['gap', 'recency', 'fit', 'contact'];
+
+    function renderSourceList(enabled) {
+        $('sources-list').innerHTML = SOURCES.map(([slug, ic, name, short, what, where, why]) => `<div class="src"><span class="ic" aria-hidden="true">${ic}</span>
+            <span><b>${escapeHtml(name)}</b><p>${escapeHtml(short)}</p><details><summary>About this source</summary><p><b>What it is:</b> ${escapeHtml(what)}<br><b>Where we read:</b> ${escapeHtml(where)}<br><b>Why it matters:</b> ${escapeHtml(why)}</p></details></span>
+            <button class="sw" type="button" role="switch" aria-checked="${enabled.has(slug)}" data-source="${slug}" aria-label="${escapeHtml(name)}"></button></div>`).join('');
+    }
+
+    function setMode(mode) {
+        state.agencyMode = AGENCY_MODE_PRESETS[mode] ? mode : 'video_creative';
+        const seg = $('mode-seg');
+        qsa('button', seg).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.agencyMode)));
+        placeInd(seg);
+    }
+
+    function fillRadarForm(cfg) {
+        $('icp-industry').value = cfg.industry || '';
+        $('icp-size').value = cfg.company_size || '';
+        $('icp-offer').value = cfg.offer || '';
+        $('icp-location').value = cfg.target_location || '';
+        if (cfg.excluded_domains !== undefined) $('icp-excluded-domains').value = cfg.excluded_domains || '';
+        if (cfg.negative_keywords !== undefined) $('icp-negative-keywords').value = cfg.negative_keywords || '';
+        WEIGHTS.forEach((w) => {
+            const v = Number(cfg[`weight_${w}`]);
+            if (Number.isFinite(v)) { $(`weight-${w}`).value = v; $(`weight-${w}-val`).textContent = `${v}%`; }
+        });
+        if (cfg.auto_tune !== undefined) $('auto-tune').setAttribute('aria-checked', String(Boolean(cfg.auto_tune)));
+        renderSourceList(new Set(Array.isArray(cfg.enabled_sources) ? cfg.enabled_sources : []));
+    }
+
+    async function loadRadarConfig() {
+        renderSourceList(new Set(AGENCY_MODE_PRESETS.video_creative.enabled_sources));
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/radar`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const cfg = await resp.json();
+            if (!cfg || typeof cfg !== 'object') return;
+            setMode(cfg.agency_mode);
+            fillRadarForm(cfg);
+        } catch {
+            // the form keeps its defaults
+        }
+    }
+
+    const enabledSources = () => qsa('#sources-list [data-source]').filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.dataset.source);
+
+    async function saveRadarConfig(quiet = false) {
         const payload = {
-            agency_mode: currentAgencyMode,
-            industry: ($('icp-industry')?.value || '').trim() || 'B2B SaaS',
-            company_size: ($('icp-size')?.value || '').trim() || '2-50 employees',
-            offer: ($('icp-offer')?.value || '').trim() || 'Product videos & creative strategy',
-            target_location: ($('icp-location')?.value || '').trim() || 'India',
-            enabled_sources: getEnabledRadarSources(),
-            excluded_domains: ($('icp-excluded-domains')?.value || '').trim(),
-            negative_keywords: ($('icp-negative-keywords')?.value || '').trim(),
-            weight_gap: Number($('weight-gap')?.value ?? 40),
-            weight_recency: Number($('weight-recency')?.value ?? 30),
-            weight_fit: Number($('weight-fit')?.value ?? 20),
-            weight_contact: Number($('weight-contact')?.value ?? 10),
-            auto_tune: $('auto-tune-toggle')?.getAttribute('aria-checked') === 'true',
+            agency_mode: state.agencyMode,
+            industry: $('icp-industry').value.trim() || 'B2B SaaS',
+            company_size: $('icp-size').value.trim() || '2-50 employees',
+            offer: $('icp-offer').value.trim() || 'Product videos & creative strategy',
+            target_location: $('icp-location').value.trim() || 'India',
+            enabled_sources: enabledSources(),
+            excluded_domains: $('icp-excluded-domains').value.trim(),
+            negative_keywords: $('icp-negative-keywords').value.trim(),
+            weight_gap: Number($('weight-gap').value),
+            weight_recency: Number($('weight-recency').value),
+            weight_fit: Number($('weight-fit').value),
+            weight_contact: Number($('weight-contact').value),
+            auto_tune: $('auto-tune').getAttribute('aria-checked') === 'true',
         };
         try {
             const resp = await apiFetch(`${API_BASE}/leads/radar`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
-                signal: AbortSignal.timeout(5000),
+                signal: AbortSignal.timeout(6000),
             });
-            if (!resp.ok) {
-                showToast(`Could not save radar config (${resp.status}).`);
-                return;
-            }
-            showToast('Signal radar configuration saved.');
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't save (${resp.status})`)); return false; }
+            if (!quiet) showToast('Saved');
+            return true;
         } catch {
-            showToast('Could not reach FastAPI server to save radar config.');
+            showToast('Couldn\'t reach the server.');
+            return false;
         }
     }
 
-    async function triggerDiscovery() {
-        const sources = getEnabledRadarSources();
-        if (!sources.length) {
-            showToast('Enable at least one signal source in Signal radar.');
-            return;
-        }
-        await saveRadarConfig();
-        showToast(`Scanning ${sources.length} enabled source(s) for your ICP...`);
-        let totalNew = 0;
-        let anyOk = false;
-        for (const src of sources) {
-            try {
-                const kw = 'radar';
-                const resp = await apiFetch(`${API_BASE}/leads/sync?source=${encodeURIComponent(src)}&keyword=${encodeURIComponent(kw)}&triage=false`, {
-                    method: 'POST',
-                    signal: AbortSignal.timeout(20000),
-                });
-                if (resp.ok) {
-                    anyOk = true;
-                    const created = await resp.json();
-                    if (Array.isArray(created)) totalNew += created.length;
-                }
-            } catch {
-                // Continue remaining sources if one times out
-            }
-        }
-        if (anyOk && totalNew > 0) {
-            try {
-                await apiFetch(`${API_BASE}/leads/triage`, {
-                    method: 'POST',
-                    signal: AbortSignal.timeout(25000),
-                });
-            } catch {
-                // Triage is best-effort
-            }
-        }
-        if (!anyOk) {
-            showToast('Could not reach FastAPI server at /leads/sync.');
-            return;
-        }
-        state.lastSyncAt = new Date();
-        $('radar-last-discovery').textContent = 'Just now';
-        await loadBackendLeads();
-        await loadRecentRuns();
-        showToast(`Discovery complete: ${totalNew} new lead(s) saved.`);
-    }
-
-    function openCommandPalette() {
-        $('cmd-modal-backdrop').classList.add('open');
-        const input = $('cmd-search-input');
-        input.value = '';
-        renderCmdResults('');
-        input.focus();
-    }
-
-    function closeCommandPalette() {
-        $('cmd-modal-backdrop').classList.remove('open');
-    }
-
-    function renderCmdResults(query) {
-        const q = query.trim().toLowerCase();
-        const items = [
-            { label: 'Signal radar', sub: 'ICP & scoring weights', action: () => navigate('radar') },
-            { label: 'Lead queue', sub: 'Active leads from database', action: () => navigate('queue', { tab: 'active' }) },
-            { label: 'Lead archive', sub: 'Archived leads', action: () => navigate('archive') },
-            { label: 'Outreach', sub: 'Pipeline outreach view', action: () => navigate('outreach') },
-            { label: 'Analytics', sub: 'Live database metrics', action: () => navigate('analytics') },
-            { label: 'Plans & billing', sub: 'Quota & plans', action: () => navigate('billing') },
-            ...state.leads.slice(0, 5).map((l) => ({
-                label: `Dossier: ${l.company}`,
-                sub: `${l.score} score · ${l.source}`,
-                action: () => navigate('dossier', { leadId: l.id }),
-            })),
-        ].filter((item) => !q || item.label.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q));
-
-        const container = $('cmd-results');
-        container.innerHTML = items.map((item, idx) => `
-            <button type="button" class="signal-nav-btn text-slate-900 hover:bg-slate-100" data-cmd-idx="${idx}">
-                <span><strong>${escapeHtml(item.label)}</strong> <span class="text-xs text-slate-400 ml-2">${escapeHtml(item.sub)}</span></span>
-            </button>
-        `).join('');
-        container.querySelectorAll('[data-cmd-idx]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                items[Number(btn.dataset.cmdIdx)].action();
-                closeCommandPalette();
-            });
-        });
-    }
-
-    document.addEventListener('click', (e) => {
-        const routeBtn = e.target.closest('[data-route]');
-        if (routeBtn) {
-            navigate(routeBtn.dataset.route);
-            return;
-        }
-
-        const outreachTabBtn = e.target.closest('[data-outreach-tab]');
-        if (outreachTabBtn) {
-            state.outreachTab = outreachTabBtn.dataset.outreachTab;
-            renderOutreach();
-            return;
-        }
-        
-        const openLeadBtn = e.target.closest('[data-open-lead]');
-        if (openLeadBtn) {
-            navigate('dossier', { leadId: openLeadBtn.dataset.openLead });
-            return;
-        }
-        const restoreBtn = e.target.closest('[data-restore-id]');
-        if (restoreBtn) {
-            updateLeadStatus(restoreBtn.dataset.restoreId, 'new').then((updated) => {
-                if (!updated) return;
-                updateGlobalCounts();
-                renderQueue();
-                showToast(`${updated.company} restored to Active queue.`);
-            });
-            return;
-        }
-        const sendEmailBtn = e.target.closest('[data-send-email]');
-        if (sendEmailBtn) {
-            if (sendEmailBtn.disabled) return;
-            const outreachId = sendEmailBtn.dataset.sendEmail;
-            const item = state.dueOutreach.find((o) => String(o.id) === String(outreachId));
-            const lead = item ? state.leads.find((l) => Number(l.id) === Number(item.lead_id)) : null;
-            const toAddr = lead?.contactEmail || 'this lead';
-            const subj = item?.subject || 'Outreach email';
-            const providerSelect = document.querySelector(`[data-send-provider="${CSS.escape(String(outreachId))}"]`);
-            const provider = providerSelect?.value || 'auto';
-            const viaLabel = provider === 'smtp' ? 'Personal (Gmail)' : (provider === 'resend' ? 'Business (Resend)' : 'Auto');
-            if (!window.confirm(`Send email to ${toAddr} via ${viaLabel}?\n\nSubject: ${subj}`)) return;
-
-            sendEmailBtn.disabled = true;
-            sendEmailBtn.textContent = 'Sending...';
-            apiFetch(`${API_BASE}/outreach/${encodeURIComponent(outreachId)}/send`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ provider }),
-                signal: AbortSignal.timeout(20000),
-            }).then(async (resp) => {
-                if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    showToast(err.detail || `Could not send email (${resp.status}).`);
-                    return;
-                }
-                showToast(`Email sent to ${toAddr}.`);
-                await Promise.all([loadDueOutreach(), loadBackendLeads()]);
-            }).catch(() => showToast('Could not reach FastAPI server.'))
-            .finally(() => {
-                sendEmailBtn.disabled = false;
-                sendEmailBtn.textContent = 'Send Email';
-            });
-            return;
-        }
-        const markSentBtn = e.target.closest('[data-mark-sent]');
-        if (markSentBtn) {
-            apiFetch(`${API_BASE}/outreach/${encodeURIComponent(markSentBtn.dataset.markSent)}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: 'sent' }),
-                signal: AbortSignal.timeout(5000),
-            }).then(async (resp) => {
-                if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    showToast(err.detail || `Could not mark sent (${resp.status}).`);
-                    return;
-                }
-                showToast('Marked outreach step as sent.');
-                await Promise.all([loadDueOutreach(), loadBackendLeads()]);
-            }).catch(() => showToast('Could not reach FastAPI server.'));
-            return;
-        }
-        const queueOutreachBtn = e.target.closest('[data-queue-outreach]');
-        if (queueOutreachBtn) {
-            const leadId = queueOutreachBtn.dataset.queueOutreach;
-            const lead = state.leads.find((l) => String(l.id) === String(leadId));
-            const payload = { step_number: 1, channel: 'email' };
-            if (lead?.emailSubject) payload.subject = lead.emailSubject.slice(0, 255);
-            if (lead?.aiPitch || lead?.emailPitch) payload.body = (lead.aiPitch || lead.emailPitch).slice(0, 2000);
-            apiFetch(`${API_BASE}/leads/${encodeURIComponent(leadId)}/outreach`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-                signal: AbortSignal.timeout(5000),
-            }).then(async (resp) => {
-                if (!resp.ok) {
-                    showToast(`Could not queue outreach (${resp.status}).`);
-                    return;
-                }
-                showToast('Queued Step 1 in Due Today.');
-                await loadDueOutreach();
-            }).catch(() => showToast('Could not reach FastAPI server.'));
-            return;
-        }
-
-        const switchBtn = e.target.closest('.switch-btn[role="switch"]');
-        if (switchBtn) {
-            const next = switchBtn.getAttribute('aria-checked') !== 'true';
-            switchBtn.setAttribute('aria-checked', String(next));
-            if (switchBtn.dataset.sourceToggle) {
-                showToast(`${switchBtn.dataset.sourceToggle} ${next ? 'enabled' : 'paused'}.`);
-            }
-            return;
-        }
-        const planBtn = e.target.closest('[data-plan]');
-        if (planBtn) {
-            showToast(`${planBtn.dataset.plan} plan selected.`);
-        }
-    });
-
-    [
-        ['weight-gap', 'weight-gap-val'],
-        ['weight-recency', 'weight-recency-val'],
-        ['weight-fit', 'weight-fit-val'],
-        ['weight-contact', 'weight-contact-val'],
-    ].forEach(([inputId, labelId]) => {
-        $(inputId)?.addEventListener('input', (e) => {
-            $(labelId).textContent = `${e.target.value}%`;
-        });
-    });
-
-    document.querySelectorAll('[data-agency-mode]').forEach((btn) => {
-        btn.addEventListener('click', () => applyAgencyModePreset(btn.dataset.agencyMode));
-    });
-    $('save-radar-btn')?.addEventListener('click', saveRadarConfig);
-    $('run-discovery-btn')?.addEventListener('click', triggerDiscovery);
-
-    $('tab-active-leads')?.addEventListener('click', () => { state.queueTab = 'active'; state.page = 1; renderQueue(); });
-    $('tab-archived-leads')?.addEventListener('click', () => { state.queueTab = 'archive'; state.page = 1; renderQueue(); });
-    $('queue-primary-cta')?.addEventListener('click', () => {
-        if (state.queueTab === 'archive') {
-            state.queueTab = 'active';
-            renderQueue();
-        } else {
-            triggerDiscovery();
-        }
-    });
-    $('banner-action-btn')?.addEventListener('click', () => {
-        state.queueTab = state.queueTab === 'archive' ? 'active' : 'archive';
-        state.page = 1;
-        renderQueue();
-    });
-    $('queue-search')?.addEventListener('input', (e) => { state.search = e.target.value; state.page = 1; renderQueue(); });
-    $('queue-source-filter')?.addEventListener('change', (e) => { state.sourceFilter = e.target.value; state.page = 1; renderQueue(); });
-    $('queue-score-filter')?.addEventListener('change', (e) => { state.minScore = Number(e.target.value); state.page = 1; renderQueue(); });
-    $('queue-sort')?.addEventListener('change', (e) => { state.sortBy = e.target.value; renderQueue(); });
-    $('queue-prev-btn')?.addEventListener('click', () => { if (state.page > 1) { state.page -= 1; renderQueue(); } });
-    $('queue-next-btn')?.addEventListener('click', () => { state.page += 1; renderQueue(); });
-
-    async function exportLeadsCsv() {
+    let discovering = false;
+    async function findLeads() {
+        if (discovering) return;
+        const sources = enabledSources();
+        if (!sources.length) { showToast('Turn on at least one source first.'); go('sources'); return; }
+        discovering = true;
+        const buttons = qsa('[data-run]');
+        buttons.forEach((b) => busy(b, true, 'Finding…'));
         try {
-            const resp = await apiFetch(`${API_BASE}/leads/export`, {
-                signal: AbortSignal.timeout(10000),
-            });
-            if (!resp.ok) {
-                showToast(`Could not export CSV (${resp.status}).`);
-                return;
+            if (!(await saveRadarConfig(true))) return;
+            showToast(`Scanning ${sources.length} source${sources.length === 1 ? '' : 's'}…`);
+            let anyOk = false;
+            let saved = 0;
+            let firstError = '';
+            for (const src of sources) {
+                try {
+                    const resp = await apiFetch(`${API_BASE}/leads/sync?source=${encodeURIComponent(src)}&keyword=radar&triage=false`, {
+                        method: 'POST', signal: AbortSignal.timeout(20000),
+                    });
+                    if (resp.ok) {
+                        anyOk = true;
+                        const created = await resp.json();
+                        if (Array.isArray(created)) saved += created.length;
+                    } else if (!firstError) {
+                        firstError = await readError(resp, `A source refused the scan (${resp.status})`);
+                    }
+                } catch {
+                    // one slow source doesn't stop the others
+                }
             }
+            if (!anyOk) { showToast(firstError || 'Couldn\'t reach the server.'); return; }
+            if (saved) {
+                try {
+                    await apiFetch(`${API_BASE}/leads/triage`, { method: 'POST', signal: AbortSignal.timeout(25000) });
+                } catch {
+                    // scoring by AI is best effort
+                }
+            }
+            const before = new Set(state.leads.map((l) => l.id));
+            await Promise.all([loadLeads(true), loadRuns()]);
+            const fresh = new Set(state.leads.filter((l) => !before.has(l.id)).map((l) => l.id));
+            if (state.route !== 'leads') go('leads');
+            renderLeads(fresh);
+            showToast(saved ? `${saved} new lead${saved === 1 ? '' : 's'} found` : 'No new leads since the last scan');
+        } finally {
+            discovering = false;
+            buttons.forEach((b) => busy(b, false));
+        }
+    }
+
+    async function loadRuns() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/runs/recent?limit=8`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const runs = await resp.json();
+            state.runs = Array.isArray(runs) ? runs.filter((r) => r && r.started_at) : [];
+        } catch {
+            return;
+        }
+        $('runs').innerHTML = state.runs.length
+            ? state.runs.map((r) => `<li>${escapeHtml(shortDate(r.started_at))}<span>${escapeHtml(SOURCE_LABELS[normalizeSourceSlug(r.source)] || r.source)}: ${r.status === 'ok' || r.status === 'success'
+                ? `${Number(r.saved_count) || 0} new of ${Number(r.fetched_count) || 0}`
+                : escapeHtml(r.error_type ? 'didn\'t answer' : r.status)}</span></li>`).join('')
+            : '<li>No scans yet<span>Press Find leads</span></li>';
+        $('last-scan').textContent = state.runs.length
+            ? `Last scan ${timeAgo(state.runs[0].started_at)} ago.`
+            : 'No scans yet.';
+    }
+
+    // ---------- Stats ----------
+    function renderStats() {
+        const all = state.leads;
+        const contacted = all.filter((l) => PINNED.has(l.statusKey) || l.statusKey === 'lost');
+        const replied = all.filter((l) => ['replied', 'booked', 'proposal', 'won'].includes(l.statusKey));
+        const booked = all.filter((l) => ['booked', 'won'].includes(l.statusKey));
+        const researched = all.filter((l) => l.researched);
+        $('stats-kpis').innerHTML = [
+            ['Leads found', all.length, `${all.filter((l) => !l.archived).length} active`],
+            ['Contacted', contacted.length, `${researched.length} researched`],
+            ['Reply rate', contacted.length ? `${Math.round((replied.length / contacted.length) * 100)}%` : '–', `${replied.length} replied`],
+            ['Booked', booked.length, 'Calls and wins'],
+        ].map(([k, v, s]) => `<div class="kpi"><small>${k}</small><b>${escapeHtml(v)}</b><span>${escapeHtml(s)}</span></div>`).join('');
+
+        // Leads found per day, last 14 days.
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const days = Array.from({ length: 14 }, (_, i) => new Date(today.getTime() - (13 - i) * 86400000));
+        const counts = days.map((d) => all.filter((l) => {
+            const t = new Date(l.createdAt || 0);
+            return t.getFullYear() === d.getFullYear() && t.getMonth() === d.getMonth() && t.getDate() === d.getDate();
+        }).length);
+        const max = Math.max(1, ...counts);
+        const pts = counts.map((v, i) => [Math.round((i / 13) * 600), Math.round(170 - (v / max) * 150)]);
+        const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ');
+        $('chart').innerHTML = `<line class="grid" x1="0" y1="20" x2="600" y2="20"/><line class="grid" x1="0" y1="95" x2="600" y2="95"/><line class="grid" x1="0" y1="170" x2="600" y2="170"/>
+            <path class="area" d="${line} L600,180 L0,180Z"/><path class="line" pathLength="1000" d="${line}"/>`;
+        $('chart').setAttribute('aria-label', `Leads found per day for the last 14 days; most in one day: ${max}`);
+        const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+        $('chart-axis').innerHTML = [days[0], days[6], days[13]].map((d) => `<span>${escapeHtml(fmt.format(d))}</span>`).join('');
+
+        const bars = (rows, total) => rows.map(([label, n]) => `<div>${escapeHtml(label)}<span class="bar"><i data-w="${total ? Math.min(1, n / total) : 0}"></i></span><b>${n}</b></div>`).join('');
+        $('funnel').innerHTML = bars([['Found', all.length], ['Researched', researched.length], ['Contacted', contacted.length], ['Replied', replied.length], ['Booked', booked.length]], all.length);
+        $('score-spread').innerHTML = bars([
+            ['80 to 100', all.filter((l) => l.score >= 80).length],
+            ['60 to 79', all.filter((l) => l.score >= 60 && l.score < 80).length],
+            ['40 to 59', all.filter((l) => l.score >= 40 && l.score < 60).length],
+            ['Under 40', all.filter((l) => l.score < 40).length],
+        ], all.length);
+
+        const bySource = new Map();
+        all.forEach((l) => {
+            const row = bySource.get(l.source) || { n: 0, c: 0, r: 0, b: 0 };
+            row.n += 1;
+            if (contacted.includes(l)) row.c += 1;
+            if (replied.includes(l)) row.r += 1;
+            if (booked.includes(l)) row.b += 1;
+            bySource.set(l.source, row);
+        });
+        const srcRows = Array.from(bySource.entries()).sort((a, b) => b[1].n - a[1].n);
+        $('source-table').innerHTML = srcRows.length
+            ? `<thead><tr><th>Source</th><th class="n">Leads</th><th class="n">Reply rate</th><th class="n">Booked</th></tr></thead><tbody>${srcRows.map(([src, r]) => `<tr><td>${escapeHtml(src)}</td><td class="n">${r.n}</td><td class="n">${r.c ? `${Math.round((r.r / r.c) * 100)}%` : '–'}</td><td class="n">${r.b}</td></tr>`).join('')}</tbody>`
+            : '<tbody><tr><td>No leads yet.</td></tr></tbody>';
+        $('team-table').innerHTML = state.team.length
+            ? `<thead><tr><th>Person</th><th class="n">Leads</th><th class="n">Contacted</th><th class="n">Won</th></tr></thead><tbody>${state.team.map((m) => `<tr><td>${escapeHtml(m.name)}</td><td class="n">${Number(m.assigned_count) || 0}</td><td class="n">${Number(m.contacted_count) || 0}</td><td class="n">${Number(m.won_count) || 0}</td></tr>`).join('')}</tbody>`
+            : '<tbody><tr><td>Add your team in Settings.</td></tr></tbody>';
+        // Restart the chart's draw-in each time Stats opens.
+        const path = qs('#chart .line');
+        if (path) { path.style.animation = 'none'; void path.getBoundingClientRect(); path.style.animation = ''; }
+        requestAnimationFrame(() => paint($('stats-kpis').parentElement));
+    }
+
+    // ---------- Settings and Plans ----------
+    function renderTeam() {
+        renderKeyState();
+        $('team-list').innerHTML = state.team.length
+            ? state.team.map((m) => `<div class="setrow"><span>${escapeHtml(m.name)}<small>${escapeHtml(m.role)}</small></span><span class="pill">${Number(m.assigned_count) || 0} leads</span></div>`).join('')
+            : '<p class="hint">No one added yet.</p>';
+    }
+
+    function renderPlans() {
+        const total = state.leads.length;
+        $('plans-usage').textContent = `Free pilot: ${total} of 250 leads used this cycle.`;
+        $('plans-bar').dataset.w = String(Math.min(1, total / 250));
+        requestAnimationFrame(() => paint(qs('[data-screen="plans"]')));
+    }
+
+    // ---------- loading ----------
+    async function loadLeads(silent = false) {
+        try {
+            const pageSize = 500;
+            const rows = [];
+            const seen = new Set();
+            for (let page = 0; page < 10; page++) {
+                const resp = await apiFetch(`${API_BASE}/leads/?limit=${pageSize}&offset=${page * pageSize}`, { signal: AbortSignal.timeout(10000) });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const batch = await resp.json();
+                if (!Array.isArray(batch)) throw new Error('not a list');
+                for (const row of batch) {
+                    if (row && typeof row === 'object' && row.id !== undefined && !seen.has(String(row.id))) {
+                        seen.add(String(row.id));
+                        rows.push(row);
+                    }
+                }
+                if (batch.length < pageSize) break;
+            }
+            const prev = new Map(state.leads.map((l) => [l.id, l]));
+            state.leads = rows.map((row) => mapBackendLead(row, prev.get(String(row.id)) || null));
+            state.loaded = true;
+            state.loadFailed = false;
+            $('health-dot').className = 'ok';
+            $('health-text').textContent = 'Connected';
+        } catch {
+            state.loaded = true;
+            state.loadFailed = !state.leads.length;
+            $('health-dot').className = 'bad';
+            $('health-text').textContent = 'Can\'t reach the server';
+        }
+        if (!silent) renderRoute();
+        renderCounts();
+    }
+
+    async function loadList(path, key, after) {
+        try {
+            const resp = await apiFetch(`${API_BASE}${path}`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const rows = await resp.json();
+            if (Array.isArray(rows)) state[key] = rows.filter((r) => r && typeof r === 'object');
+            if (after) after();
+        } catch {
+            // keep what is on screen
+        }
+    }
+    const loadDue = () => loadList('/outreach/due?limit=100', 'due', () => { renderCounts(); if (state.route === 'outreach') renderOutreach(); });
+    const loadTeam = () => loadList('/team', 'team', () => { if (state.route === 'settings') renderTeam(); if (state.route === 'stats') renderStats(); });
+    const loadSuppressions = () => loadList('/outreach/suppressions?limit=200', 'suppressions', renderSuppressions);
+
+    async function exportCsv() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/export`, { signal: AbortSignal.timeout(15000) });
+            if (!resp.ok) { showToast(`Couldn't export (${resp.status})`); return; }
             const blob = await resp.blob();
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'signal-leads.csv';
+            a.download = 'leadsense-leads.csv';
             document.body.appendChild(a);
             a.click();
             a.remove();
-            URL.revokeObjectURL(url);
-            showToast('Exported CSV from server.');
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast('Exported leads as CSV');
         } catch {
-            showToast('Could not reach FastAPI server to export CSV.');
+            showToast('Couldn\'t reach the server.');
         }
     }
 
-    $('export-csv-btn')?.addEventListener('click', exportLeadsCsv);
-    $('export-report-btn')?.addEventListener('click', exportLeadsCsv);
-
-    $('back-to-queue-btn')?.addEventListener('click', () => navigate('queue'));
-    $('pitch-tab-email')?.addEventListener('click', () => { state.pitchMode = 'email'; renderDossier(); });
-    $('pitch-tab-dm')?.addEventListener('click', () => { state.pitchMode = 'dm'; renderDossier(); });
-    function parsePitchBox(lead, rawText) {
-        if (state.pitchMode === 'email') {
-            const match = rawText.match(/^Subject:\s*(.+?)\r?\n\r?\n([\s\S]*)$/i);
-            if (match) {
-                lead.emailSubject = match[1].trim() || lead.emailSubject;
-                lead.emailPitch = match[2];
-                return lead.emailPitch;
-            }
-            lead.emailPitch = rawText;
-            return rawText;
-        }
-        lead.dmPitch = rawText;
-        return rawText;
+    // ---------- menus grow from the button that opened them ----------
+    function closeMenus() {
+        qsa('.menu.open').forEach((m) => m.classList.remove('open'));
+        qsa('[data-menu][aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    }
+    function openMenu(btn) {
+        const box = qs(`[data-menu-box="${btn.dataset.menu}"]`);
+        const wasOpen = box.classList.contains('open') && btn.getAttribute('aria-expanded') === 'true';
+        closeMenus();
+        if (wasOpen) return;
+        if (btn.dataset.lead) state.menuLeadId = btn.dataset.lead;
+        const r = btn.getBoundingClientRect();
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const below = r.top < vh / 2;
+        const left = r.left < vw / 2;
+        box.style.left = left ? `${Math.max(8, r.left)}px` : 'auto';
+        box.style.right = left ? 'auto' : `${Math.max(8, vw - r.right)}px`;
+        box.style.top = below ? `${r.bottom + 6}px` : 'auto';
+        box.style.bottom = below ? 'auto' : `${vh - r.top + 6}px`;
+        box.style.setProperty('--origin', `${below ? 'top' : 'bottom'} ${left ? 'left' : 'right'}`);
+        box.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+        qs('button', box).focus({ preventScroll: true });
     }
 
-    $('dossier-pitch-box')?.addEventListener('input', (e) => {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        const rawText = e.target.value;
-        const bodyText = parsePitchBox(lead, rawText);
-        lead.aiPitch = bodyText;
-        const words = rawText.trim().split(/\s+/).filter(Boolean).length;
-        $('dossier-pitch-meta').textContent = `${words} words · Plain text · No tracking pixels`;
-        const to = lead.contactEmail ? encodeURIComponent(lead.contactEmail) : '';
-        $('open-gmail-btn').href = safeUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(lead.emailSubject)}&body=${encodeURIComponent(lead.emailPitch)}`);
-    });
+    // ---------- quick navigation: opens instantly, because it is used constantly ----------
+    let cmdItems = [];
+    let cmdIndex = 0;
+    function cmdOpen() {
+        closeMenus();
+        $('cmd').hidden = false;
+        $('cmd-input').value = '';
+        cmdFill('');
+        $('cmd-input').focus();
+    }
+    const cmdClose = () => { $('cmd').hidden = true; };
+    function cmdFill(q) {
+        const query = q.trim().toLowerCase();
+        const screens = [['Leads', 'leads'], ['Archive', 'archive'], ['Outreach', 'outreach'], ['Sources', 'sources'], ['Stats', 'stats'], ['Settings', 'settings'], ['Plans', 'plans']]
+            .map(([label, to]) => ({ label, sub: 'Screen', to }));
+        const leads = state.leads.filter((l) => !query || l.company.toLowerCase().includes(query))
+            .sort((a, b) => b.score - a.score).slice(0, 6)
+            .map((l) => ({ label: l.company, sub: `Lead, score ${l.score}`, to: `lead:${l.id}` }));
+        cmdItems = [...screens.filter((s) => !query || s.label.toLowerCase().includes(query)), ...leads].slice(0, 10);
+        cmdIndex = 0;
+        renderCmd();
+    }
+    function renderCmd() {
+        $('cmd-list').innerHTML = cmdItems.map((it, i) => `<li><button type="button" data-cmd-i="${i}" aria-selected="${i === cmdIndex}">${escapeHtml(it.label)}<small>${escapeHtml(it.sub)}</small></button></li>`).join('')
+            || '<li class="empty">Nothing found</li>';
+    }
+    function cmdGo(i) {
+        const it = cmdItems[i];
+        cmdClose();
+        if (!it) return;
+        if (it.to.startsWith('lead:')) go('dossier', it.to.slice(5));
+        else if (it.to === 'archive') { state.leadTab = 'archive'; syncLeadTabs(); go('leads'); }
+        else go(it.to);
+    }
 
-    $('dossier-pitch-box')?.addEventListener('change', async (e) => {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        const bodyText = parsePitchBox(lead, e.target.value).trim();
-        lead.aiPitch = bodyText;
-        if (!bodyText) return;
-        try {
-            await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ outreach_pitch: bodyText.slice(0, 2000) }),
-                signal: AbortSignal.timeout(5000),
-            });
-        } catch {
-            // Keep local edits even if server save fails
-        }
-    });
-    $('copy-dm-btn')?.addEventListener('click', async () => {
-        try {
-            await navigator.clipboard.writeText($('dossier-pitch-box').value);
-            showToast('Pitch copied to clipboard.');
-        } catch {
-            showToast('Ready to copy from the pitch box.');
-        }
-    });
-    async function runLeadResearch(force = false) {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        const btn = $('dossier-research-btn');
-        const forceBtn = $('dossier-force-research-btn');
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = force ? 'Re-running audit...' : 'Researching...';
-        }
-        if (forceBtn) forceBtn.disabled = true;
+    function syncLeadTabs() {
+        const seg = $('lead-tabs');
+        qsa('button', seg).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === state.leadTab)));
+        placeInd(seg);
+    }
 
-        try {
-            const suffix = force ? '?force=true' : '';
-            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/research${suffix}`, {
-                method: 'POST',
-                signal: AbortSignal.timeout(65000),
-            });
-            if (!resp.ok) {
-                const err = await resp.json().catch(() => ({}));
-                showToast(err.detail || `Research failed (${resp.status}).`);
+    // ---------- events ----------
+    document.addEventListener('click', async (e) => {
+        const t = e.target;
+        if (!(t instanceof Element)) return;
+
+        const menuBtn = t.closest('[data-menu]');
+        if (menuBtn) { openMenu(menuBtn); return; }
+        if (!t.closest('.menu')) closeMenus();
+
+        if (t.closest('[data-cmd-open]')) { cmdOpen(); return; }
+        if (t === $('cmd')) { cmdClose(); return; }
+        const cmdBtn = t.closest('[data-cmd-i]');
+        if (cmdBtn) { cmdGo(Number(cmdBtn.dataset.cmdI)); return; }
+
+        const goBtn = t.closest('[data-go]');
+        if (goBtn) { closeMenus(); go(goBtn.dataset.go); return; }
+        if (t.closest('[data-key]')) { closeMenus(); askForKey(); return; }
+
+        const open = t.closest('[data-open]');
+        if (open) {
+            // On a phone, a lead opens as a sheet; on a wide screen as a side panel. Archived leads go straight to their page.
+            const l = leadById(open.dataset.open);
+            if (l && l.archived) go('dossier', l.id);
+            else openPeek(open.dataset.open, open);
+            return;
+        }
+        const dossierBtn = t.closest('[data-dossier]');
+        if (dossierBtn) { closePeek(false); go('dossier', dossierBtn.dataset.dossier); return; }
+        if (t.closest('[data-close]') || t === $('scrim')) { closePeek(); return; }
+
+        const copyPitch = t.closest('[data-copy-pitch]');
+        if (copyPitch) {
+            const l = leadById(copyPitch.dataset.copyPitch);
+            try { await navigator.clipboard.writeText(l ? `${l.emailSubject}\n\n${l.emailPitch}` : ''); showToast('Pitch copied'); } catch { showToast('Couldn\'t copy. Open the dossier to select it.'); }
+            return;
+        }
+
+        if (t.closest('[data-run]')) { findLeads(); return; }
+        if (t.closest('[data-export]') || t === $('export-btn')) { exportCsv(); return; }
+
+        const bestStep = t.closest('[data-best-step]');
+        if (bestStep) { bestGo(bestIndex() + Number(bestStep.dataset.bestStep)); return; }
+        const bestDot = t.closest('[data-best-go]');
+        if (bestDot) { bestGo(Number(bestDot.dataset.bestGo)); return; }
+
+        const tabJump = t.closest('[data-tabjump]');
+        if (tabJump) { state.leadTab = tabJump.dataset.tabjump; state.shown = 20; syncLeadTabs(); renderLeads(); return; }
+        if (t === $('more-btn')) { state.shown += 20; renderLeads(); return; }
+
+        const restore = t.closest('[data-restore]');
+        if (restore) { setStatus(restore.dataset.restore, 'new', '{name} is back in Active'); return; }
+
+        // segmented controls
+        const segBtn = t.closest('.seg button');
+        if (segBtn) {
+            const seg = segBtn.parentElement;
+            if (seg.id === 'lead-tabs') { state.leadTab = segBtn.dataset.tab; state.shown = 20; syncLeadTabs(); renderLeads(); return; }
+            if (seg.id === 'kind-filter') { state.kind = segBtn.dataset.kind; state.shown = 20; pressSeg(seg, segBtn); renderLeads(); return; }
+            if (seg.id === 'outreach-tabs') { state.outreachTab = segBtn.dataset.otab; renderOutreach(); return; }
+            if (seg.id === 'pitch-seg') { state.pitchMode = segBtn.dataset.pitch; renderDossier(); return; }
+            if (seg.id === 'mode-seg') {
+                const preset = AGENCY_MODE_PRESETS[segBtn.dataset.mode];
+                setMode(segBtn.dataset.mode);
+                fillRadarForm(preset);
+                showToast(`${preset.label} settings loaded. Save to keep them.`);
                 return;
             }
-            const data = await resp.json();
-            const idx = state.leads.findIndex((l) => l.id === String(data.lead.id));
-            const mapped = mapBackendLead(data.lead, idx !== -1 ? state.leads[idx] : lead);
-            mapped.companySummary = data.company_summary || mapped.companySummary;
-            mapped.detectedGaps = Array.isArray(data.detected_gaps) ? data.detected_gaps : mapped.detectedGaps;
-            if (Array.isArray(data.contact_emails)) mapped.contactEmails = data.contact_emails;
-            if (Array.isArray(data.socials)) mapped.socials = data.socials;
-            if (Array.isArray(data.people)) mapped.people = data.people;
-            if (data.founder_name) mapped.founderName = data.founder_name;
-            if (data.founder_role) mapped.founderRole = data.founder_role;
-            mapped.pagesChecked = Array.isArray(data.pages_checked) ? data.pages_checked : mapped.pagesChecked;
-            mapped.dossierLoaded = true;
-            mapped.dossierCached = Boolean(data.cached);
-            if (data.outreach_pitch) {
-                mapped.aiPitch = data.outreach_pitch;
-                mapped.emailPitch = data.outreach_pitch;
-                mapped.dmPitch = data.outreach_pitch;
-            }
-            if (idx !== -1) state.leads[idx] = mapped;
-            updateGlobalCounts();
-            renderDossier();
-            if (data.cached) {
-                showToast('Loaded cached research dossier.');
-            } else {
-                showToast(mapped.contactEmail ? `Found ${mapped.contactEmail} (${data.mx_label})` : `Audit complete · ${data.mx_label}`);
-            }
-        } catch (err) {
-            console.error('runLeadResearch error:', err);
-            if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-                showToast('Research timed out waiting for the site or AI audit. Try again.');
-            } else {
-                showToast('Could not reach FastAPI server for research.');
-            }
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = '🔍 Research lead';
-            }
-            if (forceBtn) forceBtn.disabled = false;
-        }
-    }
-
-    $('dossier-research-btn')?.addEventListener('click', () => runLeadResearch(false));
-    $('dossier-force-research-btn')?.addEventListener('click', () => runLeadResearch(true));
-
-    async function regeneratePitch() {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        const btn = $('regenerate-pitch-btn');
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = '↻ Regenerating...';
-        }
-        try {
-            const previousPitch = ($('dossier-pitch-box')?.value || lead.aiPitch || '').trim();
-            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/regenerate-pitch`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ previous_pitch: previousPitch || null }),
-                signal: AbortSignal.timeout(45000),
-            });
-            if (!resp.ok) {
-                const err = await resp.json().catch(() => ({}));
-                showToast(err.detail || `Pitch regeneration failed (${resp.status}).`);
-                return;
-            }
-            const data = await resp.json();
-            const idx = state.leads.findIndex((l) => l.id === String(data.lead.id));
-            const mapped = mapBackendLead(data.lead, idx !== -1 ? state.leads[idx] : lead);
-            if (data.outreach_pitch) {
-                mapped.aiPitch = data.outreach_pitch;
-                mapped.emailPitch = data.outreach_pitch;
-                mapped.dmPitch = data.outreach_pitch;
-            }
-            if (idx !== -1) state.leads[idx] = mapped;
-            renderDossier();
-            showToast('Fresh pitch generated.');
-        } catch (err) {
-            console.error('regeneratePitch error:', err);
-            if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-                showToast('Pitch regeneration timed out. Try again.');
-            } else {
-                showToast('Could not reach FastAPI server to regenerate pitch.');
-            }
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = '↻ Regenerate';
-            }
-        }
-    }
-
-    $('regenerate-pitch-btn')?.addEventListener('click', regeneratePitch);
-
-    $('send-email-btn')?.addEventListener('click', async () => {
-        if ($('send-email-btn')?.disabled) return;
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        if (!lead.contactEmail) {
-            showToast('No contact email yet. Run Research or add an email first.');
+            pressSeg(seg, segBtn);
             return;
         }
-        if (!lead.mxVerified) {
-            showToast('Recipient domain MX is not verified yet. Run Research first.');
-            return;
-        }
-        const subject = (lead.emailSubject || (lead.companyName ? `quick idea for ${lead.companyName}` : 'quick idea')).slice(0, 255);
-        const body = (lead.emailPitch || lead.aiPitch || '').trim().slice(0, 2000);
-        if (!body) {
-            showToast('Write or generate an email pitch first.');
-            return;
-        }
-        const provider = $('send-provider-select')?.value || 'auto';
-        const viaLabel = provider === 'smtp' ? 'Personal (Gmail)' : (provider === 'resend' ? 'Business (Resend)' : 'Auto');
-        if (!window.confirm(`Send email to ${lead.contactEmail} via ${viaLabel}?\n\nSubject: ${subject}`)) return;
+        const sw = t.closest('.sw');
+        if (sw) { sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true')); return; }
+        if (t.closest('#save-radar')) { saveRadarConfig(); return; }
 
-        const btn = $('send-email-btn');
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = 'Sending...';
+        // dossier actions
+        const research = t.closest('[data-research]');
+        if (research) { runResearch(research.dataset.research === 'force'); return; }
+        if (t.closest('[data-book]')) {
+            const l = leadById(state.currentLeadId);
+            if (l) setStatus(l.id, l.statusKey === 'booked' ? 'replied' : 'booked', l.statusKey === 'booked' ? '{name} is no longer booked' : 'Booked a call with {name}');
+            return;
         }
-        try {
-            let draft = state.dueOutreach.find((o) => Number(o.lead_id) === Number(lead.id) && o.channel === 'email' && o.status === 'draft');
-            if (!draft) {
-                const createResp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(lead.id)}/outreach`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ step_number: 1, channel: 'email', subject, body }),
-                    signal: AbortSignal.timeout(5000),
+        if (t.closest('[data-skip]')) {
+            const l = leadById(state.currentLeadId);
+            if (l && await setStatus(l.id, 'archived', '{name} moved to Archive')) go('leads');
+            return;
+        }
+        const pick = t.closest('[data-pick-email]');
+        if (pick) {
+            const l = leadById(state.currentLeadId);
+            if (!l || pick.dataset.pickEmail === l.contactEmail) return;
+            const saved = await saveLead(l.id, { contact_email: pick.dataset.pickEmail });
+            if (saved) { showToast(`Will send to ${saved.contactEmail}`); renderDossier(); }
+            return;
+        }
+        if (t.closest('[data-copy]')) {
+            const l = leadById(state.currentLeadId);
+            const text = state.pitchMode === 'email' && l ? `${l.emailSubject}\n\n${$('pitch-body').value}` : $('pitch-body')?.value || '';
+            try { await navigator.clipboard.writeText(text); showToast('Copied'); } catch { showToast('Couldn\'t copy. Select the text instead.'); }
+            return;
+        }
+        const regen = t.closest('[data-regenerate]');
+        if (regen) { regeneratePitch(regen); return; }
+        const send = t.closest('[data-send]');
+        if (send) { sendFromDossier(send); return; }
+
+        // outreach actions
+        const queue = t.closest('[data-queue]');
+        if (queue) {
+            const l = leadById(queue.dataset.queue);
+            if (!l) return;
+            busy(queue, true, 'Queuing…');
+            try {
+                const resp = await postJson(`/leads/${encodeURIComponent(l.id)}/outreach`, {
+                    step_number: 1, channel: 'email', subject: l.emailSubject.slice(0, 255), body: (l.aiPitch || l.emailPitch).slice(0, 2000),
                 });
-                if (!createResp.ok) {
-                    const err = await createResp.json().catch(() => ({}));
-                    showToast(err.detail || `Could not queue email (${createResp.status}).`);
-                    return;
-                }
-                draft = await createResp.json();
+                if (!resp.ok) { showToast(await readError(resp, `Couldn't queue (${resp.status})`)); return; }
+                showToast(`First email for ${l.company} is in Due`);
+                await loadDue();
+            } catch {
+                showToast('Couldn\'t reach the server.');
+            } finally {
+                busy(queue, false, 'Queue first email');
             }
-            const sendResp = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(draft.id)}/send`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ provider }),
-                signal: AbortSignal.timeout(20000),
-            });
-            if (!sendResp.ok) {
-                const err = await sendResp.json().catch(() => ({}));
-                showToast(err.detail || `Could not send email (${sendResp.status}).`);
-                return;
+            return;
+        }
+        const sendDue = t.closest('[data-send-due]');
+        if (sendDue) {
+            const item = state.due.find((o) => String(o.id) === sendDue.dataset.sendDue);
+            const l = item ? leadById(item.lead_id) : null;
+            const to = item?.recipient_email || l?.contactEmail;
+            if (!to) { showToast('No email for this lead yet.'); return; }
+            const answer = await confirmAction({ title: `Send to ${to}?`, body: `Subject: ${item.subject}`, ok: 'Send', provider: true });
+            if (!answer) return;
+            busy(sendDue, true, 'Sending…');
+            try {
+                const resp = await postJson(`/outreach/${encodeURIComponent(item.id)}/send`, { provider: answer.provider }, 20000);
+                if (!resp.ok) { showToast(await readError(resp, `Couldn't send (${resp.status})`)); return; }
+                showToast(`Sent to ${to}`);
+                await Promise.all([loadDue(), loadLeads(true)]);
+                renderOutreach();
+            } catch {
+                showToast('Couldn\'t reach the server.');
+            } finally {
+                busy(sendDue, false, 'Send');
             }
-            showToast(`Email sent to ${lead.contactEmail}.`);
-            await Promise.all([loadDueOutreach(), loadBackendLeads()]);
-            renderDossier();
+            return;
+        }
+        const markSent = t.closest('[data-mark-sent]');
+        if (markSent) {
+            try {
+                const resp = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(markSent.dataset.markSent)}`, {
+                    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'sent' }), signal: AbortSignal.timeout(6000),
+                });
+                if (!resp.ok) { showToast(await readError(resp, `Couldn't update (${resp.status})`)); return; }
+                showToast('Marked as sent');
+                await Promise.all([loadDue(), loadLeads(true)]);
+                renderOutreach();
+            } catch {
+                showToast('Couldn\'t reach the server.');
+            }
+            return;
+        }
+        const reply = t.closest('[data-reply]');
+        if (reply) { logReply(reply.dataset.reply); return; }
+        const unsuppress = t.closest('[data-unsuppress]');
+        if (unsuppress) {
+            const entry = state.suppressions.find((s) => String(s.id) === unsuppress.dataset.unsuppress);
+            if (!entry) return;
+            const ok = await confirmAction({ title: `Allow ${entry.email} again?`, body: 'Future emails to this address will be sent.', ok: 'Allow' });
+            if (!ok) return;
+            try {
+                const resp = await apiFetch(`${API_BASE}/outreach/suppressions/${encodeURIComponent(entry.id)}`, { method: 'DELETE', signal: AbortSignal.timeout(6000) });
+                if (!resp.ok) { showToast(await readError(resp, `Couldn't remove (${resp.status})`)); return; }
+                showToast(`${entry.email} can be emailed again`);
+                loadSuppressions();
+            } catch {
+                showToast('Couldn\'t reach the server.');
+            }
+            return;
+        }
+        const plan = t.closest('[data-plan]');
+        if (plan) showToast('Billing isn\'t connected yet. Write to us to change plans.');
+    });
+
+    $('suppress-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = $('suppress-email').value.trim();
+        if (!email) return;
+        try {
+            const resp = await postJson('/outreach/suppressions', { email, reason: 'manual', source: 'dashboard' });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't block (${resp.status})`)); return; }
+            $('suppress-email').value = '';
+            showToast(`${email} won't be emailed`);
+            loadSuppressions();
         } catch {
-            showToast('Could not reach FastAPI server.');
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = 'Send Email';
-            }
+            showToast('Couldn\'t reach the server.');
         }
     });
 
-    $('dossier-booked-btn')?.addEventListener('click', async () => {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        const nextStatus = lead.status === 'Booked' ? 'new' : 'booked';
-        const updated = await updateLeadStatus(lead.id, nextStatus);
-        if (!updated) return;
-        updateGlobalCounts();
-        renderDossier();
-        showToast(nextStatus === 'booked' ? `${updated.company} marked as Booked.` : `${updated.company} unmarked as Booked.`);
+    $('team-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = $('team-name').value.trim();
+        if (!name) return;
+        const role = $('team-role').value.trim() || 'Account lead';
+        try {
+            const resp = await postJson('/team', { name, role, initials: initials(name).slice(0, 4) });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't add (${resp.status})`)); return; }
+            $('team-name').value = '';
+            $('team-role').value = '';
+            showToast(`${name} added`);
+            loadTeam();
+        } catch {
+            showToast('Couldn\'t reach the server.');
+        }
     });
 
-    $('dossier-skip-btn')?.addEventListener('click', async () => {
-        const lead = state.leads.find((l) => l.id === state.currentLeadId);
-        if (!lead) return;
-        const updated = await updateLeadStatus(lead.id, 'archived');
-        if (!updated) return;
-        updateGlobalCounts();
-        showToast(`${updated.company} moved to Archive.`);
-        navigate('queue', { tab: 'active' });
+    let searchTimer = 0;
+    $('search').addEventListener('input', (e) => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { state.search = e.target.value; state.shown = 20; renderLeads(); }, 120);
+    });
+    $('sort').addEventListener('change', (e) => { state.sort = e.target.value; renderLeads(); });
+    WEIGHTS.forEach((w) => $(`weight-${w}`).addEventListener('input', (e) => { $(`weight-${w}-val`).textContent = `${e.target.value}%`; }));
+
+    // The composer keeps edits locally as you type and saves the message when you leave the box.
+    document.addEventListener('input', (e) => {
+        const l = leadById(state.currentLeadId);
+        if (!l) return;
+        if (e.target.id === 'pitch-subject') { l.emailSubject = e.target.value; updateComposerMeta(l); }
+        if (e.target.id === 'pitch-body') {
+            if (state.pitchMode === 'email') l.emailPitch = e.target.value; else l.dmPitch = e.target.value;
+            updateComposerMeta(l);
+        }
+        if (e.target.id === 'cmd-input') cmdFill(e.target.value);
+    });
+    document.addEventListener('change', (e) => {
+        if (e.target.id !== 'pitch-body') return;
+        const l = leadById(state.currentLeadId);
+        const text = e.target.value.trim();
+        if (!l || !text) return;
+        l.aiPitch = text;
+        saveLead(l.id, { outreach_pitch: text.slice(0, 2000) });
     });
 
-    $('open-cmd-k')?.addEventListener('click', openCommandPalette);
-    updateApiKeyButton();
-    $('api-key-btn')?.addEventListener('click', promptForApiKey);
-    $('cmd-modal-backdrop')?.addEventListener('click', (e) => {
-        if (e.target === $('cmd-modal-backdrop')) closeCommandPalette();
-    });
-    $('cmd-search-input')?.addEventListener('input', (e) => renderCmdResults(e.target.value));
     document.addEventListener('keydown', (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
             e.preventDefault();
-            openCommandPalette();
-        } else if (e.key === 'Escape') {
-            closeCommandPalette();
+            if ($('cmd').hidden) cmdOpen(); else cmdClose();
+            return;
+        }
+        if (!$('cmd').hidden) {
+            if (e.key === 'Escape') { cmdClose(); return; }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                cmdIndex = (cmdIndex + (e.key === 'ArrowDown' ? 1 : -1) + cmdItems.length) % Math.max(1, cmdItems.length);
+                renderCmd();
+                return;
+            }
+            if (e.key === 'Enter') { e.preventDefault(); cmdGo(cmdIndex); return; }
+        }
+        if (e.key === 'Escape') {
+            if (qs('.menu.open')) closeMenus();
+            else if ($('peek').classList.contains('open')) closePeek();
         }
     });
 
-    navigate('radar');
+    window.addEventListener('hashchange', show);
+    window.addEventListener('resize', () => { closeMenus(); });
+
+    // ---------- start ----------
+    renderKeyState();
+    show();
+    loadLeads();
     loadRadarConfig();
-    loadBackendLeads();
-    loadRecentRuns();
-    loadDueOutreach();
-    loadTeamMembers();
+    loadRuns();
+    loadDue();
+    loadTeam();
+    loadSuppressions();
 })();

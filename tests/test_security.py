@@ -2376,7 +2376,10 @@ def test_dashboard_files_need_their_folder_and_follow_no_link_out_of_it(tmp_path
 # backup copy, an `.env`. So a new file goes onto this list on purpose, or not into the folder at all. The folder is
 # read from the disk, not from Git, which is told to overlook just such files. The test guards at test time only: a
 # file dropped into a running deployment is not seen by it.
-PUBLISHED = ["app.js", "index.html", "styles.css", "tailwind.css"]
+PUBLISHED = [
+    "app.js", "fonts", "fonts/BricolageGrotesque.ttf", "fonts/InstrumentSans.ttf", "fonts/OFL-Bricolage.txt",
+    "fonts/OFL-Instrument.txt", "index.html", "styles.css",
+]
 
 
 def entries(folder):
