@@ -20,7 +20,7 @@ from app.core.filters import (
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, RadarConfig
 from app.services.llm import generate_structured_json
-from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirects, strip_html
+from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirects, public_session, strip_html
 
 _last_web_search_at: float = 0.0
 WEB_SEARCH_COOLDOWN_SECONDS = 8.0
@@ -418,7 +418,7 @@ async def research_lead_website(
 
     excluded_domains = build_excluded_domains(getattr(radar_config, "excluded_domains", None))
 
-    async with aiohttp.ClientSession(
+    async with public_session(
         timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
         headers=headers,
     ) as session:
@@ -518,8 +518,11 @@ async def research_lead_website(
             mx_verified = await check_domain_mx(session, mx_domain) if mx_domain else False
 
     fallback_gaps: list[str] = []
+    # True or False only when the homepage was read; None means it was not checked, which is not a gap.
+    hero_video: bool | None = None
     if homepage_html:
-        if not VIDEO_RE.search(homepage_html):
+        hero_video = bool(VIDEO_RE.search(homepage_html))
+        if not hero_video:
             fallback_gaps.append("No hero product video detected")
         if "/changelog" not in homepage_html.lower():
             fallback_gaps.append("No public changelog link on homepage")
@@ -597,6 +600,7 @@ async def research_lead_website(
         "detected_gaps": merged_gaps,
         "outreach_pitch": audit.outreach_pitch if audit else fallback_pitch,
         "pages_checked": pages_checked,
+        "hero_video": hero_video,
         "cached": False,
     }
 

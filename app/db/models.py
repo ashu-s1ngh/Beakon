@@ -75,6 +75,11 @@ class Lead(Base):
     icp_fit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     triaged_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # When the signal itself was posted, as its source states it; None when the source does not say.
+    # `created_at` is when LeadSense stored it, which says nothing about how fresh the signal is.
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # The full 0-100 score; `comfort_score` (1-5) and `confidence_tier` are derived from it.
+    radar_score: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime | None] = mapped_column(
         UTCDateTime(),

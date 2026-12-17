@@ -13,12 +13,28 @@ from app.core.filters import build_excluded_domains
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, RadarConfig
 from app.services.llm import generate_structured_json
-from app.services.radar import calculate_radar_score
+from app.services.radar import blend_with_ai, calculate_radar_score, set_lead_score
 from app.services.scorer import ProgressionEngine
 
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
 _last_triage_at: float = 0.0
 TRIAGE_COOLDOWN_SECONDS = 5.0
+
+
+def domain_is_grounded(host: str, lead: Lead) -> bool:
+    """Whether `host` is named in the lead's own words: its title, its text or its URL.
+
+    The model reads untrusted post text, so its `domain_hint` can be steered by whoever wrote the post, and the
+    lead's website is what Research later fetches. A hint is only taken when it repeats a domain the lead itself
+    names; the model may pick among the post's domains but cannot bring in one of its own. A leading `www.` is
+    ignored on both sides, and the match must be the whole domain: `acme.ai` is not found in `notacme.ai` or
+    `acme.ai.evil.com`."""
+    clean = (host or "").strip().lower().rstrip(".").removeprefix("www.")
+    if not clean or "." not in clean:
+        return False
+    text = " ".join([lead.title or "", lead.raw_context or "", lead.url or ""]).lower()
+    pattern = rf"(?<![a-z0-9.-])(?:www\.)?{re.escape(clean)}(?![a-z0-9-]|\.[a-z0-9])"
+    return re.search(pattern, text) is not None
 
 
 class TriageItem(BaseModel):
@@ -168,29 +184,27 @@ async def auto_triage_new_leads(
                 and len(candidate_url) <= 512
                 and cand_host not in excluded_hosts
                 and is_public_https_url(candidate_url)
+                and domain_is_grounded(cand_host, lead)
             ):
-                lead.website_url = candidate_url
+                lead.website_url = f"https://{cand_host}"
 
         if radar_config is not None:
             base_100, rationale = calculate_radar_score(lead, radar_config, engine, now=now)
         else:
-            base_100 = lead.comfort_score * 20
+            base_100 = lead.radar_score if lead.radar_score is not None else lead.comfort_score * 20
             rationale = list(lead.score_rationale or [])
 
         evidence_note = f" - {item.evidence.strip()[:70]}" if item.evidence.strip() else ""
+        final_100 = blend_with_ai(
+            base_100, buyer=item.is_buyer_signal, ai_score=item.ai_score, icp_fit=item.icp_fit
+        )
         if not item.is_buyer_signal:
-            final_100 = min(25, max(5, int(base_100 * 0.35)))
             ai_note = f"AI triage: low buyer intent{evidence_note}"
         else:
-            blended = round(0.65 * item.ai_score + 0.35 * base_100)
-            final_100 = max(0, min(100, blended + (item.icp_fit - 5) * 2))
             label = f" ({lead.company_name})" if lead.company_name else ""
             ai_note = f"AI fit: {item.icp_fit}/10{label}{evidence_note}"
 
-        rationale = [r for r in rationale if not r.startswith("Radar score:") and not r.startswith("AI fit:") and not r.startswith("AI triage:")]
-        lead.comfort_score = max(1, min(5, round(final_100 / 20)))
-        lead.confidence_tier = "high_fit" if final_100 >= 75 else ("medium_fit" if final_100 >= 45 else "low_fit")
-        lead.score_rationale = [f"Radar score: {final_100}/100", ai_note[:120], *rationale][:8]
+        set_lead_score(lead, final_100, rationale, ai_note)
         updated += 1
 
     if updated or attempts_bumped:

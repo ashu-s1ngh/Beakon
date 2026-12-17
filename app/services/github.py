@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 import json
 import logging
 import re
@@ -82,7 +83,20 @@ def lead_from(item: dict, keyword: str) -> LeadCreate:
         source="GitHub",
         author="Unknown" if login is None else clip(login),
         tech_stack=[keyword],
+        published_at=created_at(item),
     )
+
+
+def created_at(item: dict) -> datetime | None:
+    """When the issue was opened, from GitHub's ISO 8601 `created_at`; None when missing or unreadable.
+    Parsed here rather than with the providers' helper: `app.services.providers` imports this module."""
+    raw = item.get("created_at")
+    if not isinstance(raw, str) or len(raw) > 64:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 async def read_answer(response) -> bytes:
     """The body of an answer of at most `MAX_ANSWER_BYTES`; a larger one is refused, unread if it says so itself."""

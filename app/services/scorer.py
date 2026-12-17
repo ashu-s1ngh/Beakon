@@ -26,7 +26,28 @@ JOB_SEEKER_PHRASES: tuple[str, ...] = (
     "my portfolio",
 )
 
-FUNDING_TERMS: tuple[str, ...] = ("raised", "seed round", "series a", "series b", "funding")
+FUNDING_TERMS: tuple[str, ...] = (
+    "raised",
+    "seed round",
+    "pre-seed round",
+    "series a",
+    "series b",
+    "series c",
+    "funding",
+    "funding round",
+)
+# Words that mean funding only next to an amount: "raises $4M" is funding, "raises questions" is not.
+FUNDING_WITH_AMOUNT_TERMS: tuple[str, ...] = ("raises", "raising", "seed", "pre-seed", "round", "backed")
+# Currency signs as escapes, since source files stay ASCII: dollar, euro, pound, rupee.
+MONEY_RE = re.compile(r"(?:[$\u20ac\u00a3\u20b9]\s?\d[\d,.]*\s?(?:k|m|mm|b|bn|million|billion|crore|lakh)?\b|\b\d[\d,.]*\s?(?:million|billion|crore)\b)", re.IGNORECASE)
+
+
+def is_funding_signal(title: str) -> bool:
+    """A funding announcement in a title: a plain funding phrase, or a raise/seed word together with an amount."""
+    text = (title or "").lower()
+    if any(_has_boundary_term(term, text) for term in FUNDING_TERMS):
+        return True
+    return bool(MONEY_RE.search(text)) and any(_has_boundary_term(term, text) for term in FUNDING_WITH_AMOUNT_TERMS)
 
 
 def _has_boundary_term(term: str, text: str) -> bool:
@@ -59,9 +80,7 @@ def detect_intent_cues(title: str, source: str, tech_stack: list[str]) -> list[s
 
     if "product_hunt" in tags_lower or "launch" in tags_lower or "show_hn" in tags_lower or "show hn" in title_lower:
         cues.append("Launch signal")
-    if any(_has_boundary_term(term, title_lower) for term in FUNDING_TERMS) or (
-        "vc_funding" in tags_lower and _has_boundary_term("raises", title_lower)
-    ):
+    if is_funding_signal(title_lower) or ("vc_funding" in tags_lower and _has_boundary_term("raises", title_lower)):
         cues.append("Funding signal")
     if any(tag in tags_lower for tag in ("needs_demo", "no_video", "cadence_drop")):
         cues.append("Demo/content gap")

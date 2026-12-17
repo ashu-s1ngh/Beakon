@@ -24,6 +24,7 @@ from app.schemas.lead import (
 )
 from app.services.enrichment import check_domain_mx
 from app.services.mailer import MailerConfigError, MailerSendError, send_outreach_email
+from app.services.providers.base import public_session
 
 router = APIRouter(tags=["Agency"], dependencies=[Depends(require_api_access)])
 
@@ -51,7 +52,7 @@ async def _verify_recipient_mx(domain: str) -> bool:
     if not domain or "." not in domain:
         return False
     timeout = aiohttp.ClientTimeout(total=10)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with public_session(timeout=timeout) as session:
         return await check_domain_mx(session, domain)
 
 

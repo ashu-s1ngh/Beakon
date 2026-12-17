@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import re
 from typing import Iterable
+from urllib.parse import urlparse
 
 from app.db.models import Lead, RadarConfig
 from app.services.scorer import ProgressionEngine, detect_intent_cues, is_job_seeker_signal
@@ -82,16 +83,34 @@ def build_radar_search_keyword(config: RadarConfig | None) -> str:
     return build_radar_search_keywords(config, max_keywords=1)[0]
 
 
-def _recency_subscore(created_at: datetime | None, now: datetime) -> tuple[float, str | None]:
-    if created_at is None:
-        return 0.6, None
-    ts = created_at if created_at.tzinfo is not None else created_at.replace(tzinfo=timezone.utc)
+def icp_text(lead: Lead) -> str:
+    """What the lead itself says, for matching the ICP: its title, its text, the company's name and the host of
+    its website. Left out on purpose: `tech_stack`, which holds the search keyword and each provider's fixed tags
+    (Reddit tags every post `b2b` and `saas`), so it matched the industry for every lead; `url`, whose path carries
+    the subreddit name (`/r/SaaS/`); and `author`, a handle that says nothing about the company."""
+    website_host = (urlparse(lead.website_url).hostname or "") if lead.website_url else ""
+    return " ".join([
+        lead.title or "",
+        lead.raw_context or "",
+        lead.company_name or "",
+        website_host,
+    ]).lower()
+
+
+def _recency_subscore(published_at: datetime | None, now: datetime) -> tuple[float, str | None]:
+    """How fresh the signal is by the date its source gave it. With no date it is unknown: scored below a week-old
+    signal, so a lead cannot look fresh just because its source left the date out."""
+    if published_at is None:
+        return 0.4, None
+    ts = published_at if published_at.tzinfo is not None else published_at.replace(tzinfo=timezone.utc)
     age_hours = max(0.0, (now - ts).total_seconds() / 3600.0)
     if age_hours <= 48:
         return 1.0, "Fresh signal (<=48h)"
     if age_hours <= 168:
         return 0.6, "Recent signal (<=7d)"
-    return 0.2, None
+    if age_hours <= 720:
+        return 0.2, None
+    return 0.05, "Old signal (>30d)"
 
 
 def _contact_subscore(lead: Lead) -> tuple[float, str | None]:
@@ -122,13 +141,7 @@ def calculate_radar_score(
     for term in loc_terms:
         expanded_loc.extend(LOCATION_SYNONYMS.get(term, (term,)))
 
-    haystack = " ".join([
-        lead.title or "",
-        lead.author or "",
-        lead.url or "",
-        lead.raw_context or "",
-        " ".join(lead.tech_stack or []),
-    ]).lower()
+    haystack = icp_text(lead)
 
     reasons: list[str] = []
 
@@ -146,7 +159,8 @@ def calculate_radar_score(
     else:
         gap_score = 0.15
 
-    recency_score, recency_reason = _recency_subscore(lead.created_at, current_time)
+    # The signal's own date. `created_at` is when LeadSense stored it, which made every new lead "fresh".
+    recency_score, recency_reason = _recency_subscore(lead.published_at, current_time)
     if recency_reason:
         reasons.append(recency_reason)
 
@@ -212,6 +226,31 @@ def apply_radar_scoring(
     scoring_engine = engine or ProgressionEngine()
     for lead in leads:
         score_100, rationale = calculate_radar_score(lead, config, scoring_engine, now=now)
-        lead.comfort_score = max(1, min(5, round(score_100 / 20)))
-        lead.confidence_tier = "high_fit" if score_100 >= 75 else ("medium_fit" if score_100 >= 45 else "low_fit")
-        lead.score_rationale = rationale
+        set_lead_score(lead, score_100, rationale)
+
+
+AI_NOTE_PREFIXES = ("AI fit:", "AI triage:")
+
+
+def blend_with_ai(base_100: int, *, buyer: bool | None, ai_score: int | None, icp_fit: int | None) -> int:
+    """The final 0-100 score from the rule-based score and AI triage, the one formula triage and research share.
+    `buyer` False (triage said low buyer intent) caps the score; True with both AI numbers blends them in;
+    None (not triaged) keeps the rule-based score."""
+    if buyer is False:
+        return min(25, max(5, int(base_100 * 0.35)))
+    if buyer and ai_score is not None and icp_fit is not None:
+        blended = round(0.65 * ai_score + 0.35 * base_100)
+        return max(0, min(100, blended + (icp_fit - 5) * 2))
+    return base_100
+
+
+def set_lead_score(lead: Lead, score_100: int, rationale: list[str], ai_note: str | None = None) -> None:
+    """Store a final score: `radar_score` keeps the 0-100 value itself, `comfort_score` (1-5) and
+    `confidence_tier` are derived from it, and the rationale leads with the score and then the AI's note."""
+    score_100 = max(0, min(100, int(score_100)))
+    lead.radar_score = score_100
+    lead.comfort_score = max(1, min(5, round(score_100 / 20)))
+    lead.confidence_tier = "high_fit" if score_100 >= 75 else ("medium_fit" if score_100 >= 45 else "low_fit")
+    notes = [ai_note[:120]] if ai_note else [r for r in rationale if r.startswith(AI_NOTE_PREFIXES)]
+    rest = [r for r in rationale if not r.startswith("Radar score:") and not r.startswith(AI_NOTE_PREFIXES)]
+    lead.score_rationale = [f"Radar score: {score_100}/100", *notes, *rest][:8]

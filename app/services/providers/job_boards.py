@@ -12,8 +12,10 @@ from app.services.providers.base import (
     ProviderError,
     RateLimitError,
     TIMEOUT_SECONDS,
+    public_session,
     clip_text,
     is_public_https_url,
+    parse_source_date,
     read_limited_body,
     fetch_with_safe_redirects,
 )
@@ -39,7 +41,7 @@ class JobBoardProvider:
         leads: list[LeadCreate] = []
         cutoff = datetime.now(timezone.utc) - timedelta(days=MAX_JOB_AGE_DAYS)
         headers = {"Accept": "application/json", "User-Agent": "LeadSense"}
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
+        async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
             for board in boards[:10]:
                 if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", board):
                     continue
@@ -73,16 +75,9 @@ class JobBoardProvider:
                         continue
                     if not (ROLE_PATTERNS.search(job_title) or keyword.lower() in job_title.lower()):
                         continue
-                    updated_raw = job.get("updated_at")
-                    if isinstance(updated_raw, str):
-                        try:
-                            updated_dt = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
-                            if updated_dt.tzinfo is None:
-                                updated_dt = updated_dt.replace(tzinfo=timezone.utc)
-                            if updated_dt < cutoff:
-                                continue
-                        except ValueError:
-                            pass
+                    updated_dt = parse_source_date(job.get("updated_at")) if isinstance(job.get("updated_at"), str) else None
+                    if updated_dt is not None and updated_dt < cutoff:
+                        continue
                     try:
                         leads.append(
                             LeadCreate(
@@ -91,6 +86,7 @@ class JobBoardProvider:
                                 source="Greenhouse",
                                 author=clip_text(board),
                                 tech_stack=["hiring", "job_posting", keyword],
+                                published_at=updated_dt,
                             )
                         )
                         matched += 1

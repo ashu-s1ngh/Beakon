@@ -1,5 +1,5 @@
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 from typing import Annotated, Literal, Optional
 
@@ -15,6 +15,7 @@ TEXT_MAX_LENGTH = 255
 CONTEXT_MAX_LENGTH = 700
 TAG_MAX_LENGTH = 50
 TAGS_MAX_COUNT = 20
+PUBLISHED_AT_MAX_AHEAD = timedelta(hours=1)
 
 REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 JOINERS = ("\N{ZERO WIDTH JOINER}", "\N{ZERO WIDTH NON-JOINER}")
@@ -67,6 +68,21 @@ class LeadCreate(BaseModel):
     tech_stack: list[Tag] = Field(default=[], max_length=TAGS_MAX_COUNT)
     website_url: Optional[str] = None
     raw_context: Optional[ContextText] = None
+    published_at: Optional[datetime] = None
+
+    @field_validator("published_at")
+    @classmethod
+    def published_at_in_utc_and_not_ahead(cls, value: datetime | None) -> datetime | None:
+        """A source's own date, read as UTC when it names no zone. A date further ahead than clocks can drift is
+        not believed (a feed could stamp its items in the future to stay "fresh" forever) and is kept as unknown."""
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            value = value.replace(tzinfo=timezone.utc)
+        value = value.astimezone(timezone.utc)
+        if value > datetime.now(timezone.utc) + PUBLISHED_AT_MAX_AHEAD:
+            return None
+        return value
 
     @field_validator("author")
     @classmethod
@@ -174,6 +190,8 @@ class LeadResponse(BaseModel):
     enrichment_json: Optional[str] = None
     ai_score: Optional[int] = None
     icp_fit: Optional[int] = None
+    radar_score: Optional[int] = None
+    published_at: Optional[datetime] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
 

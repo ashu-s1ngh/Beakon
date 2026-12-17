@@ -19,6 +19,7 @@ from app.schemas.lead import (
     ManualLeadCreate,
     RadarConfigResponse,
     RadarConfigUpdate,
+    TAGS_MAX_COUNT,
 )
 from app.services.enrichment import regenerate_outreach_pitch, research_lead_website
 from app.services.export import leads_to_csv
@@ -32,7 +33,14 @@ from app.services.providers import (
     get_provider,
     list_sources,
 )
-from app.services.radar import AGENCY_MODE_PRESETS, apply_radar_scoring, build_radar_search_keywords
+from app.services.radar import (
+    AGENCY_MODE_PRESETS,
+    apply_radar_scoring,
+    blend_with_ai,
+    build_radar_search_keywords,
+    calculate_radar_score,
+    set_lead_score,
+)
 from app.services.scorer import ProgressionEngine
 from app.services.triage import auto_triage_new_leads
 
@@ -46,6 +54,8 @@ source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("s
 SYNC_TOO_SOON = "Sync was started a moment ago. Try again shortly."
 SYNC_RATE_LIMITED = "GitHub rate limit reached. Try again later."
 SOURCE_PATTERN = r"^[a-z_]{2,20}$"
+
+NO_VIDEO_TAG = "no_video"
 
 MANUAL_LEAD_RATE_WINDOW_SECONDS = 60
 manual_lead_rate_limiter = RateLimiter(settings.MANUAL_LEADS_PER_MINUTE, MANUAL_LEAD_RATE_WINDOW_SECONDS)
@@ -251,26 +261,26 @@ async def research_lead(
             existing_rationale.append(gap[:120])
     lead.score_rationale = existing_rationale[:8]
 
+    # The homepage check feeds the score through the tag the scorer reads. Only a check that ran changes the tag:
+    # an older cached dossier without the finding leaves it as it was.
+    hero_video = result.get("hero_video")
+    if isinstance(hero_video, bool):
+        tags = [t for t in (lead.tech_stack or []) if t != NO_VIDEO_TAG]
+        if not hero_video:
+            tags.append(NO_VIDEO_TAG)
+        lead.tech_stack = list(dict.fromkeys(tags))[:TAGS_MAX_COUNT]
+
     if radar_cfg is not None:
-        apply_radar_scoring([lead], radar_cfg, ProgressionEngine())
+        # Scored from the full 0-100 value: rebuilding it from the 1-5 `comfort_score` was off by up to 10 points.
+        base_100, rationale = calculate_radar_score(lead, radar_cfg, ProgressionEngine())
         if low_intent_flagged:
-            current_100 = lead.comfort_score * 20
-            capped_100 = min(25, max(5, int(current_100 * 0.35)))
-            lead.comfort_score = max(1, min(5, round(capped_100 / 20)))
-            lead.confidence_tier = "low_fit"
-            cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("Radar score:") and not r.startswith("AI triage:")]
-            lead.score_rationale = [f"Radar score: {capped_100}/100", *ai_notes, *cleaned][:8]
+            buyer: bool | None = False
         elif lead.ai_score is not None and lead.icp_fit is not None:
-            base_100 = lead.comfort_score * 20
-            blended = round(0.65 * lead.ai_score + 0.35 * base_100)
-            final_100 = max(0, min(100, blended + (lead.icp_fit - 5) * 2))
-            lead.comfort_score = max(1, min(5, round(final_100 / 20)))
-            lead.confidence_tier = "high_fit" if final_100 >= 75 else ("medium_fit" if final_100 >= 45 else "low_fit")
-            cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("Radar score:") and not r.startswith("AI fit:") and not r.startswith("AI triage:")]
-            lead.score_rationale = [f"Radar score: {final_100}/100", *ai_notes, *cleaned][:8]
-        elif ai_notes:
-            cleaned = [r for r in (lead.score_rationale or []) if not r.startswith("AI fit:") and not r.startswith("AI triage:")]
-            lead.score_rationale = [cleaned[0], *ai_notes, *cleaned[1:]][:8] if cleaned else ai_notes[:8]
+            buyer = True
+        else:
+            buyer = None
+        final_100 = blend_with_ai(base_100, buyer=buyer, ai_score=lead.ai_score, icp_fit=lead.icp_fit)
+        set_lead_score(lead, final_100, rationale, ai_notes[0] if ai_notes else None)
 
     cache_payload = dict(result)
     cache_payload.pop("cached", None)

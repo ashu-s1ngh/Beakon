@@ -58,15 +58,18 @@ def test_slider_weights_shift_rankings_and_handle_zero_sum():
     now = datetime(2026, 12, 10, tzinfo=timezone.utc)
     engine = ProgressionEngine()
 
+    # Recency is judged by when the signal was posted (`published_at`), not when it was stored (`created_at`).
     fresh_unverified = _make_lead(
         title="New launch",
-        created_at=now - timedelta(hours=6),
+        raw_context="A B2B SaaS for invoices",
+        published_at=now - timedelta(hours=6),
         contact_email=None,
         mx_verified=False,
     )
     old_verified = _make_lead(
         title="Old post",
-        created_at=now - timedelta(days=14),
+        raw_context="A B2B SaaS for invoices",
+        published_at=now - timedelta(days=14),
         contact_email="hi@acme.com",
         mx_verified=True,
     )

@@ -10,6 +10,7 @@ from app.services.providers.base import (
     ProviderError,
     RateLimitError,
     TIMEOUT_SECONDS,
+    public_session,
     clip_text,
     parse_safe_xml,
     read_limited_body,
@@ -60,7 +61,7 @@ class YouTubeProvider:
 
         leads: list[LeadCreate] = []
         headers = {"Accept": "application/atom+xml, application/xml, text/xml", "User-Agent": "LeadSense"}
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
+        async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
             for channel_id in channel_ids[:10]:
                 try:
                     raw = await fetch_with_safe_redirects(
@@ -101,7 +102,9 @@ class YouTubeProvider:
                             url=channel_url,
                             source="YouTube",
                             author=clip_text(channel_title),
-                            tech_stack=["video_editing", "youtube", "creative", keyword],
+                            # `cadence_drop` is the tag the scorer reads as a content gap; without it the
+                            # stalled-channel finding above never reached the score.
+                            tech_stack=["video_editing", "youtube", "creative", "cadence_drop", keyword],
                         )
                     )
                 except ValidationError:

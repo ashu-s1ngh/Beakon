@@ -12,9 +12,11 @@ from app.schemas.lead import LeadCreate
 from app.services.providers.base import (
     ProviderError,
     TIMEOUT_SECONDS,
+    public_session,
     clip_text,
     fetch_with_safe_redirects,
     parse_safe_xml,
+    parse_source_date,
     strip_html,
 )
 
@@ -91,6 +93,7 @@ def _parse_json_posts(raw: bytes, keyword: str) -> list[LeadCreate] | None:
                     tech_stack=[keyword, "reddit", "b2b", "saas"],
                     website_url=external_url,
                     raw_context=raw_context,
+                    published_at=parse_source_date(post.get("created_utc")),
                 )
             )
         except ValidationError:
@@ -140,6 +143,9 @@ def _parse_rss_posts(raw: bytes, keyword: str) -> list[LeadCreate]:
                     tech_stack=[keyword, "reddit", "b2b", "saas"],
                     website_url=external_url,
                     raw_context=raw_context,
+                    published_at=parse_source_date(
+                        entry.findtext(f"{ATOM_NS}published") or entry.findtext(f"{ATOM_NS}updated")
+                    ),
                 )
             )
         except ValidationError:
@@ -159,7 +165,7 @@ class RedditProvider:
             "Accept": "application/json, application/atom+xml, application/rss+xml, text/xml",
             "User-Agent": "Mozilla/5.0 (compatible; LeadSense/3.0; +https://github.com/ashu-s1ngh/LeadSense_v3)",
         }
-        async with aiohttp.ClientSession(
+        async with public_session(
             timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
             headers=headers,
         ) as session:

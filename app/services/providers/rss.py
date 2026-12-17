@@ -8,7 +8,9 @@ from app.schemas.lead import TAG_MAX_LENGTH, LeadCreate
 from app.services.providers.base import (
     ProviderError,
     TIMEOUT_SECONDS,
+    public_session,
     clip_text,
+    feed_item_date,
     fetch_with_safe_redirects,
     is_public_https_url,
     parse_safe_xml,
@@ -37,7 +39,7 @@ class RSSProvider:
 
         leads: list[LeadCreate] = []
         headers = {"Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml", "User-Agent": "LeadSense"}
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
+        async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
             for feed_url in feeds[:10]:
                 if not is_public_https_url(feed_url):
                     continue
@@ -92,6 +94,7 @@ class RSSProvider:
                                 source="RSS",
                                 author=clip_text(author),
                                 tech_stack=tags,
+                                published_at=feed_item_date(item),
                             )
                         )
                     except ValidationError:

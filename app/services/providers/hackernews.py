@@ -11,7 +11,9 @@ from app.services.providers.base import (
     ProviderError,
     RateLimitError,
     TIMEOUT_SECONDS,
+    public_session,
     clip_text,
+    parse_source_date,
     read_limited_body,
     strip_html,
 )
@@ -50,7 +52,7 @@ class HackerNewsProvider:
         params = {"tags": "show_hn", "query": keyword, "hitsPerPage": PER_PAGE}
         headers = {"Accept": "application/json", "User-Agent": "LeadSense"}
         try:
-            async with aiohttp.ClientSession(
+            async with public_session(
                 timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
                 headers=headers,
             ) as session:
@@ -93,9 +95,8 @@ class HackerNewsProvider:
                         external_url = cleaned
                         break
 
+            # No link in the post says nothing about whether they need a demo, so no gap tag is guessed from it.
             tags = [keyword, "show_hn", "launch"]
-            if not external_url:
-                tags.append("needs_demo")
             try:
                 leads.append(
                     LeadCreate(
@@ -106,6 +107,7 @@ class HackerNewsProvider:
                         tech_stack=tags,
                         website_url=external_url,
                         raw_context=raw_context,
+                        published_at=parse_source_date(item.get("created_at_i") or item.get("created_at")),
                     )
                 )
             except ValidationError:

@@ -12,7 +12,9 @@ from app.schemas.lead import LeadCreate
 from app.services.providers.base import (
     ProviderError,
     TIMEOUT_SECONDS,
+    public_session,
     clip_text,
+    feed_item_date,
     fetch_with_safe_redirects,
     parse_safe_xml,
     strip_html,
@@ -64,7 +66,7 @@ async def _fetch_rss_items(
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
         "User-Agent": "LeadSense/1.0",
     }
-    async with aiohttp.ClientSession(
+    async with public_session(
         timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
         headers=headers,
     ) as session:
@@ -122,6 +124,7 @@ async def _fetch_rss_items(
                             tech_stack=list(tags),
                             website_url=website_url,
                             raw_context=clean_summary,
+                            published_at=feed_item_date(item),
                         )
                     )
                 except ValidationError:

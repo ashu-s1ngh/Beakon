@@ -41,6 +41,8 @@ NEW_LEAD_COLUMNS: tuple[tuple[str, str], ...] = (
     ("icp_fit", "INTEGER"),
     ("triage_attempts", "INTEGER NOT NULL DEFAULT 0"),
     ("triaged_at", "TIMESTAMP"),
+    ("published_at", "TIMESTAMP"),
+    ("radar_score", "INTEGER"),
 )
 
 NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
