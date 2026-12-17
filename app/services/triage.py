@@ -119,6 +119,9 @@ async def auto_triage_new_leads(
         mode_guidance = (
             "Active Mode: VIDEO & CREATIVE AGENCY. Prioritize B2B SaaS/AI startups launching products, raising "
             "funding, or needing launch trailers, product demo videos, motion graphics, and creative strategy. "
+            "Developer-tool, API and infrastructure startups count: a funded technical product still needs launch "
+            "videos, demo walkthroughs, explainer edits and short social/UGC-style clips, and rarely has anyone "
+            "in-house to make them. "
             "Filter out freelance video editors/job seekers, generic news, and hobbyist discussions."
         )
 

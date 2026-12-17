@@ -351,3 +351,47 @@ def test_public_session_uses_the_public_only_resolver():
             await session.close()
 
     assert asyncio.run(build()) is PublicOnlyResolver
+
+
+# Launch HN scoring: funding lasts a quarter, and industry words match what posts actually say.
+
+from app.services.radar import _recency_subscore, industry_variants  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "days,lasting,expected",
+    [
+        (1, True, (1.0, "Fresh signal (<=48h)")),
+        (5, True, (0.9, "Recent signal (<=7d)")),
+        (20, True, (0.7, "Funded within 30d")),
+        (60, True, (0.45, "Funded within 90d")),
+        (120, True, (0.05, "Old signal (>30d)")),
+        (20, False, (0.2, None)),
+        (60, False, (0.05, "Old signal (>30d)")),
+    ],
+)
+def test_funding_fades_over_a_quarter(days, lasting, expected):
+    assert _recency_subscore(NOW - timedelta(days=days), NOW, lasting=lasting) == expected
+
+
+def test_industry_variants_expand_each_word():
+    variants = industry_variants("ai tools")
+    assert variants[0] == "ai tools" and {"llm", "agents", "rag"} <= set(variants)
+    assert industry_variants("fashion") == ["fashion"]
+
+
+def test_six_week_old_yc_launch_of_a_dev_tool_scores_as_a_real_lead():
+    launch, reasons = score(lead(
+        title="Launch HN: Consus (YC F24) - LLM gateway for companies handling sensitive data",
+        source="Launch HN",
+        tech_stack=["launch_hn", "launch", "yc", "funded"],
+        author="founder",
+        published_at=NOW - timedelta(days=42),
+    ))
+    stale_rant, _ = score(lead(
+        title="Anyone else tired of meetings?", tech_stack=["reddit"], published_at=NOW - timedelta(days=42),
+    ))
+    assert "Funded within 90d" in reasons
+    assert any(r.startswith("Industry match") for r in reasons)
+    assert launch >= 60
+    assert launch - stale_rant >= 30

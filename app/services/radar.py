@@ -44,6 +44,27 @@ SAFE_KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#-]{0,49}$")
 OFFER_STOPWORDS = frozenset({"and", "for", "the", "with", "from", "your", "our", "into", "strategy"})
 
 
+# Posts rarely use the words of the industry setting: "AI tools" is written "LLM gateway" or "agents", "developer
+# tools" is written "SDK" or "open-source". A term also matches when a post uses one of the words its own words
+# stand for. Whole words only, as always.
+INDUSTRY_WORD_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "ai": ("ai", "llm", "llms", "agent", "agents", "agentic", "gpt", "genai", "machine learning", "ml model", "rag"),
+    "saas": ("saas", "b2b", "software", "api"),
+    "devtools": ("devtools", "developer tools", "developer tool", "sdk", "api", "cli", "open-source", "open source"),
+    "developer": ("developer", "developers", "devtools", "sdk", "api", "cli", "open-source", "open source"),
+    "fintech": ("fintech", "payments", "banking", "invoicing", "invoices"),
+    "ecommerce": ("ecommerce", "e-commerce", "shopify", "d2c", "dtc", "online store"),
+}
+
+
+def industry_variants(term: str) -> list[str]:
+    """The term itself, then what each of its words stands for."""
+    variants = [term]
+    for word in re.findall(r"[a-z0-9-]+", term):
+        variants.extend(INDUSTRY_WORD_SYNONYMS.get(word, ()))
+    return list(dict.fromkeys(variants))
+
+
 def _split_terms(raw: str) -> list[str]:
     return [part.strip().lower() for part in re.split(r"[,;/&]+", raw or "") if part.strip()]
 
@@ -97,13 +118,25 @@ def icp_text(lead: Lead) -> str:
     ]).lower()
 
 
-def _recency_subscore(published_at: datetime | None, now: datetime) -> tuple[float, str | None]:
+def _recency_subscore(
+    published_at: datetime | None, now: datetime, *, lasting: bool = False
+) -> tuple[float, str | None]:
     """How fresh the signal is by the date its source gave it. With no date it is unknown: scored below a week-old
-    signal, so a lead cannot look fresh just because its source left the date out."""
+    signal, so a lead cannot look fresh just because its source left the date out.
+
+    A `lasting` signal (new funding) fades over a quarter, not a month: a company that raised six weeks ago is still
+    spending on launches, hires and content, where a six-week-old post asking for help has long been answered."""
     if published_at is None:
         return 0.4, None
     ts = published_at if published_at.tzinfo is not None else published_at.replace(tzinfo=timezone.utc)
     age_hours = max(0.0, (now - ts).total_seconds() / 3600.0)
+    if lasting and age_hours > 48:
+        if age_hours <= 168:
+            return 0.9, "Recent signal (<=7d)"
+        if age_hours <= 720:
+            return 0.7, "Funded within 30d"
+        if age_hours <= 2160:
+            return 0.45, "Funded within 90d"
     if age_hours <= 48:
         return 1.0, "Fresh signal (<=48h)"
     if age_hours <= 168:
@@ -160,12 +193,14 @@ def calculate_radar_score(
         gap_score = 0.15
 
     # The signal's own date. `created_at` is when LeadSense stored it, which made every new lead "fresh".
-    recency_score, recency_reason = _recency_subscore(lead.published_at, current_time)
+    recency_score, recency_reason = _recency_subscore(
+        lead.published_at, current_time, lasting="Funding signal" in cues
+    )
     if recency_reason:
         reasons.append(recency_reason)
 
     fit_score = 0.0
-    matched_ind = [t for t in ind_terms if _term_matches(t, haystack)]
+    matched_ind = [t for t in ind_terms if any(_term_matches(v, haystack) for v in industry_variants(t))]
     if matched_ind:
         fit_score += 0.5
         reasons.append(f"Industry match: {matched_ind[0]}")

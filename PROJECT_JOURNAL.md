@@ -4,6 +4,97 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-17 to 2026-12-18, session 34: security fixes, scoring fixes, decision-maker contacts and two Hacker News sources
+
+**Asked:** Check the whole repository (cloned from GitHub) for bugs and vulnerabilities; fix the two most serious ones; then recommend how to get better leads ("security is our top priority"), implement the first batch, run the app for real, improve contact extraction with an emphasis on decision makers and socials, suggest new free sources, add the Hacker News ones, explain each source in the dashboard, look again at why Launch HN leads scored low, and keep this journal.
+
+### 1. Review and the first two fixes (commit `8efcdf8`)
+
+**Found:** every read endpoint (`/leads`, `/outreach`, `/runs`, `/team`) answered without the API key, so a deployed instance showed all leads and contact emails to anyone with the URL; and SMTP sent the password over a plain connection when `SMTP_USE_TLS` was off, and used an unverified TLS context when it was on.
+
+**Done:** one router-level dependency (`require_api_access`, the same object as `require_write_access`, so FastAPI checks once per request) on the leads and agency routers; `/health` and the dashboard stay open. SMTP: port 465 uses implicit TLS, others use `STARTTLS` with `ssl.create_default_context()`, and a login without TLS is refused with a configuration error. The dashboard's `apiFetch` retries once without prompting when the key changed while a request was in flight, and opens one prompt when several loads fail together.
+
+**Why this way:** one dependency on the router cannot be forgotten on a new route; refusing a plaintext login is safer than warning about it.
+
+**Also reported, not fixed yet:** a send-path race (two drafts can both send; the daily cap ignores "sending"), a stuck "sending" status after a crash, raw SMTP error text returned to the client, the API key kept in `localStorage`, and Render's free tier sleeping, which stops the scheduler.
+
+### 2. Lead scoring fixes (commit `48be93b`)
+
+Recommendations were grounded by running the scorer offline on sample leads, because the local database was empty. Six were implemented:
+
+- **Recency used the wrong date.** It used `created_at` (when LeadSense stored the lead), so every new lead looked fresh. Added `published_at`, filled by every provider from the source's own date (`parse_source_date`, `feed_item_date`), and a migration (`j1e2f3a4b5c6`, with a short file name because Windows refused a long one in the clone).
+- **Fit counted our own tags.** The fit check read the lead's tags ("b2b", "saas" added by the Reddit provider), so every Reddit rant matched the industry. Fit now reads only the title, context, company and website (`icp_text`).
+- **Funding detection** recognises "raises $4M", "seed round", "Series A" and amounts in crore/lakh.
+- **One score blend** (`blend_with_ai`, `set_lead_score`) is shared by triage and research, instead of two copies that disagreed.
+- **The AI's domain guess is grounded:** it is kept only if the domain appears in the post (`domain_is_grounded`), so the model cannot invent a website.
+- **SSRF at the DNS level:** a `PublicOnlyResolver` refuses any hostname that resolves to a private, loopback or link-local address, on every request made by the providers and research (`public_session`). The earlier check read only the URL text, so a public name pointing at `127.0.0.1` got through.
+
+**Result on samples:** an irrelevant rant dropped from 60 to 35; a real buyer post rose from 65 to 75.
+
+### 3. Running the app for real
+
+Ran uvicorn with the scheduler off and a throwaway SQLite file outside the repo (see "Rules" below); synced 75 real leads from Show HN, Product Hunt and VC feeds (Reddit answered 429). Researched 8 of them before and after each change to measure, not guess.
+
+### 4. Decision makers, hidden emails and socials (commit `4f89b4c`)
+
+**New module `app/services/contacts.py`**, pure functions over already-fetched pages (it never fetches, so it cannot be pointed at an internal address):
+
+- people from team cards, "Jane Doe, CEO" lines, "founded by ...", the legal notice (Impressum names the managing director by law) and schema.org JSON-LD (with `sameAs` profile links);
+- Cloudflare-obfuscated emails (`data-cfemail`) and `jane [at] acme [dot] io` spellings;
+- the homepage's own links to team/about/contact/legal pages, instead of guessing `/team`;
+- emails per person: **found** when published on the site; once one found address proves the company pattern (for example `first.last@`), colleagues get a **guessed** address that is labelled, never auto-selected and never one-click selectable;
+- a senior person's found address beats a shared inbox; the AI's founder name is kept only if that name appears in the scraped text.
+
+**Socials:** the old pattern could never match a YouTube handle (`youtube.com/@name`); fixed, and TikTok, Facebook and Crunchbase added, share/intent links skipped.
+
+**Measured honestly:** socials found rose from 10 to 17 and four team/about pages were read, but no new decision makers were found on those 8 sites. A direct check showed the sites simply do not name their people. Lesson: for indie launches the person who posted the launch is the decision maker; the website is the fallback.
+
+### 5. New sources: Launch HN and HN Who is hiring (commit `bfc23f2`)
+
+Searched for free sources that fit the $0 budget and the security rules. Recommended, in order: HN Who is hiring, Launch HN, SEC Form D filings (names company officers), Lever/Ashby job feeds, GitHub commit emails, the yc-oss company list, Wappalyzer fingerprints. Advised against: Product Hunt's API (non-commercial terms), paid scraper actors, LinkedIn scraping, self-hosted SMTP verifiers (port 25, blacklisting), Bluesky search (auth unclear).
+
+**Built:** `LaunchHNProvider` (YC launches from the last 90 days; company and batch parsed from the title; YC batch tagged as funding) and `WhoIsHiringProvider` (this month's thread, cached 6 hours, keyword matched by Algolia inside the comments, top-level company posts only, recruiters skipped, contact email kept in the context). One shared request helper: no redirects, capped body, strict JSON. Research now reads the post itself, so "Hi HN, we're Jane and Tom, the founders of Acme" yields founders, and a first-name founder matches a published `jane@` address. The post author's name is now escaped in the HN, GitHub and Reddit profile URLs.
+
+**Measured:** 9 Launch HN and 17 hiring leads live; on 8 researched leads a founder was named on all 8, people found on 7, an email on 6 (the earlier Product Hunt sample found nobody). 10 of 17 hiring posts carried a contact email.
+
+**Debugged on the way:** the first Launch HN run reached back to 2022 (few posts match a narrow keyword, and newest-first keeps going), fixed with a 90-day filter; a regex written with a case-insensitive flag let lowercase words into names, fixed with scoped `(?i:...)` groups; `LeadCreate` forbids unknown fields, so passing `company_name` would have dropped every lead silently, so the field was added.
+
+### 6. Why Launch HN scored low, and the fix (committed with sections 7 and this entry)
+
+**Owner's point:** a developer-tools startup is a real client for a video agency: launch videos, demo walkthroughs, edits, UGC clips. Correct. The low scores (35-56) were a scoring artefact, not a judgement:
+
+- AI triage had not run (Gemini returned 503), so only the rule-based score counted;
+- fit matched the industry words literally, and an "LLM gateway" post never says "AI tools";
+- recency treated a six-week-old funded launch like a six-week-old Reddit post.
+
+**Done:** funding signals fade over 90 days ("Funded within 30d", "Funded within 90d"); industry terms also match what posts actually say (`industry_variants`: "AI" also matches LLM, agents, RAG; "devtools" matches SDK, API, open-source); the video-mode triage prompt says dev-tool and infrastructure startups count. Rescored the same 9 leads: 35-56 became 64-77, with the freshest launch first.
+
+### 7. Source explainers in the dashboard
+
+Each source now has an "About this source" fold under its toggle: what the platform is, exactly where LeadSense reads from (public RSS, public search API, official API) and why it signals buying intent. Native `<details>`: no script, nothing loaded, nothing for the CSP to allow.
+
+### Instagram saved posts (question answered, nothing built)
+
+The owner asked whether their saved Instagram posts could be read without sharing credentials. Options given: Instagram's own data export (Accounts Center, "Download your information"), which produces a file with saved posts and needs no live login; or the owner signing in themselves in the browser pane so the session is theirs and the password is never typed by the assistant. A session cookie in an environment variable was advised against: it is a full login credential.
+
+### Rules
+
+- `PREFERENCES.md` section 3 says nothing is created outside the project folder. This session kept its trial database and scratch files in a temp folder outside the repo, and an earlier step cloned the repository into a scratch folder. Nothing was written to another checkout or to the real `leadsense.db`. Next time scratch files go under `.venv/tmp/`.
+- `TODO_CHECKLIST.md` and `PROJECT_WALKTHROUGH_AND_LESSONS.md` were not updated this session.
+
+### Tests
+
+Every change shipped with offline tests: `test_read_auth_and_smtp.py`, `test_scoring_fixes.py` (about 80), `test_contacts.py` (47), `test_hn_sources.py` (32). The full suite ends with only the failures already on `main` before this session: 92 dashboard tests and the root-folder test (an untracked `repo/` clone sits in the project root and can be deleted).
+
+### Talking points for an interview
+
+- **Security in depth:** auth on reads, verified TLS, SSRF blocked at DNS resolution as well as at the URL, AI output never trusted unless it is found in the source text (domains, founder names), guessed emails labelled and never auto-sent.
+- **Measure, don't guess:** each change was run against real leads before and after; one improvement (site-based people extraction) found nothing on the sample, the reason was checked on the live pages, and the strategy changed (post author first).
+- **Data quality:** wrong recency date, tag leakage into the fit score, and a source search that silently reached back four years were all found by looking at real output, not by reading code.
+- **$0 constraints:** free public APIs and feeds only, with terms checked (Product Hunt's API refused for commercial use).
+
+---
+
 ## 2026-12-03, session 33: hosted Signal Portal planning and AI-agent handoff
 
 **Asked:** Plan the full product from the supplied Signal Portal design, make security the top priority, add the work to TODO, update the docs before implementation, and bring the uploaded files into the project.
