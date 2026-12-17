@@ -17,6 +17,7 @@ from app.services.pitch_rules import _SOURCE_TERMS, reveals_source
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 HTML = (FRONTEND / "index.html").read_text(encoding="utf-8")
 JS = (FRONTEND / "app.js").read_text(encoding="utf-8")
+THEME_JS = (FRONTEND / "theme.js").read_text(encoding="utf-8")
 CSS = (FRONTEND / "styles.css").read_text(encoding="utf-8")
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="Node is not installed")
@@ -39,7 +40,7 @@ def extract(name: str) -> str:
 
 def test_page_loads_only_its_own_files():
     assert re.findall(r'<link[^>]+href="([^"]+)"', HTML) == ["./styles.css"]
-    assert re.findall(r'<script[^>]*src="([^"]+)"', HTML) == ["./app.js"]
+    assert re.findall(r'<script[^>]*src="([^"]+)"', HTML) == ["./theme.js", "./app.js"]
     for text in (HTML, CSS):
         assert not re.search(r"(?:src|href)=\"(?:https?:)?//", text)
         assert not re.search(r"url\(\s*['\"]?(?:https?:)?//", text)
@@ -102,8 +103,11 @@ def test_every_screen_has_a_route_and_a_way_there():
 
 def test_theme_has_a_light_and_a_dark_set_with_the_same_core_tokens():
     light = re.search(r":root \{(.*?)\n\}", CSS, re.S).group(1)
-    dark = re.search(r"@media \(prefers-color-scheme: dark\) \{\s*:root \{(.*?)\}", CSS, re.S).group(1)
+    chosen = re.search(r':root\[data-theme="dark"\] \{(.*?)\}', CSS, re.S).group(1)
+    device = re.search(r'@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme="light"\]\) \{(.*?)\}', CSS, re.S).group(1)
     names = lambda block: set(re.findall(r"(--[a-z-]+):", block))  # noqa: E731
+    assert chosen.replace("color-scheme: dark; ", "").strip() == device.strip()  # one dark theme, two ways to turn it on
+    dark = chosen
     core = {"--paper", "--surface", "--raised", "--ink", "--slate", "--rule", "--accent", "--accent-ink",
             "--hot", "--hot-soft", "--hot-ink", "--ok", "--ok-soft", "--warn", "--warn-soft", "--bad", "--feature-bg", "--scrim"}
     assert core <= names(light)
@@ -210,3 +214,38 @@ def test_api_address_rule():
 def test_script_parses():
     done = subprocess.run([NODE, "--check", str(FRONTEND / "app.js")], capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode == 0, done.stderr
+
+
+# ---------- light and dark ----------
+
+def test_every_dark_rule_applies_both_when_chosen_and_when_the_device_is_dark():
+    chosen = re.findall(r'^:root\[data-theme="dark"\] (\.[^{]+)\{', CSS, re.M)
+    device = re.findall(r'^  :root:not\(\[data-theme="light"\]\) (\.[^{]+)\{', CSS, re.M)
+    assert chosen and len(chosen) == len(device)
+
+
+def test_theme_choice_is_read_before_the_page_draws_and_only_light_or_dark_is_taken():
+    head = HTML[: HTML.index("</head>")]
+    assert head.index("./theme.js") < head.index("./styles.css")
+    assert "theme === 'light' || theme === 'dark'" in THEME_JS
+    for banned in ("eval(", "innerHTML", "fetch(", "document.write"):
+        assert banned not in THEME_JS
+
+
+def test_theme_button_is_in_the_menu_and_the_phone_bar():
+    assert HTML.count("data-theme-toggle") == 2
+    assert all('aria-label="Switch to dark mode"' in b for b in re.findall(r"<button[^>]+data-theme-toggle[^>]*>", HTML))
+
+
+@needs_node
+def test_theme_js_applies_only_a_known_choice():
+    def theme(stored):
+        return run_node(
+            "const store = {get: " + json.dumps(stored) + "}; const document = {documentElement: {dataset: {}}};"
+            "const localStorage = {getItem: () => store.get};" + THEME_JS +
+            "process.stdout.write(String(document.documentElement.dataset.theme))"
+        )
+    assert theme("dark") == "dark"
+    assert theme("light") == "light"
+    assert theme("<script>") == "undefined"
+    assert theme(None) == "undefined"

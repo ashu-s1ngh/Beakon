@@ -2378,7 +2378,7 @@ def test_dashboard_files_need_their_folder_and_follow_no_link_out_of_it(tmp_path
 # file dropped into a running deployment is not seen by it.
 PUBLISHED = [
     "app.js", "fonts", "fonts/BricolageGrotesque.ttf", "fonts/InstrumentSans.ttf", "fonts/OFL-Bricolage.txt",
-    "fonts/OFL-Instrument.txt", "index.html", "styles.css",
+    "fonts/OFL-Instrument.txt", "index.html", "styles.css", "theme.js",
 ]
 
 

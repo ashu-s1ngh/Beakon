@@ -1484,6 +1484,7 @@
         if (menuBtn) { openMenu(menuBtn); return; }
         if (!t.closest('.menu')) closeMenus();
 
+        if (t.closest('[data-theme-toggle]')) { toggleTheme(); return; }
         if (t.closest('[data-cmd-open]')) { cmdOpen(); return; }
         if (t === $('cmd')) { cmdClose(); return; }
         const cmdBtn = t.closest('[data-cmd-i]');
@@ -1745,8 +1746,38 @@
     window.addEventListener('hashchange', show);
     window.addEventListener('resize', () => { closeMenus(); });
 
+    // ---------- light and dark ----------
+    // Until the button is used the page follows the device. A choice is kept in this browser (theme.js reads it first).
+    const THEME_KEY = 'leadsense_theme';
+    const PAPER = { light: '#F3F5FA', dark: '#0D0E11' };
+    const deviceDark = window.matchMedia('(prefers-color-scheme: dark)');
+    const currentTheme = () => document.documentElement.dataset.theme || (deviceDark.matches ? 'dark' : 'light');
+
+    function renderThemeButtons() {
+        const next = currentTheme() === 'dark' ? 'light' : 'dark';
+        qsa('[data-theme-toggle]').forEach((b) => b.setAttribute('aria-label', `Switch to ${next} mode`));
+        if (document.documentElement.dataset.theme) {
+            qsa('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', PAPER[currentTheme()]));
+        }
+    }
+
+    function setTheme(theme) {
+        document.documentElement.dataset.theme = theme;
+        try { localStorage.setItem(THEME_KEY, theme); } catch { /* the choice lasts this visit */ }
+        renderThemeButtons();
+    }
+
+    function toggleTheme() {
+        const next = currentTheme() === 'dark' ? 'light' : 'dark';
+        // A cross-fade where the browser can do one and motion is welcome; otherwise the switch is instant.
+        if (document.startViewTransition && !reduceMotion()) document.startViewTransition(() => setTheme(next));
+        else setTheme(next);
+    }
+    deviceDark.addEventListener('change', renderThemeButtons);
+
     // ---------- start ----------
     renderKeyState();
+    renderThemeButtons();
     show();
     loadLeads();
     loadRadarConfig();

@@ -17,25 +17,30 @@
   color-scheme: light dark;
 }
 /* Dark: graphite, not navy. Surfaces get lighter as they come forward (page, card, raised), and edges are thin
-   light lines, because shadows don't read on a dark page. */
+   light lines, because shadows don't read on a dark page. Dark applies when it is chosen with the theme button
+   (data-theme="dark"), or when nothing is chosen and the device is in dark mode. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; --paper: #0D0E11; --surface: #16171B; --raised: #222329; --ink: #EEF0F3; --slate: #969AA4; --rule: #26282E; --accent: #EEF0F3; --accent-ink: #0D0E11; --accent-soft: #26282E; --accent-deep: #EEF0F3; --hot: #FFB020; --hot-soft: rgb(255 176 32 / .14); --hot-ink: #FFC75A; --ok: #3DD68C; --ok-soft: rgb(61 214 140 / .13); --warn: #F5B54A; --warn-soft: rgb(245 181 74 / .13); --bad: #FF8A5B; --edge: inset 0 1px 0 rgb(255 255 255 / .04); --feature-bg: radial-gradient(120% 150% at 0% 0%, rgb(255 176 32 / .17), transparent 55%), linear-gradient(160deg, #26282E, #1A1B20); --shadow-pop: 0 24px 64px -16px rgb(0 0 0 / .7), 0 0 0 1px rgb(255 255 255 / .07); --scrim: rgb(0 0 0 / .55); }
+:root[data-theme="dark"] .card, :root[data-theme="dark"] .kpi { box-shadow: 0 0 0 1px var(--rule), var(--edge); }
+:root[data-theme="dark"] .feature { box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 0 0 1px rgb(255 255 255 / .06); }
+:root[data-theme="dark"] .seg .ind { background: var(--raised); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06); }
+:root[data-theme="dark"] .btn.quiet { background: var(--raised); box-shadow: inset 0 1px 0 rgb(255 255 255 / .05); }
+:root[data-theme="dark"] .menu { background: var(--raised); box-shadow: var(--shadow-pop); }
+:root[data-theme="dark"] .field input:focus, :root[data-theme="dark"] .field textarea:focus, :root[data-theme="dark"] .field select:focus { background: var(--raised); }
+:root[data-theme="dark"] .tile { filter: saturate(.9) brightness(.94); }
+:root[data-theme="dark"] .toast { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-pop); }
+:root[data-theme="dark"] .sw::after { box-shadow: 0 1px 3px rgb(0 0 0 / .5); }
 @media (prefers-color-scheme: dark) {
-  :root { --paper: #0D0E11; --surface: #16171B; --raised: #222329; --ink: #EEF0F3; --slate: #969AA4; --rule: #26282E;
-          --accent: #EEF0F3; --accent-ink: #0D0E11; --accent-soft: #26282E; --accent-deep: #EEF0F3;
-          --hot: #FFB020; --hot-soft: rgb(255 176 32 / .14); --hot-ink: #FFC75A;
-          --ok: #3DD68C; --ok-soft: rgb(61 214 140 / .13); --warn: #F5B54A; --warn-soft: rgb(245 181 74 / .13); --bad: #FF8A5B;
-          --edge: inset 0 1px 0 rgb(255 255 255 / .04);
-          --feature-bg: radial-gradient(120% 150% at 0% 0%, rgb(255 176 32 / .17), transparent 55%), linear-gradient(160deg, #26282E, #1A1B20);
-          --shadow-pop: 0 24px 64px -16px rgb(0 0 0 / .7), 0 0 0 1px rgb(255 255 255 / .07);
-          --scrim: rgb(0 0 0 / .55); }
-  .card, .kpi { box-shadow: 0 0 0 1px var(--rule), var(--edge); }
-  .feature { box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 0 0 1px rgb(255 255 255 / .06); }
-  .seg .ind { background: var(--raised); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06); }
-  .btn.quiet { background: var(--raised); box-shadow: inset 0 1px 0 rgb(255 255 255 / .05); }
-  .menu { background: var(--raised); box-shadow: var(--shadow-pop); }
-  .field input:focus, .field textarea:focus, .field select:focus { background: var(--raised); }
-  .tile { filter: saturate(.9) brightness(.94); }
-  .toast { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-pop); }
-  .sw::after { box-shadow: 0 1px 3px rgb(0 0 0 / .5); }
+  :root:not([data-theme="light"]) { --paper: #0D0E11; --surface: #16171B; --raised: #222329; --ink: #EEF0F3; --slate: #969AA4; --rule: #26282E; --accent: #EEF0F3; --accent-ink: #0D0E11; --accent-soft: #26282E; --accent-deep: #EEF0F3; --hot: #FFB020; --hot-soft: rgb(255 176 32 / .14); --hot-ink: #FFC75A; --ok: #3DD68C; --ok-soft: rgb(61 214 140 / .13); --warn: #F5B54A; --warn-soft: rgb(245 181 74 / .13); --bad: #FF8A5B; --edge: inset 0 1px 0 rgb(255 255 255 / .04); --feature-bg: radial-gradient(120% 150% at 0% 0%, rgb(255 176 32 / .17), transparent 55%), linear-gradient(160deg, #26282E, #1A1B20); --shadow-pop: 0 24px 64px -16px rgb(0 0 0 / .7), 0 0 0 1px rgb(255 255 255 / .07); --scrim: rgb(0 0 0 / .55); }
+  :root:not([data-theme="light"]) .card, :root:not([data-theme="light"]) .kpi { box-shadow: 0 0 0 1px var(--rule), var(--edge); }
+  :root:not([data-theme="light"]) .feature { box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 0 0 1px rgb(255 255 255 / .06); }
+  :root:not([data-theme="light"]) .seg .ind { background: var(--raised); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06); }
+  :root:not([data-theme="light"]) .btn.quiet { background: var(--raised); box-shadow: inset 0 1px 0 rgb(255 255 255 / .05); }
+  :root:not([data-theme="light"]) .menu { background: var(--raised); box-shadow: var(--shadow-pop); }
+  :root:not([data-theme="light"]) .field input:focus, :root:not([data-theme="light"]) .field textarea:focus, :root:not([data-theme="light"]) .field select:focus { background: var(--raised); }
+  :root:not([data-theme="light"]) .tile { filter: saturate(.9) brightness(.94); }
+  :root:not([data-theme="light"]) .toast { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-pop); }
+  :root:not([data-theme="light"]) .sw::after { box-shadow: 0 1px 3px rgb(0 0 0 / .5); }
 }
 
 * { box-sizing: border-box; }
@@ -87,10 +92,13 @@ svg { flex: none; }
 .phone-top, .tabbar { display: none; }
 
 /* ---------- shared ---------- */
-.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* Title and subtitle read as one block; the actions sit beside it on wide screens and under it on phones. */
+.head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "sub actions"; column-gap: 16px; align-items: center; }
+.head h1 { grid-area: title; }
+.head p { grid-area: sub; }
 .head h1 { font-family: var(--display); font-weight: 700; font-stretch: 86%; font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.015em; line-height: 1.08; }
-.head p { margin: 4px 0 0; color: var(--slate); width: 100%; }
-.head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.head p { margin: 4px 0 0; color: var(--slate); }
+.head .right { grid-area: actions; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; border-radius: 12px; font-weight: 650; font-size: 14px; background: var(--accent); color: var(--accent-ink); transition: transform 140ms var(--ease-out), filter 150ms ease, opacity 150ms ease; white-space: nowrap; user-select: none; }
 .btn:active { transform: scale(.97); }
 @media (hover: hover) and (pointer: fine) { .btn:hover { filter: brightness(1.12); } .btn.quiet:hover { filter: none; background: var(--paper); } }
@@ -416,6 +424,9 @@ button.row:active, .row[aria-current="true"] { background: var(--accent-soft); }
   .tab:focus-visible { outline: 2px solid var(--accent); }
   .tab .badge { position: absolute; top: 1px; left: 55%; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--hot); color: #1B1300; font-size: 10.5px; line-height: 17px; }
   .head .right .btn.quiet { display: none; }
+  .head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "sub" "actions"; }
+  .head .right { justify-content: flex-start; }
+  .head .right:has(.btn:not(.quiet)) { margin-top: 14px; }
   .feature { flex-basis: calc(100% - 28px); grid-template-columns: auto minmax(0, 1fr); padding: 18px; gap: 14px; }
   .feature > .btn { grid-column: 1 / -1; }
   .feature h2 { font-size: 22px; }
@@ -457,3 +468,18 @@ button.row:active, .row[aria-current="true"] { background: var(--accent-soft); }
   .dialog[open] { animation: fade 160ms ease; }
 }
 @keyframes fade { from { opacity: 0; } }
+
+/* ---------- theme button ---------- */
+.theme-btn { all: unset; box-sizing: border-box; cursor: pointer; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--slate); flex: none; transition: background-color 150ms ease, color 150ms ease, transform 140ms var(--ease-out); }
+.theme-btn:active { transform: scale(.94); }
+.theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) and (pointer: fine) { .theme-btn:hover { background: var(--surface); color: var(--ink); } }
+.theme-btn .sun { display: none; }
+:root[data-theme="dark"] .theme-btn .sun { display: block; } :root[data-theme="dark"] .theme-btn .moon { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-btn .sun { display: block; } :root:not([data-theme="light"]) .theme-btn .moon { display: none; }
+}
+.rail-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-right: 4px; }
+.rail-foot .health { padding-top: 0; }
+.phone-top .right { display: flex; align-items: center; gap: 4px; }
