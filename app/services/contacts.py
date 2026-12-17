@@ -273,6 +273,38 @@ def people_from_page(html: str, text: str) -> list[dict]:
     return found
 
 
+# People who introduce themselves in a launch post: "Hi HN, we're Jane and Tom, the founders of Acme", "I'm Ben,
+# founder of Fold", or on Launch HN, where the posters are the founders, "we're Jane and Tom from Acme". Posts often
+# give first names only; those are kept, since a first name is what a greeting needs.
+
+INTRO_NAME = rf"({NAME_TOKEN})(?:\s({NAME_TOKEN}))?"
+INTRO_RE = re.compile(
+    rf"\b(?i:I'm|I am|we're|we are|this is)\s{INTRO_NAME}"
+    rf"(?:\s?,?\s(?i:and|&)\s{INTRO_NAME})?"
+    r"(?P<tail>\s?,?\s(?i:the\s)?(?i:co-?founders?|founders?|ceo|cto|creators?|makers?)\b|\s(?i:from|at)\s)"
+)
+
+
+def _single_or_full(first: str, last: str | None) -> str | None:
+    if last:
+        return clean_name(f"{first} {last}") or (first if first.lower() not in NOT_NAME_WORDS else None)
+    return first if first.lower() not in NOT_NAME_WORDS and len(first) <= 20 else None
+
+
+def people_from_post(text: str, *, founders_post: bool = False) -> list[dict]:
+    """Founders introducing themselves in a launch post. "from"/"at" counts only where the posters are known to be
+    founders (Launch HN); elsewhere the intro has to say founder, CEO, CTO or maker."""
+    found: list[dict] = []
+    for match in INTRO_RE.finditer(" ".join((text or "").split())[:5000]):
+        if not founders_post and re.match(r"\s(?i:from|at)\s", match.group("tail")):
+            continue
+        for first, last in ((match.group(1), match.group(2)), (match.group(3), match.group(4))):
+            name = _single_or_full(first, last) if first else None
+            if name:
+                found.append({"name": name, "role": "Founder", "source": "launch post", "single_ok": True})
+    return found
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Joining people with emails and profiles.
 
@@ -283,13 +315,17 @@ X_LINK_RE = re.compile(r"https://(?:www\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15
 def _name_parts(name: str) -> tuple[str, str]:
     tokens = [re.sub(r"[^a-z]", "", t.lower()) for t in name.split()]
     tokens = [t for t in tokens if t]
-    return (tokens[0], tokens[-1]) if len(tokens) >= 2 else ("", "")
+    if len(tokens) >= 2:
+        return tokens[0], tokens[-1]
+    return (tokens[0], "") if tokens else ("", "")
 
 
 def email_patterns(first: str, last: str) -> dict[str, str]:
     """The usual company formats of an address's local part, by name."""
-    if not first or not last:
+    if not first:
         return {}
+    if not last:
+        return {"first": first}
     return {
         "first.last": f"{first}.{last}",
         "firstlast": f"{first}{last}",
@@ -305,7 +341,7 @@ def email_patterns(first: str, last: str) -> dict[str, str]:
 def linkedin_matches(name: str, url: str) -> bool:
     first, last = _name_parts(name)
     match = LINKEDIN_PERSON_RE.match(url)
-    if not first or not match:
+    if not first or not last or not match:
         return False
     slug = re.sub(r"[^a-z]", " ", match.group(1).lower()).split()
     return first in slug and last in slug or (f"{first}{last}" in "".join(slug))
@@ -330,6 +366,9 @@ def build_people(
         {"name": n, "role": r, "source": s} for n, r, s in (extra_names or [])
     ]:
         name = clean_name(person.get("name") or "")
+        if not name and person.get("single_ok"):
+            raw = " ".join((person.get("name") or "").split())
+            name = raw if re.fullmatch(NAME_TOKEN, raw) and raw.lower() not in NOT_NAME_WORDS else None
         if not name:
             continue
         key = name.lower()

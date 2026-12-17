@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/leads", tags=["Leads"], dependencies=[Depends(require_api_access)])
 
 sync_cooldown = Cooldown(settings.SYNC_COOLDOWN_SECONDS)
-source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}
+source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "launch_hn", "hn_hiring", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}
 
 SYNC_TOO_SOON = "Sync was started a moment ago. Try again shortly."
 SYNC_RATE_LIMITED = "GitHub rate limit reached. Try again later."
@@ -459,7 +459,7 @@ async def sync_github_leads(
         except ValueError:
             raise HTTPException(status_code=400, detail="Unknown lead source.") from None
 
-        if source in {"show_hn", "reddit"}:
+        if source in {"show_hn", "launch_hn", "hn_hiring", "reddit"}:
             active_keywords = search_keywords
         elif source in {"product_hunt", "vc_funding", "rss"} and keyword == "radar":
             active_keywords = [",".join(search_keywords)]

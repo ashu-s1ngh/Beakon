@@ -2644,7 +2644,7 @@ def test_app_names_cooldown_on_these_three_lines_and_nowhere_else():
     assert named == [
         ("app/api/leads.py", "from app.services.limits import Cooldown, RateLimiter"),
         ("app/api/leads.py", "sync_cooldown = Cooldown(settings.SYNC_COOLDOWN_SECONDS)"),
-        ("app/api/leads.py", 'source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}'),
+        ("app/api/leads.py", 'source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "launch_hn", "hn_hiring", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}'),
         ("app/services/limits.py", "class Cooldown:"),
     ]
 

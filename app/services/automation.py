@@ -47,7 +47,7 @@ async def auto_sync_github_gigs():
                 provider = get_provider(source)
             except ValueError:
                 continue
-            if source in {"show_hn", "reddit"}:
+            if source in {"show_hn", "launch_hn", "hn_hiring", "reddit"}:
                 active_keywords = keywords
             elif source in {"product_hunt", "vc_funding", "rss"} and radar_cfg is not None:
                 active_keywords = [",".join(keywords)]

@@ -80,7 +80,11 @@ def detect_intent_cues(title: str, source: str, tech_stack: list[str]) -> list[s
 
     if "product_hunt" in tags_lower or "launch" in tags_lower or "show_hn" in tags_lower or "show hn" in title_lower:
         cues.append("Launch signal")
-    if is_funding_signal(title_lower) or ("vc_funding" in tags_lower and _has_boundary_term("raises", title_lower)):
+    if (
+        is_funding_signal(title_lower)
+        or ("vc_funding" in tags_lower and _has_boundary_term("raises", title_lower))
+        or "yc" in tags_lower  # a YC batch on a Launch HN post
+    ):
         cues.append("Funding signal")
     if any(tag in tags_lower for tag in ("needs_demo", "no_video", "cadence_drop")):
         cues.append("Demo/content gap")
@@ -115,6 +119,10 @@ class ProgressionEngine:
             "retainer_fit": 5,
             "needs_demo": 5,
             "show_hn": 4,
+            "launch_hn": 5,
+            "yc": 5,
+            "hn_hiring": 4,
+            "hiring": 4,
             "launch": 4,
             "saas": 4,
             "b2b": 4,

@@ -320,3 +320,16 @@ def test_research_drops_a_founder_the_model_invented(client, monkeypatch):
     assert data["founder_name"] is None
     assert data["people"] == []
     assert data["lead"]["contact_email"] == "hello@beta.io"
+
+
+def test_extract_socials_keeps_one_per_platform_preferring_company_pages():
+    text = (
+        "https://www.linkedin.com/in/jane-doe https://www.linkedin.com/company/acme https://www.linkedin.com/in/tom-roe "
+        "https://x.com/acmehq https://x.com/janedoe"
+    )
+    socials = _extract_socials(text, [])
+    assert [s["platform"] for s in socials] == ["linkedin", "x"]
+    assert socials[0]["url"] == "https://www.linkedin.com/company/acme"
+    # Accumulating across pages keeps the rule.
+    again = _extract_socials("https://www.linkedin.com/in/someone-else", socials)
+    assert [s["url"] for s in again if s["platform"] == "linkedin"] == ["https://www.linkedin.com/company/acme"]

@@ -65,6 +65,7 @@ class LeadCreate(BaseModel):
     url: HttpUrl
     source: Text
     author: Optional[Author] = None
+    company_name: Optional[Text] = None
     tech_stack: list[Tag] = Field(default=[], max_length=TAGS_MAX_COUNT)
     website_url: Optional[str] = None
     raw_context: Optional[ContextText] = None
@@ -295,7 +296,7 @@ class ScanRunResponse(BaseModel):
 
 ShortIcpText = Annotated[str, StringConstraints(min_length=1, max_length=200), PLAIN]
 ALLOWED_RADAR_SOURCES = Literal[
-    "product_hunt", "vc_funding", "show_hn", "reddit", "github", "youtube", "rss", "greenhouse"
+    "product_hunt", "vc_funding", "show_hn", "launch_hn", "hn_hiring", "reddit", "github", "youtube", "rss", "greenhouse"
 ]
 
 

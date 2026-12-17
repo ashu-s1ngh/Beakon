@@ -1,6 +1,6 @@
 from app.services.github import GitHubProvider
 from app.services.providers.base import LeadProvider, ProviderError, RateLimitError, TokenRefusedError
-from app.services.providers.hackernews import HackerNewsProvider
+from app.services.providers.hackernews import HackerNewsProvider, LaunchHNProvider, WhoIsHiringProvider
 from app.services.providers.job_boards import JobBoardProvider
 from app.services.providers.launches import ProductHuntProvider, VCFundingProvider
 from app.services.providers.reddit import RedditProvider
@@ -12,6 +12,8 @@ PROVIDERS: dict[str, type[LeadProvider]] = {
     "product_hunt": ProductHuntProvider,
     "vc_funding": VCFundingProvider,
     "show_hn": HackerNewsProvider,
+    "launch_hn": LaunchHNProvider,
+    "hn_hiring": WhoIsHiringProvider,
     "youtube": YouTubeProvider,
     "greenhouse": JobBoardProvider,
     "reddit": RedditProvider,

@@ -126,6 +126,8 @@
     const SOURCE_LABELS = {
         github: 'GitHub',
         show_hn: 'Show HN',
+        launch_hn: 'Launch HN',
+        hn_hiring: 'HN Hiring',
         product_hunt: 'Product Hunt',
         vc_funding: 'VC Funding',
         reddit: 'Reddit',

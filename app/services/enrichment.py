@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 import time
-from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, unquote, urljoin, urlparse, urlsplit
 
 import aiohttp
 from pydantic import BaseModel, Field
@@ -27,6 +27,7 @@ from app.services.contacts import (
     json_ld_facts,
     name_is_grounded,
     people_from_page,
+    people_from_post,
     seniority,
 )
 from app.services.llm import generate_structured_json
@@ -35,6 +36,7 @@ from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirec
 _last_web_search_at: float = 0.0
 # Pages read after the homepage: discovered team/about/contact/legal pages first, then the usual paths.
 MAX_EXTRA_PAGES = 5
+HN_SOURCES = frozenset({"show hn", "launch hn", "hn hiring"})
 WEB_SEARCH_COOLDOWN_SECONDS = 8.0
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -208,11 +210,17 @@ def _extract_socials(text: str, existing: list[dict[str, str]] | None = None) ->
         found[key] = {"platform": platform, "url": url}
 
     priority = {"linkedin": 6, "x": 5, "github": 4, "youtube": 3, "crunchbase": 3, "instagram": 2, "tiktok": 2, "facebook": 1}
-    return sorted(
+    # One link per platform: the company's own page where there is one. Team members' profiles are listed with
+    # each person (see contacts.build_people), not here.
+    ranked = sorted(
         found.values(),
-        key=lambda item: (priority.get(item["platform"], 0), 1 if "/in/" in item["url"] else 0),
+        key=lambda item: (priority.get(item["platform"], 0), 0 if "/in/" in item["url"] else 1),
         reverse=True,
-    )[:6]
+    )
+    best: dict[str, dict[str, str]] = {}
+    for item in ranked:
+        best.setdefault(item["platform"], item)
+    return list(best.values())[:6]
 
 
 def _pick_best_email(candidates: list[str], site_host: str) -> str | None:
@@ -307,16 +315,16 @@ async def _step_b_resolve_from_author(
     social = None
 
     try:
-        if "show hn" in source or "hacker" in source:
+        if source in HN_SOURCES or "hacker" in source:
             raw = await fetch_with_safe_redirects(
-                session, f"https://hacker-news.firebaseio.com/v0/user/{author}.json"
+                session, f"https://hacker-news.firebaseio.com/v0/user/{quote(author, safe='')}.json"
             )
             if raw:
                 data = json.loads(raw.decode("utf-8", errors="ignore")) or {}
                 bio_text = data.get("about") or ""
 
         elif "github" in source:
-            raw = await fetch_with_safe_redirects(session, f"https://api.github.com/users/{author}")
+            raw = await fetch_with_safe_redirects(session, f"https://api.github.com/users/{quote(author, safe='')}")
             if raw:
                 u = json.loads(raw.decode("utf-8", errors="ignore")) or {}
                 blog = (u.get("blog") or "").strip()
@@ -332,7 +340,7 @@ async def _step_b_resolve_from_author(
 
         elif "reddit" in source:
             raw = await fetch_with_safe_redirects(
-                session, f"https://www.reddit.com/user/{author}/about.json"
+                session, f"https://www.reddit.com/user/{quote(author, safe='')}/about.json"
             )
             if raw:
                 data = json.loads(raw.decode("utf-8", errors="ignore")) or {}
@@ -460,6 +468,12 @@ async def research_lead_website(
             email_candidates.append((prof_email, "author_profile"))
         if lead.contact_email:
             email_candidates.append((lead.contact_email, lead.email_source or "website"))
+        # The post itself: a hiring post's contact address, a launch post's "we're Jane and Tom, the founders".
+        post_text = lead.raw_context or ""
+        if post_text:
+            for post_email in hidden_emails("", post_text) + EMAIL_RE.findall(post_text):
+                email_candidates.append((post_email, "post"))
+            people_found.extend(people_from_post(post_text, founders_post=(lead.source or "").lower() == "launch hn"))
         if prof_social:
             discovered_socials = _extract_socials(prof_social, discovered_socials)
         if lead.contact_social_url:
