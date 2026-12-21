@@ -305,3 +305,41 @@ def test_mx_check_never_puts_an_odd_domain_in_a_query(monkeypatch, bad):
 
     monkeypatch.setattr(enrichment, "fetch_with_safe_redirects", fake_fetch)
     assert asyncio.run(enrichment.check_domain_mx(None, bad)) is False
+
+
+@pytest.mark.parametrize("html,found", [
+    ('<video src="/hero.mp4">', True),
+    ('<script>player.load("https://cdn.site.io/clips/demo.webm")</script>', True),
+    ('<meta property="og:video" content="https://x.io/a.mp4">', True),
+    ('<source src="https://customer-1.cloudflarestream.com/abc/default.mp4">', True),
+    ('<link rel="manifest" href="/site.webmanifest">', False),
+    ('<img src="/hero.png">', False),
+])
+def test_a_product_video_is_seen_however_the_page_loads_it(html, found):
+    from app.services.enrichment import VIDEO_RE
+    assert bool(VIDEO_RE.search(html)) is found
+
+
+def test_a_gap_about_a_missing_video_is_dropped_when_the_page_has_one():
+    from app.services.enrichment import MISSING_VIDEO_GAP_RE
+    assert MISSING_VIDEO_GAP_RE.search("Lack of a prominent hero product video showing agents")
+    assert MISSING_VIDEO_GAP_RE.search("No product demo or hero video explaining polls")
+    assert not MISSING_VIDEO_GAP_RE.search("No public changelog link on homepage")
+
+
+@pytest.mark.parametrize("address,placeholder", [
+    ("jane@acme.io", True), ("user@company.com", True), ("maria@acme.example", True), ("john.doe@startup.io", True),
+    ("hello@example.org", True), ("founders@alterauth.com", False), ("vincent.voyer@gmail.com", False),
+    ("support@eventsend.io", False),
+])
+def test_sample_addresses_from_mockups_are_not_contacts(address, placeholder):
+    from app.core.filters import is_placeholder_email
+    from app.services.enrichment import _rank_emails
+    assert is_placeholder_email(address) is placeholder
+    ranked = [e["email"] for e in _rank_emails([(address, "website")], "eventsend.io")]
+    assert (ranked == []) is placeholder
+
+
+def test_an_address_on_the_companys_own_domain_is_kept_even_if_it_looks_like_a_sample():
+    from app.services.enrichment import _rank_emails
+    assert [e["email"] for e in _rank_emails([("jane@acme.io", "website")], "acme.io")] == ["jane@acme.io"]

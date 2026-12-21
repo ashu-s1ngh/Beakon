@@ -90,6 +90,30 @@ IGNORED_EMAIL_DOMAINS: frozenset[str] = frozenset({
     "w3.org",
 })
 
+# Sample addresses sites print in mock-ups and docs ("jane@acme.io", "user@company.com"): never a real contact.
+PLACEHOLDER_EMAIL_DOMAINS: frozenset[str] = frozenset({
+    "example.com", "example.org", "example.net", "company.com", "domain.com", "email.com", "test.com",
+    "yourcompany.com", "yourdomain.com", "yoursite.com", "mycompany.com", "mydomain.com", "website.com",
+})
+PLACEHOLDER_DOMAIN_LABELS: frozenset[str] = frozenset({"acme", "example", "yourcompany", "yourdomain", "foo", "bar"})
+PLACEHOLDER_SUFFIXES: tuple[str, ...] = (".example", ".test", ".invalid", ".localhost")
+PLACEHOLDER_LOCAL_PARTS: frozenset[str] = frozenset({
+    "user", "name", "you", "your", "yourname", "your.name", "firstname", "first.last", "firstname.lastname",
+    "john.doe", "jane.doe", "johndoe", "janedoe", "john", "jane", "test", "email", "username",
+})
+
+
+def is_placeholder_email(address: str) -> bool:
+    local, _, domain = (address or "").strip().lower().rpartition("@")
+    if not local or not domain:
+        return True
+    if domain in PLACEHOLDER_EMAIL_DOMAINS or domain.endswith(PLACEHOLDER_SUFFIXES):
+        return True
+    if domain.split(".")[0] in PLACEHOLDER_DOMAIN_LABELS:
+        return True
+    return local in PLACEHOLDER_LOCAL_PARTS
+
+
 IGNORED_EMAIL_PREFIXES: tuple[str, ...] = (
     "noreply@",
     "no-reply@",

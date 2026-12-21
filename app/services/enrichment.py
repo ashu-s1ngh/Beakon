@@ -17,6 +17,7 @@ from app.core.filters import (
     LEADERSHIP_EMAIL_PREFIXES as LEADERSHIP_PREFIXES,
     LOW_PRIORITY_EMAIL_PREFIXES,
     build_excluded_domains,
+    is_placeholder_email,
 )
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, OutreachProfile, RadarConfig
@@ -56,7 +57,20 @@ SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE |
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 FOUNDER_EMAIL_PREFIXES = ("founder", "ceo", "cto", "coo")
 GROWTH_SALES_EMAIL_PREFIXES = ("growth", "sales", "partnerships")
-VIDEO_RE = re.compile(r"<video\b|youtube\.com/embed|youtu\.be/|vimeo\.com/|loom\.com/|wistia\.", re.IGNORECASE)
+# A product video on the page, in the HTML as served: a player tag, an embed, a hosted-video service, a share-card
+# video, or a video file a script will play (".webm" alone, so "site.webmanifest" isn't one).
+VIDEO_RE = re.compile(
+    r"<video\b|youtube\.com/embed|youtube-nocookie\.com/embed|youtu\.be/|vimeo\.com/|loom\.com/|wistia\."
+    r"|cloudflarestream\.com|stream\.mux\.com|vidyard\.com|og:video|\.(?:mp4|webm|m3u8)\b",
+    re.IGNORECASE,
+)
+VIDEO_FACT = {
+    True: "the homepage already has a product video; don't say it lacks one",
+    False: "none found on the homepage",
+    None: "not checked; don't claim either way",
+}
+# A gap the model wrote about a missing video, dropped when the page plainly has one.
+MISSING_VIDEO_GAP_RE = re.compile(r"\b(?:no|lack|lacks|lacking|missing|without|absent|needs?)\b.{0,60}\bvideo", re.IGNORECASE)
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
 # One alternative per platform, each with its own handle shape. (The old single pattern put a `/` after
 # `youtube.com/@`, so no YouTube link ever matched.)
@@ -141,6 +155,10 @@ def _rank_emails(
         if any(email.startswith(prefix) for prefix in IGNORED_EMAIL_PREFIXES):
             continue
         domain = email.split("@", 1)[1]
+        own_site = bool(site_host) and (domain == site_host or site_host.endswith(f".{domain}"))
+        # A sample address in a mock-up is dropped; one on the company's own domain is theirs, whatever it looks like.
+        if is_placeholder_email(email) and not own_site:
+            continue
         if "." not in domain or domain in IGNORED_EMAIL_DOMAINS:
             continue
         if email not in by_addr or src in {"mailto", "form"}:
@@ -673,7 +691,8 @@ async def research_lead_website(
             f"Company: {lead.company_name or lead.author}\n"
             f"Signal ({lead.source}): {lead.title}\n"
             f"Website: {website or 'Not found'}\n"
-            f"Our Offer: {offer_text}\n\n"
+            f"Our Offer: {offer_text}\n"
+            f"Homepage video: {VIDEO_FACT[hero_video]}\n\n"
             f"Candidate Emails: {json.dumps([e['email'] for e in ranked_emails])}\n"
             f"People Found On Site: {json.dumps([{'name': p['name'], 'role': p['role']} for p in people])}\n\n"
             f"<scraped_data>\nContext: {lead.raw_context or 'N/A'}\n\n"
@@ -718,6 +737,8 @@ async def research_lead_website(
     merged_gaps = list(fallback_gaps)
     if audit:
         for gap in audit.detected_gaps:
+            if hero_video and MISSING_VIDEO_GAP_RE.search(gap):
+                continue
             if gap not in merged_gaps:
                 merged_gaps.append(gap)
 
