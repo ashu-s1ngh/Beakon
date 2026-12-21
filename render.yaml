@@ -19,8 +19,17 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
+      # Render's free plan blocks SMTP ports; Gmail goes over Google's HTTPS API instead.
       - key: OUTREACH_PROVIDER
-        value: resend
+        value: auto
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
+      - key: GMAIL_SENDER
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: OUTREACH_FROM_EMAIL

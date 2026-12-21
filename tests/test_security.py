@@ -2655,7 +2655,8 @@ def test_app_names_cooldown_on_these_three_lines_and_nowhere_else():
 # S11o: the test above reads the `.py` files under `app/`. A `Cooldown` built in a package outside `app/` and imported
 # by the app passes it, wherever Python finds that package, and so does code loaded by name or by path (`importlib`,
 # `runpy`); what each of these needs is an import of a module the app does not import today. So the list is held:
-# the imports of every `.py` file under `app/`, wherever they stand, name these 27 top-level modules and no other,
+# the imports of every `.py` file under `app/`, wherever they stand, name these top-level modules and no other,
+# (`base64` added in session 36: the Gmail API takes the message base64url-encoded)
 # and none is relative. What it costs: every new module the app imports, from the standard library too, fails this
 # test until the list is changed, openly. What it cannot see: a module that no import names by its own first name:
 # `__import__(...)`, a module that is an attribute of an imported one (`logging.sys`, also written
@@ -2669,7 +2670,7 @@ def test_app_imports_these_27_top_level_modules_and_none_relatively():
     assert [ast.unparse(node) for node in imports if getattr(node, "level", 0)] == []
     named = [[node.module] if isinstance(node, ast.ImportFrom) else [alias.name for alias in node.names] for node in imports]
     assert sorted({name.split(".")[0] for names in named for name in names}) == [
-        "aiohttp", "app", "apscheduler", "asyncio", "collections", "contextlib", "csv", "dataclasses", "datetime",
+        "aiohttp", "app", "apscheduler", "asyncio", "base64", "collections", "contextlib", "csv", "dataclasses", "datetime",
         "email", "errno", "fastapi", "hmac", "html", "io", "ipaddress", "itertools", "json", "logging", "math", "os", "pathlib",
         "pydantic", "pydantic_core", "pydantic_settings", "re", "smtplib", "sqlalchemy", "ssl", "starlette", "time", "typing",
         "unicodedata", "urllib", "xml",

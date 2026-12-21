@@ -37,6 +37,16 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 **Tests:** new `tests/test_outreach_tracking.py` (44 tests). Mutation check: dropping the email-only filter in the repeat-send guard, or the platform filter in the cap, each fails a test. Changed on purpose: the cap test (marking sent is no longer capped; the cap is shown on platform sends), the MX test (an unverified address is checked live), the pitch fallback tests (new wording, `(email, dm)` return). Full suite: 1124 passed, 2 skipped; the `repo/` failure remains.
 
+### Session 36, continued: Gmail over HTTPS, so the live site can send
+
+**Pushed** `7f9e0c5`; Render deployed it in about 70 s. **Deleted** the stray `repo/` copy (owner's OK); the root-folder test passes again.
+
+**Found:** the live site could not send at all. Render's free plan blocks outbound SMTP ports 25, 465 and 587 (since 2025-09-26), and Resend sends only from a verified domain, which the owner doesn't have yet (no website). Also the From name on Render was "LeadSense", which tells every prospect the tool's name.
+
+**Done:** a `gmail` provider (`_send_via_gmail`) that uses Google's HTTPS API: a refresh token for an access token, then `users/me/messages/send`. Only those two fixed Google addresses are called; errors carry the status only, never a token or Google's text. "auto" now prefers Gmail, then Resend, then SMTP. The From name is a profile setting (`OutreachProfile.from_name`, migration `l3a4b5c6d7e8`), built with `formataddr` so a name can't add an address or a header. `render.yaml` gains the `GMAIL_*` variables. The one-time sign-in helper is `docs/tools/gmail_auth.py` (PKCE, random state, loopback on 127.0.0.1, scope `gmail.send` only); it lives outside `app/` so the server's pinned import list grows only by `base64`. Tests: `tests/test_gmail_sending.py`, 16.
+
+**Owner's details for outreach:** Ashu Singh, Kora Studios; Instagram as the portfolio (no website yet); services: video editing, product launch videos, shoots, automations and AI automations, micro-SaaS apps. Not set on the live site yet: no API key in this session.
+
 ---
 
 ## 2026-12-18, session 35: the dashboard rebuilt on the approved design

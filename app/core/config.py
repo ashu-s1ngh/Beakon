@@ -24,6 +24,17 @@ def plain_token(secret: SecretStr) -> SecretStr:
         raise ValueError("GITHUB_TOKEN may hold only ASCII letters, digits, _ and -, at most 255 of them")
     return SecretStr(token)
 
+# Google's OAuth values (client secret, refresh token) go into a form body and a header: printable ASCII, no spaces.
+OAUTH_VALUE_PATTERN = r"[\x21-\x7e]{0,2048}"
+
+
+def header_safe(secret: SecretStr) -> SecretStr:
+    value = secret.get_secret_value().strip()
+    if not re.fullmatch(OAUTH_VALUE_PATTERN, value):
+        raise ValueError("Gmail credentials may hold only printable characters, no spaces or line breaks")
+    return SecretStr(value)
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "LeadSense"
     # The address of a real database carries its password; `repr=False` leaves it out of `repr` and `str` of the settings.
@@ -86,7 +97,13 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
 
     # Outbound email delivery ("auto" | "resend" | "smtp")
-    OUTREACH_PROVIDER: Literal["auto", "resend", "smtp"] = "auto"
+    OUTREACH_PROVIDER: Literal["auto", "gmail", "resend", "smtp"] = "auto"
+    # Gmail over Google's HTTPS API: for hosts that block SMTP ports (Render's free plan). The refresh token comes from
+    # `python docs/tools/gmail_auth.py`, and allows sending only (scope gmail.send), nothing else in the mailbox.
+    GMAIL_CLIENT_ID: str = ""
+    GMAIL_CLIENT_SECRET: Annotated[SecretStr, AfterValidator(header_safe), BeforeValidator(hide_token)] = SecretStr("")
+    GMAIL_REFRESH_TOKEN: Annotated[SecretStr, AfterValidator(header_safe), BeforeValidator(hide_token)] = SecretStr("")
+    GMAIL_SENDER: str = ""
     RESEND_API_KEY: Annotated[SecretStr, AfterValidator(plain_token), BeforeValidator(hide_token)] = SecretStr("")
     RESEND_FROM_EMAIL: str = ""
     SMTP_HOST: str = ""

@@ -1533,6 +1533,7 @@
     const SAMPLE_SLOTS = [1, 2, 3];
     function fillProfileForm(p) {
         $('pf-name').value = p.sender_name || '';
+        $('pf-from').value = p.from_name || '';
         $('pf-title').value = p.sender_title || '';
         $('pf-portfolio').value = p.portfolio_url || '';
         $('pf-booking').value = p.booking_url || '';
@@ -1568,6 +1569,7 @@
         if (work.some((w) => !w.title || !w.url)) { showToast('Each piece of work needs a title and a link.'); return; }
         const payload = {
             sender_name: $('pf-name').value.trim(),
+            from_name: $('pf-from').value.trim(),
             sender_title: $('pf-title').value.trim(),
             portfolio_url: $('pf-portfolio').value.trim(),
             booking_url: $('pf-booking').value.trim(),

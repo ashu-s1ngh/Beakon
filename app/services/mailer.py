@@ -1,6 +1,8 @@
 import asyncio
+import base64
 from dataclasses import dataclass
 from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
 import smtplib
 import ssl
 
@@ -43,13 +45,84 @@ def _append_signature(body: str, signature: str) -> str:
     return f"{clean_body}\n\n{block}"
 
 
-def _build_from_header(from_email: str) -> str:
+GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+
+
+def _clean_name(name: str) -> str:
+    # One line, no control characters: a name goes into a header.
+    return " ".join("".join(ch for ch in (name or "") if ch.isprintable()).split())[:80]
+
+
+def _build_from_header(from_email: str, from_name: str = "") -> str:
     if not from_email or "@" not in from_email:
         raise MailerConfigError("A valid sender email must be configured before sending.")
-    from_name = settings.OUTREACH_FROM_NAME.strip()
-    if from_name:
-        return f"{from_name} <{from_email}>"
-    return from_email
+    name = _clean_name(from_name) or _clean_name(settings.OUTREACH_FROM_NAME)
+    # formataddr quotes a name with commas or quotes, so it can't become a second address.
+    return formataddr((name, from_email)) if name else from_email
+
+
+def _build_message(*, to_email: str, subject: str, body: str, from_header: str, domain: str) -> EmailMessage:
+    msg = EmailMessage()
+    msg["From"] = from_header
+    msg["To"] = to_email
+    msg["Subject"] = subject
+    msg["Message-ID"] = make_msgid(domain=domain or None)
+    if settings.OUTREACH_REPLY_TO.strip():
+        msg["Reply-To"] = settings.OUTREACH_REPLY_TO.strip()
+    msg.set_content(body)
+    return msg
+
+
+def gmail_configured() -> bool:
+    return all((
+        settings.GMAIL_CLIENT_ID.strip(),
+        settings.GMAIL_CLIENT_SECRET.get_secret_value(),
+        settings.GMAIL_REFRESH_TOKEN.get_secret_value(),
+        "@" in settings.GMAIL_SENDER,
+    ))
+
+
+async def _send_via_gmail(*, to_email: str, subject: str, body: str, from_header: str) -> SendResult:
+    """Two HTTPS calls to Google: a short-lived access token from the refresh token, then the message itself.
+    Neither the tokens nor Google's own error text are put in what is raised or logged: only the status."""
+    sender = settings.GMAIL_SENDER.strip()
+    msg = _build_message(to_email=to_email, subject=subject, body=body, from_header=from_header,
+                         domain=sender.rsplit("@", 1)[-1])
+    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+    timeout = aiohttp.ClientTimeout(total=15)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                GMAIL_TOKEN_URL,
+                data={
+                    "client_id": settings.GMAIL_CLIENT_ID.strip(),
+                    "client_secret": settings.GMAIL_CLIENT_SECRET.get_secret_value(),
+                    "refresh_token": settings.GMAIL_REFRESH_TOKEN.get_secret_value(),
+                    "grant_type": "refresh_token",
+                },
+            ) as resp:
+                token_data = await resp.json(content_type=None)
+                access = token_data.get("access_token") if isinstance(token_data, dict) else None
+                if resp.status >= 400 or not isinstance(access, str) or not access:
+                    raise MailerSendError(
+                        f"Gmail sign-in was refused ({resp.status}). Run `python docs/tools/gmail_auth.py` again "
+                        "and update GMAIL_REFRESH_TOKEN."
+                    )
+            async with session.post(
+                GMAIL_SEND_URL,
+                headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json"},
+                json={"raw": raw},
+            ) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status >= 400:
+                    raise MailerSendError(f"Gmail refused the message ({resp.status}).")
+                msg_id = data.get("id") if isinstance(data, dict) else None
+                return SendResult(provider="gmail", message_id=str(msg_id) if msg_id else msg.get("Message-ID"))
+    except MailerSendError:
+        raise
+    except Exception as exc:
+        raise MailerSendError(f"Gmail request failed: {type(exc).__name__}") from None
 
 
 def _send_via_smtp(
@@ -60,13 +133,8 @@ def _send_via_smtp(
     from_header: str,
     from_email: str,
 ) -> SendResult:
-    msg = EmailMessage()
-    msg["From"] = from_header
-    msg["To"] = to_email
-    msg["Subject"] = subject
-    if settings.OUTREACH_REPLY_TO.strip():
-        msg["Reply-To"] = settings.OUTREACH_REPLY_TO.strip()
-    msg.set_content(body)
+    msg = _build_message(to_email=to_email, subject=subject, body=body, from_header=from_header,
+                         domain=from_email.rsplit("@", 1)[-1])
 
     host = settings.SMTP_HOST.strip()
     port = settings.SMTP_PORT
@@ -148,6 +216,7 @@ async def send_outreach_email(
     body: str,
     provider: str | None = None,
     signature: str = "",
+    from_name: str = "",
 ) -> SendResult:
     """Send a single plain-text outreach email via Resend or SMTP, with the sender's signature and the opt-out line."""
     mode = provider or settings.OUTREACH_PROVIDER
@@ -155,8 +224,24 @@ async def send_outreach_email(
     has_smtp = bool(settings.SMTP_HOST.strip())
     full_body = _append_unsubscribe_footer(_append_signature(body, signature))
 
-    use_resend = mode == "resend" or (mode == "auto" and has_resend)
-    use_smtp = mode == "smtp" or (mode == "auto" and not has_resend and has_smtp)
+    has_gmail = gmail_configured()
+
+    # "auto" prefers the owner's own Gmail (best delivery for one-to-one email), then Resend, then SMTP.
+    use_gmail = mode == "gmail" or (mode == "auto" and has_gmail)
+    use_resend = not use_gmail and (mode == "resend" or (mode == "auto" and has_resend))
+    use_smtp = not use_gmail and not use_resend and (mode == "smtp" or (mode == "auto" and has_smtp))
+
+    if use_gmail:
+        if not has_gmail:
+            raise MailerConfigError(
+                "Gmail isn't set up: GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN and GMAIL_SENDER are needed."
+            )
+        return await _send_via_gmail(
+            to_email=to_email,
+            subject=subject,
+            body=full_body,
+            from_header=_build_from_header(settings.GMAIL_SENDER.strip(), from_name),
+        )
 
     if use_resend:
         if not has_resend:
@@ -166,7 +251,7 @@ async def send_outreach_email(
             to_email=to_email,
             subject=subject,
             body=full_body,
-            from_header=_build_from_header(from_email),
+            from_header=_build_from_header(from_email, from_name),
         )
 
     if use_smtp:
@@ -178,8 +263,8 @@ async def send_outreach_email(
             to_email=to_email,
             subject=subject,
             body=full_body,
-            from_header=_build_from_header(from_email),
+            from_header=_build_from_header(from_email, from_name),
             from_email=from_email,
         )
 
-    raise MailerConfigError("No email provider configured. Set RESEND_API_KEY or SMTP_HOST in .env.")
+    raise MailerConfigError("No email provider configured. Set up Gmail (GMAIL_*), RESEND_API_KEY or SMTP_HOST.")

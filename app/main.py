@@ -129,6 +129,10 @@ def _sync_schema(sync_conn) -> None:
         for col_name, col_type in NEW_OUTREACH_COLUMNS:
             if col_name not in outreach_cols:
                 sync_conn.execute(text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_type}"))
+    if inspector.has_table("outreach_profiles"):
+        profile_cols = {col["name"] for col in inspector.get_columns("outreach_profiles")}
+        if "from_name" not in profile_cols:
+            sync_conn.execute(text("ALTER TABLE outreach_profiles ADD COLUMN from_name VARCHAR(80) NOT NULL DEFAULT ''"))
     if inspector.has_table("radar_configs"):
         radar_cols = {col["name"] for col in inspector.get_columns("radar_configs")}
         if "agency_mode" not in radar_cols:

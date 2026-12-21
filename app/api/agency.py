@@ -492,7 +492,8 @@ async def send_outreach_entry(
         raise HTTPException(status_code=409, detail="Outreach entry is already sending or sent.")
     await db.commit()
 
-    signature = build_signature(await load_profile(db))
+    profile = await load_profile(db)
+    signature = build_signature(profile)
     try:
         result = await send_outreach_email(
             to_email=recipient,
@@ -500,6 +501,7 @@ async def send_outreach_entry(
             body=log.body,
             provider=payload.provider if payload else None,
             signature=signature,
+            from_name=(profile.from_name if profile is not None else "") or "",
         )
     except MailerConfigError as err:
         await db.execute(

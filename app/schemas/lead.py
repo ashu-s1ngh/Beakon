@@ -369,6 +369,7 @@ class OutreachProfileUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     sender_name: Annotated[str, StringConstraints(max_length=80), PLAIN] = ""
+    from_name: Annotated[str, StringConstraints(max_length=80), PLAIN] = ""
     sender_title: Annotated[str, StringConstraints(max_length=120), PLAIN] = ""
     portfolio_url: str = ""
     booking_url: str = ""
@@ -382,7 +383,7 @@ class OutreachProfileUpdate(BaseModel):
     def links_are_public_https(cls, value: object) -> str:
         return _optional_public_url(value)
 
-    @field_validator("sender_name", "sender_title")
+    @field_validator("sender_name", "sender_title", "from_name")
     @classmethod
     def one_line(cls, value: str) -> str:
         return " ".join(value.split())
@@ -392,6 +393,7 @@ class OutreachProfileResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     sender_name: str = ""
+    from_name: str = ""
     sender_title: str = ""
     portfolio_url: str = ""
     booking_url: str = ""
@@ -406,7 +408,7 @@ class OutreachProfileResponse(BaseModel):
 class OutreachSendRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    provider: Optional[Literal["auto", "smtp", "resend"]] = None
+    provider: Optional[Literal["auto", "gmail", "smtp", "resend"]] = None
 
 
 class OutreachResponse(BaseModel):
