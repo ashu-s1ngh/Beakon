@@ -54,11 +54,32 @@ SEND_AS_PATTERN = r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 
 
 def address_list(value: str) -> str:
-    items = [item.strip().lower() for item in (value or "").split(",") if item.strip()]
-    for item in items:
-        if len(item) > 254 or not re.fullmatch(SEND_AS_PATTERN, item):
-            raise ValueError("GMAIL_SEND_AS must be email addresses separated by commas")
-    return ",".join(dict.fromkeys(items))
+    """Addresses as people type them: commas or semicolons between, a name and <...> around, quotes or
+    mailto: in front. What's kept is the bare addresses, lowercased; anything else names the piece it can't read."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value or ""):
+        raise ValueError("GMAIL_SEND_AS can't hold line breaks or control characters")
+    found: list[str] = []
+    for piece in re.split(r"[,;]", value or ""):
+        piece = piece.strip().strip("'\"").strip()
+        if not piece:
+            continue
+        inside = re.search(r"<([^<>]*)>", piece)
+        candidate = (inside.group(1) if inside else piece).strip().strip("'\"").lower()
+        candidate = candidate.removeprefix("mailto:").strip()
+        if len(candidate) > 254 or not re.fullmatch(SEND_AS_PATTERN, candidate):
+            raise ValueError(f"GMAIL_SEND_AS: {piece[:60]!r} isn't an email address. Use name@domain.com, comma-separated")
+        found.append(candidate)
+    return ",".join(dict.fromkeys(found))
+
+
+# A provider key that goes into a request: printable ASCII, no spaces or quotes around it.
+def api_key(name: str):
+    def check(secret: SecretStr) -> SecretStr:
+        key = secret.get_secret_value().strip().strip("'\"").strip()
+        if not re.fullmatch(r"[\x21-\x7e]{0,512}", key):
+            raise ValueError(f"{name} may hold only printable characters, with no spaces or line breaks")
+        return SecretStr(key)
+    return check
 
 
 class Settings(BaseSettings):
@@ -152,7 +173,7 @@ class Settings(BaseSettings):
     ALERT_MIN_SCORE: int = Field(default=80, ge=1, le=100)
 
     # Reoon (reoon.com) checks that the inbox itself exists before an email goes out. Empty: only the free checks.
-    EMAIL_VERIFY_API_KEY: Annotated[SecretStr, AfterValidator(plain_token), BeforeValidator(hide_token)] = SecretStr("")
+    EMAIL_VERIFY_API_KEY: Annotated[SecretStr, AfterValidator(api_key("EMAIL_VERIFY_API_KEY")), BeforeValidator(hide_token)] = SecretStr("")
 
     # SQLAlchemy's own error for an address it cannot read repeats the piece it stopped at, and with the `@host` left
     # out that piece is the password; the engine is built when the app is imported, so it would be printed at start-up.

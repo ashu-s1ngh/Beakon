@@ -159,3 +159,16 @@ def test_an_unclear_answer_still_sends_and_is_asked_again_next_time(client, sess
 def test_providers_say_which_check_runs(client, monkeypatch):
     monkeypatch.setattr(email_check.settings, "EMAIL_VERIFY_API_KEY", SecretStr(""))
     assert client.get("/outreach/providers").json()["email_check"] == "basic"
+
+
+@pytest.mark.parametrize("value,ok", [
+    ("abc123", "abc123"), ('"Ab.c$1/2+="', "Ab.c$1/2+="), ("", ""), ("ab c", None), ("ab\nc", None),
+])
+def test_the_reoon_key_takes_any_printable_key_and_never_repeats_it(value, ok):
+    from app.core.config import Settings
+    if ok is None:
+        with pytest.raises(Exception) as err:
+            Settings(_env_file=None, EMAIL_VERIFY_API_KEY=value)
+        assert "EMAIL_VERIFY_API_KEY" in str(err.value) and value not in str(err.value)
+    else:
+        assert Settings(_env_file=None, EMAIL_VERIFY_API_KEY=value).EMAIL_VERIFY_API_KEY.get_secret_value() == ok

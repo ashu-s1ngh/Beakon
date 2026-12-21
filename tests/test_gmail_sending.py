@@ -365,3 +365,18 @@ def test_a_follow_up_goes_from_the_address_the_first_email_used(gmail_env, clien
     assert seen == ["hello@korastudios.example", "hello@korastudios.example"]
     bad = client.post(f"/outreach/{second['id']}/send", json={"from_email": "nope"})
     assert bad.status_code == 422
+
+
+@pytest.mark.parametrize("value,ok", [
+    ("Kora Studios <Hello@Kora.example>", "hello@kora.example"),
+    ('"hello@kora.example"; mailto:ashu@gmail.com', "hello@kora.example,ashu@gmail.com"),
+    ("  hello@kora.example ,", "hello@kora.example"),
+    ("a@kora.example b@kora.example", None),
+])
+def test_send_as_takes_addresses_the_way_people_paste_them(value, ok):
+    from app.core.config import Settings
+    if ok is None:
+        with pytest.raises(Exception, match="GMAIL_SEND_AS"):
+            Settings(_env_file=None, GMAIL_SEND_AS=value)
+    else:
+        assert Settings(_env_file=None, GMAIL_SEND_AS=value).GMAIL_SEND_AS == ok
