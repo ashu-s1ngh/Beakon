@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 
 def test_research_lead_extracts_email_checks_mx_and_detects_gaps(client, monkeypatch):
     lead_resp = client.post(
@@ -260,3 +262,46 @@ def test_show_hn_with_arxiv_url_resolves_real_company_from_raw_context(client, m
     data = resp.json()
     assert data["lead"]["website_url"] == "https://sitefire.ai"
     assert data["lead"]["contact_email"] == "jochen@sitefire.ai"
+
+def _mx_answer(*records, status=0):
+    return json.dumps({"Status": status, "Answer": [{"type": 15, "data": r} for r in records]}).encode()
+
+
+@pytest.mark.parametrize("google,cloudflare,expected,asked", [
+    (_mx_answer("10 mx.acme.io."), None, True, ["dns.google"]),
+    (None, _mx_answer("10 mx.acme.io."), True, ["dns.google", "cloudflare"]),           # Google down: Cloudflare answers
+    (b"<html>503</html>", _mx_answer("10 mx.acme.io."), True, ["dns.google", "cloudflare"]),
+    (_mx_answer(status=2), _mx_answer("5 mx.acme.io."), True, ["dns.google", "cloudflare"]),  # SERVFAIL is no answer
+    (_mx_answer(status=3), _mx_answer("10 mx.acme.io."), False, ["dns.google"]),       # NXDOMAIN is an answer
+    (_mx_answer("0 ."), None, False, ["dns.google"]),                                   # RFC 7505 null MX
+    (_mx_answer(), None, False, ["dns.google"]),                                        # no MX at all
+    (None, None, False, ["dns.google", "cloudflare"]),                                 # both down: refuse
+])
+def test_mx_check_falls_back_to_a_second_resolver_only_when_the_first_gives_no_answer(monkeypatch, google, cloudflare, expected, asked):
+    import asyncio
+    from app.services import enrichment
+
+    calls = []
+
+    async def fake_fetch(session, url, **kwargs):
+        calls.append((url, kwargs.get("params"), kwargs.get("headers")))
+        return google if "dns.google" in url else cloudflare
+
+    monkeypatch.setattr(enrichment, "fetch_with_safe_redirects", fake_fetch)
+    assert asyncio.run(enrichment.check_domain_mx(None, "Acme.io")) is expected
+    assert [("dns.google" if "dns.google" in u else "cloudflare") for u, _, _ in calls] == asked
+    assert all(params == {"name": "acme.io", "type": "MX"} for _, params, _ in calls)
+    if len(calls) > 1:
+        assert calls[1][2] == {"Accept": "application/dns-json"}
+
+
+@pytest.mark.parametrize("bad", ["x.com&type=A", "acme.io/../x", "a b.io", "localhost", "1.2.3.4", "-acme.io", "", "acme"])
+def test_mx_check_never_puts_an_odd_domain_in_a_query(monkeypatch, bad):
+    import asyncio
+    from app.services import enrichment
+
+    async def fake_fetch(session, url, **kwargs):
+        raise AssertionError("no lookup for an odd domain")
+
+    monkeypatch.setattr(enrichment, "fetch_with_safe_redirects", fake_fetch)
+    assert asyncio.run(enrichment.check_domain_mx(None, bad)) is False

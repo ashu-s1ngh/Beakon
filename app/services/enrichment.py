@@ -243,21 +243,56 @@ def _pick_best_email(candidates: list[str], site_host: str) -> str | None:
     return ranked[0]["email"] if ranked else None
 
 
-async def check_domain_mx(session: aiohttp.ClientSession, domain: str) -> bool:
-    """Check whether `domain` has MX records via public HTTPS DNS-over-HTTPS."""
-    clean_domain = (domain or "").strip().lower()
-    if not clean_domain or "." not in clean_domain:
-        return False
-    url = f"https://dns.google/resolve?name={clean_domain}&type=MX"
+# Two public DNS-over-HTTPS resolvers: the second is asked only when the first gives no answer (down, rate
+# limited, a server error), so one bad minute at one provider doesn't refuse every send.
+MX_RESOLVERS: tuple[tuple[str, dict[str, str]], ...] = (
+    ("https://dns.google/resolve", {}),
+    ("https://cloudflare-dns.com/dns-query", {"Accept": "application/dns-json"}),
+)
+HOSTNAME_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _mx_verdict(raw: bytes | None) -> bool | None:
+    """True or False when the resolver answered; None when it didn't, so the next one is asked."""
+    if not raw:
+        return None
     try:
-        raw = await fetch_with_safe_redirects(session, url, rate_limit_message="DNS lookup rate limited")
-        if not raw:
-            return False
         data = json.loads(raw.decode("utf-8", errors="ignore"))
-        answers = data.get("Answer") or []
-        return data.get("Status") == 0 and any(ans.get("type") == 15 for ans in answers)
-    except Exception:
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    status = data.get("Status")
+    if status == 3:  # NXDOMAIN: the domain doesn't exist
         return False
+    if status != 0:
+        return None
+    exchanges = [
+        str(ans.get("data", "")).split()[-1] if str(ans.get("data", "")).split() else ""
+        for ans in (data.get("Answer") or []) if isinstance(ans, dict) and ans.get("type") == 15
+    ]
+    # RFC 7505 null MX ("0 .") says the domain accepts no mail at all.
+    return any(exchange not in ("", ".") for exchange in exchanges)
+
+
+async def check_domain_mx(session: aiohttp.ClientSession, domain: str) -> bool:
+    """Whether `domain` has mail servers (MX), asked over HTTPS of a public resolver, with a second as fallback.
+    The domain must be a plain hostname: it is put in the query, so nothing else may ride along."""
+    clean_domain = (domain or "").strip().lower().rstrip(".")
+    if not HOSTNAME_RE.match(clean_domain):
+        return False
+    for url, headers in MX_RESOLVERS:
+        try:
+            raw = await fetch_with_safe_redirects(
+                session, url, params={"name": clean_domain, "type": "MX"}, headers=headers or None,
+                rate_limit_message="DNS lookup rate limited",
+            )
+        except Exception:
+            raw = None
+        verdict = _mx_verdict(raw)
+        if verdict is not None:
+            return verdict
+    return False
 
 
 async def _step_a_resolve_from_post(
