@@ -173,7 +173,7 @@
 ## P4 — Production & Multi-Tenant SaaS Readiness (Phase 2)
 
 ### [x] `P4.1` Structured Observability, Graceful Pool Shutdown (`Q19`), and Threat Model (`S30`)
-- **Status:** Done 2026-12-21 (`6294e74`, `c3830e3`): CancelledError logged once; `.github/workflows/test.yml` runs the suite on every push (green). Engine disposal was already in place. Not done: the written threat model (S30).
+- **Status:** Done 2026-12-21 (`6294e74`, `c3830e3`): CancelledError logged once; `.github/workflows/test.yml` runs the suite on every push (green). Engine disposal was already in place. Threat model: `docs/THREAT_MODEL.md`.
 - **Files:** `app/main.py`, `app/services/automation.py`, `PRD.md`
 - **Steps:**
   1. Call `await engine.dispose()` on lifespan shutdown in `app/main.py`.
