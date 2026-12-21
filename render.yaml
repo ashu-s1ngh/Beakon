@@ -36,6 +36,8 @@ services:
         sync: false
       - key: EMAIL_VERIFY_API_KEY
         sync: false
+      - key: MCP_ACCESS_KEY
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: OUTREACH_FROM_EMAIL

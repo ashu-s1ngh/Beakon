@@ -82,6 +82,13 @@ def api_key(name: str):
     return check
 
 
+def mcp_key(secret: SecretStr) -> SecretStr:
+    key = api_key("MCP_ACCESS_KEY")(secret)
+    if key.get_secret_value() and len(key.get_secret_value()) < 32:
+        raise ValueError("MCP_ACCESS_KEY must be at least 32 characters (a long random key)")
+    return key
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "LeadSense"
     # The address of a real database carries its password; `repr=False` leaves it out of `repr` and `str` of the settings.
@@ -174,6 +181,9 @@ class Settings(BaseSettings):
 
     # Reoon (reoon.com) checks that the inbox itself exists before an email goes out. Empty: only the free checks.
     EMAIL_VERIFY_API_KEY: Annotated[SecretStr, AfterValidator(api_key("EMAIL_VERIFY_API_KEY")), BeforeValidator(hide_token)] = SecretStr("")
+
+    # The key Claude (Duet, claude.ai) sends to use LeadSense as a connector at /mcp. Empty: the connector is off.
+    MCP_ACCESS_KEY: Annotated[SecretStr, AfterValidator(mcp_key), BeforeValidator(hide_token)] = SecretStr("")
 
     # SQLAlchemy's own error for an address it cannot read repeats the piece it stopped at, and with the `@host` left
     # out that piece is the password; the engine is built when the app is imported, so it would be printed at start-up.
