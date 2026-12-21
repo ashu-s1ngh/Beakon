@@ -151,7 +151,7 @@ def test_send_outreach_requires_mx_and_blocks_duplicate_company_domain(client, s
 
 
 def test_concurrent_send_only_sends_once_and_failure_reverts_draft(client, session_factory, monkeypatch):
-    import httpx
+    import httpx2 as httpx  # the client Starlette's test client uses (requirements-dev.txt); `httpx` may not be installed
     from app.main import app as fastapi_app
 
     send_calls = 0

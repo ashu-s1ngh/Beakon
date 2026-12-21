@@ -154,6 +154,7 @@ def test_asking_for_gmail_without_its_settings_is_a_config_error(gmail_env, monk
 def test_auto_without_gmail_falls_back_to_resend(gmail_env, monkeypatch):
     gmail_env()
     monkeypatch.setattr(mailer.settings, "GMAIL_SENDER", "")
+    monkeypatch.setattr(mailer.settings, "RESEND_FROM_EMAIL", "ashu@kora.example")  # not left to the local .env
     calls = []
 
     async def fake_resend(**kwargs):
