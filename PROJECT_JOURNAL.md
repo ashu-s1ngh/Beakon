@@ -37,6 +37,16 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 **Tests:** new `tests/test_outreach_tracking.py` (44 tests). Mutation check: dropping the email-only filter in the repeat-send guard, or the platform filter in the cap, each fails a test. Changed on purpose: the cap test (marking sent is no longer capped; the cap is shown on platform sends), the MX test (an unverified address is checked live), the pitch fallback tests (new wording, `(email, dm)` return). Full suite: 1124 passed, 2 skipped; the `repo/` failure remains.
 
+### Session 37, continued: trying to break it
+
+**Sent:** 11 first emails through Gmail (21:05 to 21:42, 3 to 4 minutes apart) after a test to the owner's own address. Gmail is connected on Render; the OAuth app is in Testing (no website for a privacy-policy link), so the refresh token expires after 7 days.
+
+**Bugs found and fixed:** Gmail sends were not counted in the daily cap (`71fce9e`); contact emails with quoted local parts or IP-address domains were saved and sent, and `a@b` was silently dropped (`71fce9e`). Follow-ups went out as new emails; now they are replies in the first email's thread (`2ce1693`, migration `m4b5c6d7e8f9`).
+
+**Held up under attack:** no API docs exposed, every data route needs the key, CORS refuses other sites, strict CSP; header injection, control characters, oversized bodies, unsafe links, re-sending, deleting sent history, opt-out bypass by letter case, and the second-email-per-company rule all refused. An expired Gmail token fails cleanly and keeps the draft.
+
+**Still open:** the 11 open items in `TODO.md` (P1 to P4), replies are logged by hand (the Gmail permission is send-only), and the Testing-mode token needs renewing weekly.
+
 ### Session 37 (2026-12-21): using the live site
 
 **Set on the live site** (through the owner's Chrome): the outreach profile (Ashu Singh, Founder, Kora Studios; From name "Ashu from Kora Studios"; Instagram as portfolio, with a P.S. that the studio is new and its work is on @xinomatix_) and the radar offer (launch videos, editing and shoots, AI automations, micro-SaaS).
