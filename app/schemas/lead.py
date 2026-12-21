@@ -514,7 +514,13 @@ class RadarConfigResponse(BaseModel):
     excluded_domains: str = ""
     negative_keywords: str = ""
     auto_tune: bool
+    expanded_keywords: list[str] = Field(default_factory=list)
     updated_at: datetime
+
+    @field_validator("expanded_keywords", mode="before")
+    @classmethod
+    def none_is_empty(cls, value: object) -> object:
+        return [] if value is None else value
 
 
 class SuppressionCreate(BaseModel):

@@ -157,6 +157,8 @@ class RadarConfig(Base):
     excluded_domains: Mapped[str] = mapped_column(Text, default="", server_default="")
     negative_keywords: Mapped[str] = mapped_column(Text, default="", server_default="")
     auto_tune: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # Search phrases an AI wrote from the industry and offer when they were saved; used before the literal terms.
+    expanded_keywords: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=list)
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),
         default=lambda: datetime.now(timezone.utc),

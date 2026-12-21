@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.icp import expand_icp_keywords
 from app.services.alerts import send_hot_lead_alert
 from app.core.auth import Actor, require_api_access, require_write_access
 from app.core.config import settings
@@ -167,8 +168,12 @@ async def update_radar_config(
     actor: Actor = Depends(require_write_access),
 ):
     config = await _get_or_create_radar(db)
-    for field, value in payload.model_dump().items():
+    data = payload.model_dump()
+    icp_changed = any(getattr(config, f) != data[f] for f in ("industry", "offer", "company_size"))
+    for field, value in data.items():
         setattr(config, field, value)
+    if icp_changed or not config.expanded_keywords:
+        config.expanded_keywords = await expand_icp_keywords(config)
     await db.commit()
     await db.refresh(config)
     return config

@@ -88,7 +88,8 @@ def build_radar_search_keywords(config: RadarConfig | None, max_keywords: int = 
     if config is None:
         return ["saas"]
 
-    candidates = _split_terms(config.industry)
+    expanded = [str(k).strip().lower() for k in (getattr(config, "expanded_keywords", None) or []) if isinstance(k, str)]
+    candidates = expanded + _split_terms(config.industry)
     keywords: list[str] = []
     for candidate in candidates:
         if SAFE_KEYWORD_RE.fullmatch(candidate) and candidate not in keywords:

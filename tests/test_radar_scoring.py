@@ -145,3 +145,48 @@ def test_a_stored_lead_carries_its_title_tags(client):
                                         "source": "manual", "tech_stack": ["show_hn"]})
     assert resp.status_code == 200
     assert resp.json()["tech_stack"][:1] == ["show_hn"] and {"agents", "ai", "automation"} <= set(resp.json()["tech_stack"])
+
+
+RADAR = {"industry": "B2B SaaS, AI tools", "offer": "Launch videos", "company_size": "2-50 employees", "target_location": "India"}
+
+
+def test_saving_the_icp_asks_an_ai_for_search_phrases_and_scans_use_them_first(client, monkeypatch):
+    from app.services import icp
+    from app.services.icp import IcpKeywords
+    from app.services.radar import build_radar_search_keywords
+
+    asked = []
+
+    async def fake_llm(prompt, schema, **kw):
+        asked.append(prompt)
+        return IcpKeywords(keywords=["AI Agent", "developer tool", "drop table; --", "a b c d e", "ai agent", "launch video"])
+
+    monkeypatch.setattr(icp, "generate_structured_json", fake_llm)
+    saved = client.put("/leads/radar", json=RADAR).json()
+    assert saved["expanded_keywords"] == ["ai agent", "developer tool", "launch video"]
+    assert "Launch videos" in asked[0]
+
+    class Cfg:
+        industry = "B2B SaaS, AI tools"
+        expanded_keywords = saved["expanded_keywords"]
+    assert build_radar_search_keywords(Cfg()) == ["ai agent", "developer tool", "launch video"]
+
+    client.put("/leads/radar", json={**RADAR, "weight_gap": 50})   # nothing about the customer changed
+    assert len(asked) == 1
+
+
+def test_a_failed_expansion_keeps_the_literal_terms(client, monkeypatch):
+    from app.services import icp
+    from app.services.radar import build_radar_search_keywords
+
+    async def boom(*a, **kw):
+        raise TimeoutError
+
+    monkeypatch.setattr(icp, "generate_structured_json", boom)
+    saved = client.put("/leads/radar", json=RADAR).json()
+    assert saved["expanded_keywords"] == []
+
+    class Cfg:
+        industry = "B2B SaaS, AI tools"
+        expanded_keywords = None
+    assert build_radar_search_keywords(Cfg()) == ["b2b saas", "ai tools"]

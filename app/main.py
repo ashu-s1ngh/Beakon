@@ -143,6 +143,8 @@ def _sync_schema(sync_conn) -> None:
             sync_conn.execute(text("ALTER TABLE radar_configs ADD COLUMN excluded_domains TEXT NOT NULL DEFAULT ''"))
         if "negative_keywords" not in radar_cols:
             sync_conn.execute(text("ALTER TABLE radar_configs ADD COLUMN negative_keywords TEXT NOT NULL DEFAULT ''"))
+        if "expanded_keywords" not in radar_cols:
+            sync_conn.execute(text("ALTER TABLE radar_configs ADD COLUMN expanded_keywords JSON"))
 
 
 async def init_database() -> None:
