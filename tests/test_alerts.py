@@ -127,3 +127,18 @@ def test_both_scan_paths_send_the_alert_after_saving():
 
     assert "await send_hot_lead_alert(saved)" in inspect.getsource(leads_api)
     assert "await send_hot_lead_alert(saved_leads)" in inspect.getsource(automation)
+
+
+def test_a_shutdown_mid_scan_is_logged_once_and_still_stops_the_job(monkeypatch, caplog):
+    import logging
+    from app.services import automation
+
+    class Cancelling:
+        def __call__(self):
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(automation, "session_factory", Cancelling())
+    with caplog.at_level(logging.INFO, logger="app.services.automation"):
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(automation.auto_sync_github_gigs())
+    assert "Background sync stopped by shutdown" in caplog.text

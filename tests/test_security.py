@@ -2606,11 +2606,13 @@ def test_job_read_anew_with_an_hour_in_the_cooldown_setting_still_runs_twice_in_
 # an import, at the top of the file or inside the job. So the text is held: the import statements of the job's module,
 # wherever they stand, are these five, each as written. What it costs: an import added to that file, or a name added
 # to one of these, fails this test until the list is changed, openly; S20a added `ProviderError` to the third so.
-# Session 37 added the hot-lead alert (TODO P3.3): it posts only to a Discord or Slack webhook the config allows.
+# Session 37 added the hot-lead alert (TODO P3.3): it posts only to a Discord or Slack webhook the config allows;
+# and `asyncio`, only to name CancelledError so a shutdown mid-scan is logged in one line (TODO P4.1).
 def test_job_module_imports_only_these_five_wherever_an_import_stands():
     tree = ast.parse((ROOT / "app" / "services" / "automation.py").read_text(encoding="utf-8"))
     imports = [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
     assert sorted(imports) == sorted([
+        "import asyncio",
         "from datetime import datetime, timezone",
         "import logging",
         "from sqlalchemy import select",
