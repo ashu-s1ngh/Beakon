@@ -200,11 +200,14 @@ def test_the_dashboard_can_ask_for_gmail(client, session_factory, monkeypatch):
     assert seen["provider"] == "gmail" and seen["from_name"] == "Ashu from Kora Studios"
 
 
-def test_readiness_says_which_way_sends_and_never_a_value(gmail_env, client):
+def test_readiness_says_which_way_sends_and_never_a_secret(gmail_env, client):
+    # Session 37: the From addresses are listed now, so the dashboard can offer them; keys and tokens never are.
     gmail_env()
     body = client.get("/outreach/providers").json()
     assert body["gmail"] is True and body["sends_with"] == "gmail"
-    assert "ashu@gmail.com" not in str(body) and "secret" not in str(body).lower()
+    assert body["senders"] == ["ashu@gmail.com"]
+    for secret in ("GOCSPX-secret", "1//0refresh-token", "re_key", "secret"):
+        assert secret not in str(body).lower()
 
 
 def test_readiness_without_anything_set_up(monkeypatch, client):
@@ -305,3 +308,60 @@ def test_a_follow_up_with_no_earlier_email_keeps_its_own_subject(client, session
     bump = client.post(f"/leads/{lead_id}/outreach", json={"step_number": 2, "subject": "checking in", "body": "Hi"}).json()
     client.post(f"/outreach/{bump['id']}/send")
     assert calls[0]["subject"] == "checking in" and calls[0]["reply_to"] is None
+
+
+def test_a_send_as_address_can_be_picked_and_others_are_refused(gmail_env, monkeypatch):
+    monkeypatch.setattr(mailer.settings, "GMAIL_SEND_AS", "hello@korastudios.example")
+    fake = gmail_env()
+    result = send(from_email="Hello@KoraStudios.example", from_name="Ashu from Kora Studios")
+    msg, _ = sent_message(fake)
+    assert msg["From"] == "Ashu from Kora Studios <hello@korastudios.example>"
+    assert msg["Message-ID"].endswith("@korastudios.example>")
+    assert result.from_email == "hello@korastudios.example"
+    assert send().from_email == "ashu@gmail.com"                     # the account's own address by default
+    with pytest.raises(mailer.MailerConfigError, match="send-as"):
+        send(from_email="ceo@bigcorp.example")
+    with pytest.raises(mailer.MailerConfigError, match="only when sending with Gmail"):
+        send(from_email="hello@korastudios.example", provider="resend")
+
+
+@pytest.mark.parametrize("value,ok", [
+    ("a@kora.example, B@Kora.example", "a@kora.example,b@kora.example"),
+    ("", ""),
+    ("not an address", None),
+    ("a@kora.example\r\nBcc: x@y.z", None),
+])
+def test_send_as_setting_holds_only_addresses(value, ok):
+    from app.core.config import Settings
+    if ok is None:
+        with pytest.raises(Exception):
+            Settings(_env_file=None, GMAIL_SEND_AS=value)
+    else:
+        assert Settings(_env_file=None, GMAIL_SEND_AS=value).GMAIL_SEND_AS == ok
+
+
+def test_a_follow_up_goes_from_the_address_the_first_email_used(gmail_env, client, session_factory, monkeypatch):
+    monkeypatch.setattr(mailer.settings, "GMAIL_SEND_AS", "hello@korastudios.example")
+    seen = []
+
+    async def fake_send(**kw):
+        seen.append(kw.get("from_email"))
+        return mailer.SendResult(provider="gmail", message_id="m", from_email=kw.get("from_email") or "ashu@gmail.com")
+
+    async def mx_ok(session, domain):
+        return True
+
+    monkeypatch.setattr("app.api.agency.send_outreach_email", fake_send)
+    monkeypatch.setattr("app.api.agency.check_domain_mx", mx_ok)
+    gmail_env()
+    lead = client.post("/leads/", json={"title": "Nimbus", "url": "https://nimbus.io/x", "source": "manual"}).json()
+    client.patch(f"/leads/{lead['id']}", json={"contact_email": "maya@nimbus.io"})
+    first = client.post(f"/leads/{lead['id']}/outreach", json={"step_number": 1, "channel": "email", "subject": "idea", "body": "Hi"}).json()
+    sent = client.post(f"/outreach/{first['id']}/send", json={"from_email": "hello@korastudios.example"}).json()
+    assert sent["sender_email"] == "hello@korastudios.example"
+    backdate_sends(session_factory, days=4)
+    second = client.post(f"/leads/{lead['id']}/outreach", json={"step_number": 2, "channel": "email", "subject": "idea", "body": "Bump"}).json()
+    assert client.post(f"/outreach/{second['id']}/send").status_code == 200
+    assert seen == ["hello@korastudios.example", "hello@korastudios.example"]
+    bad = client.post(f"/outreach/{second['id']}/send", json={"from_email": "nope"})
+    assert bad.status_code == 422

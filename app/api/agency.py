@@ -527,12 +527,14 @@ async def send_outreach_entry(
 
     profile = await load_profile(db)
     signature = build_signature(profile)
-    subject, thread = await _follow_up_thread(db, log, lead.id, recipient)
+    subject, thread, first_sender = await _follow_up_thread(db, log, lead.id, recipient)
+    chosen_from = (payload.from_email if payload else None) or first_sender
     try:
         result = await send_outreach_email(
             to_email=recipient,
             subject=subject,
             reply_to=thread,
+            from_email=chosen_from,
             body=log.body,
             provider=payload.provider if payload else None,
             signature=signature,
@@ -575,6 +577,7 @@ async def send_outreach_entry(
             provider_message_id=result.message_id,
             rfc_message_id=result.rfc_message_id,
             thread_id=result.thread_id,
+            sender_email=result.from_email,
             subject=subject,
             error_message=None,
         )
@@ -591,12 +594,13 @@ async def send_outreach_entry(
 
 async def _follow_up_thread(
     db: AsyncSession, log: OutreachLog, lead_id: int, recipient: str
-) -> tuple[str, ThreadRef | None]:
+) -> tuple[str, ThreadRef | None, str | None]:
     """A follow-up (step 2 to 4) goes out as a reply to the first email this person got: "Re:" and its subject, and
     the ids that put it in the same thread. An email sent before the ids were kept still gets the "Re:" subject,
-    which most inboxes thread on. A first email, or one with no earlier email to this address, is left as it is."""
+    which most inboxes thread on. A first email, or one with no earlier email to this address, is left as it is.
+    Also the address the first email came from, so the follow-up comes from the same one."""
     if log.step_number <= 1:
-        return log.subject, None
+        return log.subject, None, None
     first = (
         await db.execute(
             select(OutreachLog)
@@ -612,10 +616,10 @@ async def _follow_up_thread(
         )
     ).scalar_one_or_none()
     if first is None:
-        return log.subject, None
+        return log.subject, None, None
     original = re.sub(r"^(?:re:\s*)+", "", (first.subject or "").strip(), flags=re.IGNORECASE)
     subject = f"Re: {original}"[:255] if original else log.subject
-    return subject, ThreadRef(rfc_message_id=first.rfc_message_id, thread_id=first.thread_id)
+    return subject, ThreadRef(rfc_message_id=first.rfc_message_id, thread_id=first.thread_id), first.sender_email
 
 
 def _after_contact(lead: Lead, when: datetime, follow_up_days: int) -> None:

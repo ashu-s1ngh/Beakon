@@ -58,6 +58,7 @@ NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("note", "TEXT"),
     ("rfc_message_id", "VARCHAR(255)"),
     ("thread_id", "VARCHAR(64)"),
+    ("sender_email", "VARCHAR(255)"),
 )
 
 

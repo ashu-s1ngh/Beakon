@@ -434,6 +434,17 @@ class OutreachSendRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     provider: Optional[Literal["auto", "gmail", "smtp", "resend"]] = None
+    # One of the Gmail send-as addresses; left out, a follow-up uses the first email's address, else the account's.
+    from_email: Optional[str] = Field(default=None, max_length=254)
+
+    @field_validator("from_email")
+    @classmethod
+    def from_is_an_address(cls, value: Optional[str]) -> Optional[str]:
+        if value in (None, ""):
+            return None
+        if not is_sendable_email(value):
+            raise ValueError("from_email must be an email address")
+        return value.lower()
 
 
 class OutreachResponse(BaseModel):
@@ -448,6 +459,7 @@ class OutreachResponse(BaseModel):
     body: str
     status: str
     recipient_email: Optional[str] = None
+    sender_email: Optional[str] = None
     provider: Optional[str] = None
     provider_message_id: Optional[str] = None
     error_message: Optional[str] = None

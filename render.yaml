@@ -30,6 +30,8 @@ services:
         sync: false
       - key: GMAIL_SENDER
         sync: false
+      - key: GMAIL_SEND_AS
+        sync: false
       - key: ALERT_WEBHOOK_URL
         sync: false
       - key: EMAIL_VERIFY_API_KEY

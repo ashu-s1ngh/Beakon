@@ -50,6 +50,17 @@ def header_safe(secret: SecretStr) -> SecretStr:
     return SecretStr(value)
 
 
+SEND_AS_PATTERN = r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
+
+
+def address_list(value: str) -> str:
+    items = [item.strip().lower() for item in (value or "").split(",") if item.strip()]
+    for item in items:
+        if len(item) > 254 or not re.fullmatch(SEND_AS_PATTERN, item):
+            raise ValueError("GMAIL_SEND_AS must be email addresses separated by commas")
+    return ",".join(dict.fromkeys(items))
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "LeadSense"
     # The address of a real database carries its password; `repr=False` leaves it out of `repr` and `str` of the settings.
@@ -119,6 +130,9 @@ class Settings(BaseSettings):
     GMAIL_CLIENT_SECRET: Annotated[SecretStr, AfterValidator(header_safe), BeforeValidator(hide_token)] = SecretStr("")
     GMAIL_REFRESH_TOKEN: Annotated[SecretStr, AfterValidator(header_safe), BeforeValidator(hide_token)] = SecretStr("")
     GMAIL_SENDER: str = ""
+    # Other addresses this Gmail may send as (Gmail settings, Accounts, "Send mail as"), comma-separated. Each send
+    # can pick one; Gmail itself refuses an address it hasn't verified.
+    GMAIL_SEND_AS: Annotated[str, AfterValidator(address_list)] = ""
     RESEND_API_KEY: Annotated[SecretStr, AfterValidator(plain_token), BeforeValidator(hide_token)] = SecretStr("")
     RESEND_FROM_EMAIL: str = ""
     SMTP_HOST: str = ""

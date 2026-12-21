@@ -87,7 +87,7 @@ def test_team_outreach_queue_and_25_per_day_send_cap(client, session_factory, mo
 
 
 def test_send_outreach_requires_mx_and_blocks_duplicate_company_domain(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None, from_email=None) -> SendResult:
         return SendResult(provider="resend", message_id="msg_123")
 
     async def fake_mx(session, domain: str) -> bool:
@@ -156,7 +156,7 @@ def test_concurrent_send_only_sends_once_and_failure_reverts_draft(client, sessi
 
     send_calls = 0
 
-    async def slow_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None) -> SendResult:
+    async def slow_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None, from_email=None) -> SendResult:
         nonlocal send_calls
         send_calls += 1
         await asyncio.sleep(0.05)
@@ -200,7 +200,7 @@ def test_concurrent_send_only_sends_once_and_failure_reverts_draft(client, sessi
     assert send_calls == 1
 
     # Failure on another draft reverts status to draft and records error_message
-    async def failing_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None) -> SendResult:
+    async def failing_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None, from_email=None) -> SendResult:
         raise MailerSendError("SMTP timeout")
 
     monkeypatch.setattr("app.api.agency.send_outreach_email", failing_send)
@@ -226,7 +226,7 @@ def test_concurrent_send_only_sends_once_and_failure_reverts_draft(client, sessi
 
 
 def test_patch_contact_email_resets_mx_and_send_rechecks_mx(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None, from_email=None) -> SendResult:
         return SendResult(provider="smtp", message_id="msg_mx")
 
     monkeypatch.setattr("app.api.agency.send_outreach_email", fake_send)
@@ -283,7 +283,7 @@ def test_patch_contact_email_resets_mx_and_send_rechecks_mx(client, session_fact
 
 
 def test_followup_steps_and_domain_dedupe_expiry(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None, from_email=None) -> SendResult:
         return SendResult(provider="resend", message_id="msg_followup")
 
     async def fake_mx(session, domain: str) -> bool:
@@ -371,7 +371,7 @@ def test_followup_steps_and_domain_dedupe_expiry(client, session_factory, monkey
 
 
 def test_suppression_list_and_manual_patch_metadata(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "", from_name: str = "", reply_to=None, from_email=None) -> SendResult:
         return SendResult(provider="smtp", message_id="msg_sup")
 
     async def fake_mx(session, domain: str) -> bool:

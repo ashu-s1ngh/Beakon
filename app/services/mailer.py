@@ -1,6 +1,6 @@
 import asyncio
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 import re
@@ -27,6 +27,7 @@ class SendResult:
     # The Message-ID header we set, and Gmail's thread id: what a follow-up needs to land in the same thread.
     rfc_message_id: str | None = None
     thread_id: str | None = None
+    from_email: str | None = None
 
 
 @dataclass(frozen=True)
@@ -113,12 +114,22 @@ def gmail_configured() -> bool:
     ))
 
 
+def gmail_senders() -> list[str]:
+    """The Gmail account's own address first, then its "Send mail as" addresses, each once."""
+    if not gmail_configured():
+        return []
+    own = settings.GMAIL_SENDER.strip().lower()
+    extra = [a for a in settings.GMAIL_SEND_AS.split(",") if a]
+    return list(dict.fromkeys([own, *extra]))
+
+
 async def _send_via_gmail(
-    *, to_email: str, subject: str, body: str, from_header: str, reply_to: ThreadRef | None = None
+    *, to_email: str, subject: str, body: str, from_header: str, reply_to: ThreadRef | None = None,
+    from_email: str = "",
 ) -> SendResult:
     """Two HTTPS calls to Google: a short-lived access token from the refresh token, then the message itself.
     Neither the tokens nor Google's own error text are put in what is raised or logged: only the status."""
-    sender = settings.GMAIL_SENDER.strip()
+    sender = from_email or settings.GMAIL_SENDER.strip()
     msg = _build_message(to_email=to_email, subject=subject, body=body, from_header=from_header,
                          domain=sender.rsplit("@", 1)[-1], reply_to=reply_to)
     payload: dict[str, str] = {}
@@ -255,7 +266,8 @@ async def _send_via_resend(
 
 
 def mail_readiness() -> dict:
-    """Which ways of sending are set up, and which one "auto" would use. Yes or no only: never a value."""
+    """Which ways of sending are set up, which one "auto" would use, and the Gmail From addresses to pick from.
+    Never a key or token."""
     ready = {
         "gmail": gmail_configured(),
         "resend": bool(settings.RESEND_API_KEY.get_secret_value().strip()),
@@ -266,7 +278,10 @@ def mail_readiness() -> dict:
         auto_uses = next((name for name in ("gmail", "resend", "smtp") if ready[name]), None)
     else:
         auto_uses = mode if ready[mode] else None
-    return {**ready, "default_provider": mode, "sends_with": auto_uses, "daily_cap": settings.OUTREACH_DAILY_CAP}
+    return {
+        **ready, "default_provider": mode, "sends_with": auto_uses, "daily_cap": settings.OUTREACH_DAILY_CAP,
+        "senders": gmail_senders(),
+    }
 
 
 async def send_outreach_email(
@@ -278,8 +293,10 @@ async def send_outreach_email(
     signature: str = "",
     from_name: str = "",
     reply_to: ThreadRef | None = None,
+    from_email: str | None = None,
 ) -> SendResult:
-    """Send a single plain-text outreach email via Resend or SMTP, with the sender's signature and the opt-out line."""
+    """Send a single plain-text outreach email via Gmail, Resend or SMTP, with the sender's signature and the opt-out
+    line. `from_email` picks one of the Gmail send-as addresses; the other ways have one fixed address."""
     mode = provider or settings.OUTREACH_PROVIDER
     has_resend = bool(settings.RESEND_API_KEY.get_secret_value().strip())
     has_smtp = bool(settings.SMTP_HOST.strip())
@@ -298,13 +315,24 @@ async def send_outreach_email(
             raise MailerConfigError(
                 "Gmail isn't set up: GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN and GMAIL_SENDER are needed."
             )
-        return await _send_via_gmail(
+        senders = gmail_senders()
+        chosen = (from_email or senders[0]).strip().lower()
+        if chosen not in senders:
+            raise MailerConfigError(
+                f"{chosen} isn't one of this Gmail's send-as addresses. Add it in Gmail and to GMAIL_SEND_AS first."
+            )
+        result = await _send_via_gmail(
             to_email=to_email,
             subject=subject,
             body=full_body,
-            from_header=_build_from_header(settings.GMAIL_SENDER.strip(), from_name),
+            from_header=_build_from_header(chosen, from_name),
             reply_to=reply_to,
+            from_email=chosen,
         )
+        return replace(result, from_email=chosen)
+
+    if from_email:
+        raise MailerConfigError("Choosing the From address works only when sending with Gmail.")
 
     if use_resend:
         if not has_resend:

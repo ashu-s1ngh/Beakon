@@ -177,17 +177,46 @@
         toastTimer = setTimeout(() => toast.classList.remove('toast-shown'), 2800);
     }
 
-    function confirmAction({ title, body, ok = 'OK', provider = false }) {
+    // The Gmail From addresses (the account's own, then its send-as ones), from /outreach/providers.
+    const FROM_KEY = 'leadsense_from';
+    async function loadSenders() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/outreach/providers`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            state.senders = Array.isArray(data.senders) ? data.senders.filter((s) => typeof s === 'string') : [];
+        } catch {
+            // the dialog shows no From choice
+        }
+    }
+    // followUp: a follow-up may keep the first email's address, which the server knows.
+    function fillFromChoice(followUp) {
+        const senders = state.senders || [];
+        const wrap = $('confirm-from-wrap');
+        wrap.hidden = senders.length < 2;
+        if (wrap.hidden) return;
+        const keep = followUp ? '<option value="">Same address as the first email</option>' : '';
+        $('confirm-from').innerHTML = keep + senders.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+        let last = '';
+        try { last = localStorage.getItem(FROM_KEY) || ''; } catch { /* private mode */ }
+        $('confirm-from').value = followUp ? '' : (senders.includes(last) ? last : senders[0]);
+    }
+
+    function confirmAction({ title, body, ok = 'OK', provider = false, followUp = false }) {
         const dialog = $('confirm-dialog');
         $('confirm-title').textContent = title;
         $('confirm-body').textContent = body || '';
         $('confirm-ok').textContent = ok;
         $('confirm-provider-wrap').hidden = !provider;
         $('confirm-provider').value = 'auto';
+        if (provider) fillFromChoice(followUp); else $('confirm-from-wrap').hidden = true;
         return new Promise((resolve) => {
             const done = () => {
                 dialog.removeEventListener('close', done);
-                resolve(dialog.returnValue === 'ok' ? { provider: $('confirm-provider').value } : null);
+                if (dialog.returnValue !== 'ok') { resolve(null); return; }
+                const from = $('confirm-from-wrap').hidden ? '' : $('confirm-from').value;
+                if (from) { try { localStorage.setItem(FROM_KEY, from); } catch { /* private mode */ } }
+                resolve({ provider: $('confirm-provider').value, from });
             };
             dialog.addEventListener('close', done);
             dialog.returnValue = '';
@@ -429,6 +458,7 @@
         conversion: null,
         conversionAt: 0,
         usage: null,
+        senders: [],
         runs: [],
         suppressions: [],
         outreachTab: 'due',
@@ -1182,7 +1212,7 @@
             const sent = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(draft.id)}/send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ provider: answer.provider }),
+                body: JSON.stringify({ provider: answer.provider, ...(answer.from ? { from_email: answer.from } : {}) }),
                 signal: AbortSignal.timeout(35000),
             });
             if (!sent.ok) { showToast(await readError(sent, `Couldn't send (${sent.status})`)); return; }
@@ -1983,11 +2013,11 @@
             const l = item ? leadById(item.lead_id) : null;
             const to = item?.recipient_email || l?.contactEmail;
             if (!to) { showToast('No email for this lead yet.'); return; }
-            const answer = await confirmAction({ title: `Send to ${to}?`, body: `Subject: ${item.subject}`, ok: 'Send', provider: true });
+            const answer = await confirmAction({ title: `Send to ${to}?`, body: `Subject: ${item.subject}`, ok: 'Send', provider: true, followUp: Number(item.step_number) > 1 });
             if (!answer) return;
             busy(sendDue, true, 'Sending…');
             try {
-                const resp = await postJson(`/outreach/${encodeURIComponent(item.id)}/send`, { provider: answer.provider }, 35000);
+                const resp = await postJson(`/outreach/${encodeURIComponent(item.id)}/send`, { provider: answer.provider, ...(answer.from ? { from_email: answer.from } : {}) }, 35000);
                 if (!resp.ok) { showToast(await readError(resp, `Couldn't send (${resp.status})`)); return; }
                 showToast(`Sent to ${to}`);
                 await Promise.all([loadDue(), loadLeads(true)]);
@@ -2198,4 +2228,5 @@
     loadSuppressions();
     loadProfile();
     loadUsage();
+    loadSenders();
 })();

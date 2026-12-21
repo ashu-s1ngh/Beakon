@@ -115,6 +115,8 @@ class OutreachLog(Base):
     # The Message-ID header and Gmail thread of a sent email, so a follow-up is sent as a reply in the same thread.
     rfc_message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The From address it went out from, so a follow-up can come from the same one.
+    sender_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     replied_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
