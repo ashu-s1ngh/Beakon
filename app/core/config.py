@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     GROQ_API_KEY: SecretStr = SecretStr("")
     GEMINI_TRIAGE_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_RESEARCH_MODEL: str = "gemini-3.8-flash"
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
 
     # Outbound email delivery ("auto" | "resend" | "smtp")
     OUTREACH_PROVIDER: Literal["auto", "gmail", "resend", "smtp"] = "auto"

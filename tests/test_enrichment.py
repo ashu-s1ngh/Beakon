@@ -197,6 +197,41 @@ def test_llm_research_model_falls_back_to_triage_model(monkeypatch):
     assert res is not None and res.answer == "personalized ok"
     assert called_models == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
+
+def test_llm_tries_backup_models_when_the_configured_ones_are_down(monkeypatch):
+    """Gemini overloaded (503) on its configured models and Groq's configured model retired (404): the chain goes on
+    to the backups, and each name is tried once."""
+    import asyncio
+    from pydantic import BaseModel
+    from app.core.config import settings
+    from app.services import llm
+
+    class DemoSchema(BaseModel):
+        answer: str
+
+    gemini_tried, groq_tried = [], []
+
+    async def gemini_down(*, model, **kwargs):
+        gemini_tried.append(model)
+        return None
+
+    async def groq(*, model=None, **kwargs):
+        groq_tried.append(model)
+        return DemoSchema(answer="from backup") if model == "qwen/qwen3.8-27b" else None
+
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "fake-key")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(settings, "GEMINI_RESEARCH_MODEL", "gemini-3.8-flash")
+    monkeypatch.setattr(settings, "GEMINI_TRIAGE_MODEL", "gemini-flash-lite-latest")
+    monkeypatch.setattr(settings, "GROQ_MODEL", "llama-3.3-70b-versatile")
+    monkeypatch.setattr(llm, "_call_gemini", gemini_down)
+    monkeypatch.setattr(llm, "_call_groq", groq)
+
+    res = asyncio.run(llm.generate_structured_json("hello", DemoSchema, system_instruction="t", use_research_model=True))
+    assert res.answer == "from backup"
+    assert gemini_tried == ["gemini-3.8-flash", "gemini-flash-lite-latest", "gemini-flash-latest"]
+    assert groq_tried == ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+
 def test_show_hn_with_arxiv_url_resolves_real_company_from_raw_context(client, monkeypatch):
     lead_resp = client.post(
         "/leads/",
