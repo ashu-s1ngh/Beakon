@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.db.models import Lead, OutreachLog, OutreachProfile, ScanRun, SuppressedEmail, TeamMember
 from app.db.session import get_db
 from app.schemas.lead import (
+    is_sendable_email,
     ManualOutreachCreate,
     OutreachCreate,
     OutreachProfileResponse,
@@ -42,7 +43,7 @@ DOMAIN_DEDUPE_DAYS = 30
 DEFAULT_FOLLOW_UP_DAYS = 4
 # Providers that mean LeadSense itself delivered the email. Only these count against the daily cap, which protects
 # the sending inbox; contact the user made elsewhere (logged by hand, provider "manual") is never capped.
-PLATFORM_PROVIDERS = ("smtp", "resend")
+PLATFORM_PROVIDERS = ("smtp", "resend", "gmail")  # every provider LeadSense itself sends through counts toward the daily cap
 MANUAL_PROVIDER = "manual"
 PROGRESSED_STATUSES = frozenset({"replied", "booked", "proposal", "won"})
 CHANNEL_SUBJECTS = {
@@ -463,6 +464,8 @@ async def send_outreach_entry(
         raise HTTPException(status_code=404, detail="Lead not found")
     if not lead.contact_email:
         raise HTTPException(status_code=400, detail="Lead has no contact email. Run Research or add an email first.")
+    if not is_sendable_email(lead.contact_email):
+        raise HTTPException(status_code=400, detail=f"{lead.contact_email} isn't an address LeadSense can send to. Fix it on the lead first.")
     # The domain's MX is checked live below for every send, so an address the user added by hand can be sent to
     # without running research again; one that fails the check is refused there.
 

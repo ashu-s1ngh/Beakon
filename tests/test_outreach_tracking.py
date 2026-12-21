@@ -35,7 +35,7 @@ def get_lead(client, lead_id: int) -> dict:
     return next(l for l in client.get("/leads/").json() if l["id"] == lead_id)
 
 
-def fill_daily_cap(session_factory, count: int = 25) -> None:
+def fill_daily_cap(session_factory, count: int = 25, provider: str = "smtp") -> None:
     async def go():
         async with session_factory() as session:
             other = Lead(title="Other", url="https://other.io/x", source="manual")
@@ -43,7 +43,7 @@ def fill_daily_cap(session_factory, count: int = 25) -> None:
             await session.flush()
             now = datetime.now(timezone.utc)
             for i in range(count):
-                session.add(OutreachLog(lead_id=other.id, subject="s", body="b", status="sent", provider="smtp",
+                session.add(OutreachLog(lead_id=other.id, subject="s", body="b", status="sent", provider=provider,
                                         recipient_email=f"p{i}@d{i}.io", sent_at=now))
             await session.commit()
 
@@ -373,3 +373,35 @@ def test_research_asks_for_the_configured_length(client, session_factory, monkey
     assert f"{low} to {high} words" in seen["system"]
     assert data["outreach_pitch"] == "Hi Jane,\n\nA real email."
     assert data["outreach_dm"] == "Short DM about Acme."
+
+
+@pytest.mark.parametrize("provider", ["gmail", "resend", "smtp"])
+def test_every_way_leadsense_sends_counts_toward_the_daily_cap(client, session_factory, sent_mail, provider):
+    # Found 2026-12-21: Gmail sends were left out of the count, so the cap never stopped a Gmail send.
+    fill_daily_cap(session_factory, provider=provider)
+    lead_id = insert_lead(session_factory, url="https://acme.io/gcap", contact_email="jane@acme.io", mx_verified=True)
+    draft = client.post(f"/leads/{lead_id}/outreach", json={"body": "Hi"}).json()
+    assert client.post(f"/outreach/{draft['id']}/send").status_code == 429
+    assert sent_mail == []
+
+
+@pytest.mark.parametrize("bad", ["a@b", "x@localhost", '"evil"@acme.io', "a@[127.0.0.1]", "a@1.2.3.4", "a..b@acme.io",
+                                 ".a@acme.io", "a@-acme.io", "a@acme.c0m", "jane@acme"])
+def test_an_email_leadsense_cannot_send_to_is_refused_when_entered(client, session_factory, bad):
+    lead_id = insert_lead(session_factory, url="https://acme.io/em")
+    resp = client.patch(f"/leads/{lead_id}", json={"contact_email": bad})
+    assert resp.status_code == 422 and resp.json()["detail"][0]["type"] == "invalid_email"
+
+
+@pytest.mark.parametrize("good", ["jane@acme.io", "Jane.Doe+leads@Mail.Acme.co.uk", "o'neil@acme.io".replace("'", ""), "a_b-c@x-y.dev"])
+def test_ordinary_business_addresses_are_kept(client, session_factory, good):
+    lead_id = insert_lead(session_factory, url="https://acme.io/ok")
+    assert client.patch(f"/leads/{lead_id}", json={"contact_email": good}).status_code == 200
+    assert get_lead(client, lead_id)["contact_email"] == good.lower()
+
+
+def test_a_bad_address_already_stored_is_not_sent_to(client, session_factory, sent_mail):
+    lead_id = insert_lead(session_factory, url="https://acme.io/old", contact_email="a@1.2.3.4", mx_verified=True)
+    draft = client.post(f"/leads/{lead_id}/outreach", json={"body": "Hi"}).json()
+    assert client.post(f"/outreach/{draft['id']}/send").status_code == 400
+    assert sent_mail == []

@@ -1,3 +1,4 @@
+import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
@@ -18,6 +19,17 @@ TAGS_MAX_COUNT = 20
 PUBLISHED_AT_MAX_AHEAD = timedelta(hours=1)
 
 REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+# An address LeadSense will send to: a plain local part and a named domain with a letter TLD. Refused (found
+# 2026-12-21): quoted local parts ("x"@acme.io), IP literals (a@[127.0.0.1], a@1.2.3.4) and dotless domains (a@b,
+# x@localhost), which were saved or even sent. Real business addresses never need them.
+SENDABLE_EMAIL_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9._%+-]{0,62}[a-z0-9_%+-])?@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}[a-z]{2,24}$"
+)
+
+
+def is_sendable_email(value: str | None) -> bool:
+    return bool(value) and bool(SENDABLE_EMAIL_RE.match(value.strip().lower())) and ".." not in value
 JOINERS = ("\N{ZERO WIDTH JOINER}", "\N{ZERO WIDTH NON-JOINER}")
 
 
@@ -254,6 +266,16 @@ class LeadUpdate(BaseModel):
     @classmethod
     def social_is_public_https(cls, value: object) -> str | None:
         return None if value is None else _optional_public_url(value)
+
+    @field_validator("contact_email", mode="before")
+    @classmethod
+    def email_is_sendable(cls, value: object) -> object:
+        """Blank keeps the old rules (it clears the email); anything else must be an address LeadSense can send to."""
+        if not isinstance(value, str) or not value.strip():
+            return value
+        if not is_sendable_email(value):
+            raise PydanticCustomError("invalid_email", "Enter an email address like name@company.com")
+        return value.strip().lower()
 
     @field_validator("next_follow_up_at")
     @classmethod
