@@ -37,6 +37,12 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 **Tests:** new `tests/test_outreach_tracking.py` (44 tests). Mutation check: dropping the email-only filter in the repeat-send guard, or the platform filter in the cap, each fails a test. Changed on purpose: the cap test (marking sent is no longer capped; the cap is shown on platform sends), the MX test (an unverified address is checked live), the pitch fallback tests (new wording, `(email, dm)` return). Full suite: 1124 passed, 2 skipped; the `repo/` failure remains.
 
+### Session 37, continued: finishing TODO.md
+
+All of P1 to P4.1 is done or was already done (see the status line under each item in `TODO.md`). New this session: MX check with a Cloudflare fallback, null MX and a strict hostname (P1.3); title tags for Kora's offers (P1.2); AI search phrases from the saved customer profile (P2.3); server lead filters and a real "found this month" count replacing the made-up 250 cap (P3.1); conversion by source and by channel on Stats (P3.2); Discord/Slack hot-lead alerts (P3.3); shutdown logging and a GitHub Actions run of the whole suite (P4.1). CI on a clean Linux runner found two tests that only passed on this machine (one imported `httpx`, one leaned on the local `.env`); fixed, and CI is green.
+
+**Not done:** P4.2 multi-tenant workspaces, deferred on purpose until LeadSense is sold to others; the written threat model (part of P4.1). Migrations added: `m4b5c6d7e8f9` (thread ids), `n5c6d7e8f9a0` (expanded keywords). Tests: 1,222.
+
 ### Session 37, continued: trying to break it
 
 **Sent:** 11 first emails through Gmail (21:05 to 21:42, 3 to 4 minutes apart) after a test to the owner's own address. Gmail is connected on Render; the OAuth app is in Testing (no website for a privacy-policy link), so the refresh token expires after 7 days.
