@@ -28,6 +28,21 @@ def plain_token(secret: SecretStr) -> SecretStr:
 OAUTH_VALUE_PATTERN = r"[\x21-\x7e]{0,2048}"
 
 
+# A chat webhook for hot-lead alerts: only Discord's and Slack's own addresses, so a typo or a planted value can't
+# send lead data anywhere else. The address holds the webhook's secret, so errors never repeat it.
+WEBHOOK_PATTERN = (
+    r"https://(?:discord\.com|discordapp\.com)/api/webhooks/\d{5,25}/[A-Za-z0-9_-]{20,128}"
+    r"|https://hooks\.slack\.com/services/[A-Z0-9]{5,15}/[A-Z0-9]{5,15}/[A-Za-z0-9]{10,48}"
+)
+
+
+def webhook_url(secret: SecretStr) -> SecretStr:
+    value = secret.get_secret_value().strip()
+    if value and not re.fullmatch(WEBHOOK_PATTERN, value):
+        raise ValueError("ALERT_WEBHOOK_URL must be a Discord (discord.com/api/webhooks/...) or Slack (hooks.slack.com/services/...) webhook")
+    return SecretStr(value)
+
+
 def header_safe(secret: SecretStr) -> SecretStr:
     value = secret.get_secret_value().strip()
     if not re.fullmatch(OAUTH_VALUE_PATTERN, value):
@@ -117,6 +132,10 @@ class Settings(BaseSettings):
     OUTREACH_REPLY_TO: str = ""
     OUTREACH_UNSUBSCRIBE_TEXT: str = ""
     OUTREACH_DAILY_CAP: int = Field(default=25, ge=1, le=500)
+
+    # A message in your Discord or Slack when a scan finds a lead scoring at least ALERT_MIN_SCORE. Empty: no alerts.
+    ALERT_WEBHOOK_URL: Annotated[SecretStr, AfterValidator(webhook_url), BeforeValidator(hide_token)] = SecretStr("")
+    ALERT_MIN_SCORE: int = Field(default=80, ge=1, le=100)
 
     # SQLAlchemy's own error for an address it cannot read repeats the piece it stopped at, and with the `@host` left
     # out that piece is the password; the engine is built when the app is imported, so it would be printed at start-up.

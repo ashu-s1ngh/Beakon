@@ -4,6 +4,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.services.alerts import send_hot_lead_alert
 from app.db.models import RadarConfig, ScanRun
 from app.db.session import AsyncSessionLocal as session_factory
 from app.services.github import GitHubProvider, ProviderError
@@ -94,5 +95,6 @@ async def auto_sync_github_gigs():
 
     if saved_leads:
         logger.info("Background sync saved %d new leads", len(saved_leads))
+        await send_hot_lead_alert(saved_leads)
     else:
         logger.info("Background sync found no new leads")

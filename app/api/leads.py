@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.alerts import send_hot_lead_alert
 from app.core.auth import Actor, require_api_access, require_write_access
 from app.core.config import settings
 from app.db.models import Lead, RadarConfig, ScanRun
@@ -514,6 +515,7 @@ async def sync_github_leads(
         await db.commit()
         for item in saved:
             await db.refresh(item)
+        await send_hot_lead_alert(saved)
     await _record_scan_run(
         db,
         source=source,
