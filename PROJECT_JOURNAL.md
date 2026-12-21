@@ -37,6 +37,16 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 **Tests:** new `tests/test_outreach_tracking.py` (44 tests). Mutation check: dropping the email-only filter in the repeat-send guard, or the platform filter in the cap, each fails a test. Changed on purpose: the cap test (marking sent is no longer capped; the cap is shown on platform sends), the MX test (an unverified address is checked live), the pitch fallback tests (new wording, `(email, dm)` return). Full suite: 1124 passed, 2 skipped; the `repo/` failure remains.
 
+### Session 37 (2026-12-21): using the live site
+
+**Set on the live site** (through the owner's Chrome): the outreach profile (Ashu Singh, Founder, Kora Studios; From name "Ashu from Kora Studios"; Instagram as portfolio, with a P.S. that the studio is new and its work is on @xinomatix_) and the radar offer (launch videos, editing and shoots, AI automations, micro-SaaS).
+
+**Found, live:** every research pitch was the fallback template. Gemini answered 503 for both configured models and Groq's `llama-3.3-70b-versatile` is retired (404). Fixed in `5d7f121`: each provider tries a short chain of backup models.
+
+**Found next:** with the AI back, a pitch invented a past project and "our site", and signed "Best, Team" above the real signature. Fixed in `9b27226`: prompt rule plus a check after the model (`tidy_pitch` in `pitch_rules.py`).
+
+**Research run:** about 30 top leads researched; 15 have an email. Drafts (not sent) for Typerion, Vespper and LedaChat, waiting for the owner's approval and the Gmail setup. Kino AI left out: they make an AI video editor.
+
 ### Session 36, continued: Gmail over HTTPS, so the live site can send
 
 **Pushed** `7f9e0c5`; Render deployed it in about 70 s. **Deleted** the stray `repo/` copy (owner's OK); the root-folder test passes again.
