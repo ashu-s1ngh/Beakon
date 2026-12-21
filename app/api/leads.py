@@ -1,11 +1,12 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Optional
 import json
 import logging
 import math
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +17,7 @@ from app.core.config import settings
 from app.db.models import Lead, RadarConfig, ScanRun
 from app.db.session import get_db
 from app.schemas.lead import (
+    LEAD_STATUSES,
     LeadResponse,
     LeadUpdate,
     ManualLeadCreate,
@@ -144,11 +146,54 @@ async def create_lead(
 async def get_leads(
     limit: int = Query(DEFAULT_LIMIT, ge=MIN_LIMIT, le=MAX_LIMIT),
     offset: int = Query(MIN_OFFSET, ge=MIN_OFFSET, le=MAX_OFFSET),
+    status: Optional[LEAD_STATUSES] = None,
+    source: Optional[str] = Query(None, min_length=1, max_length=64),
+    min_score: Optional[int] = Query(None, ge=0, le=100),
+    q: Optional[str] = Query(None, min_length=2, max_length=80),
     db: AsyncSession = Depends(get_db),
 ):
-    newest_first = select(Lead).order_by(Lead.created_at.desc(), Lead.id.desc())
+    """Leads, newest first, optionally narrowed on the server: stage, source, a lowest score, words in the title,
+    company or author. A filter left out narrows nothing."""
+    query = select(Lead)
+    if status:
+        query = query.where(Lead.status == status)
+    if source:
+        query = query.where(Lead.source == source)
+    if min_score is not None:
+        query = query.where(Lead.radar_score >= min_score)
+    if q:
+        # LIKE wildcards in the text are matched as themselves.
+        needle = "%" + q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.where(or_(*(func.lower(col).like(needle, escape="\\") for col in (Lead.title, Lead.company_name, Lead.author))))
+    newest_first = query.order_by(Lead.created_at.desc(), Lead.id.desc())
     result = await db.execute(newest_first.limit(limit).offset(offset))
     return result.scalars().all()
+
+
+@router.get("/usage")
+async def lead_usage(db: AsyncSession = Depends(get_db)):
+    """Leads the scans found this month and last month, from the scan log: deleting or archiving a lead doesn't
+    lower it. There is no cap: LeadSense runs on your own server."""
+    now = datetime.now(timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    last_start = (month_start - timedelta(days=1)).replace(day=1)
+
+    async def found(start: datetime, end: datetime) -> int:
+        total = (
+            await db.execute(
+                select(func.coalesce(func.sum(ScanRun.saved_count), 0)).where(
+                    ScanRun.started_at >= start, ScanRun.started_at < end
+                )
+            )
+        ).scalar_one()
+        return int(total or 0)
+
+    stored = (await db.execute(select(func.count(Lead.id)))).scalar_one()
+    return {
+        "found_this_month": await found(month_start, now + timedelta(seconds=1)),
+        "found_last_month": await found(last_start, month_start),
+        "stored": int(stored or 0),
+    }
 
 
 @router.get("/radar", response_model=RadarConfigResponse)

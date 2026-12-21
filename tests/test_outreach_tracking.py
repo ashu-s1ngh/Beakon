@@ -437,3 +437,36 @@ def test_conversion_with_nothing_contacted_has_no_rates(client, session_factory)
     insert_lead(session_factory, url="https://z.io/1", source="Reddit")
     data = client.get("/outreach/conversion").json()
     assert data["sources"][0]["reply_rate"] is None and data["channels"] == [] and data["totals"]["reply_rate"] is None
+
+
+def test_leads_can_be_narrowed_on_the_server(client, session_factory):
+    insert_lead(session_factory, url="https://a.io/f", title="Show HN: Nimbus 100%_off agents", source="Show HN", radar_score=90, status="contacted")
+    insert_lead(session_factory, url="https://b.io/f", title="Hiring: Revieve", source="HN Hiring", radar_score=60)
+    insert_lead(session_factory, url="https://c.io/f", title="Kora", source="Show HN", radar_score=40, company_name="Nimbus Labs")
+    titles = lambda **q: sorted(l["title"] for l in client.get("/leads/", params=q).json())  # noqa: E731
+    assert titles(source="Show HN") == ["Kora", "Show HN: Nimbus 100%_off agents"]
+    assert titles(min_score=60) == ["Hiring: Revieve", "Show HN: Nimbus 100%_off agents"]
+    assert titles(status="contacted") == ["Show HN: Nimbus 100%_off agents"]
+    assert titles(q="nimbus") == ["Kora", "Show HN: Nimbus 100%_off agents"]      # title or company
+    assert titles(q="%_") == ["Show HN: Nimbus 100%_off agents"]                    # wildcards match themselves
+    assert titles(q="__") == []
+    assert client.get("/leads/", params={"status": "nonsense"}).status_code == 422
+    assert client.get("/leads/", params={"min_score": 101}).status_code == 422
+
+
+def test_usage_counts_what_scans_found_this_month_and_has_no_cap(client, session_factory):
+    from app.db.models import ScanRun
+
+    async def go():
+        async with session_factory() as session:
+            now = datetime.now(timezone.utc)
+            session.add_all([
+                ScanRun(source="show_hn", keyword="k", saved_count=7, started_at=now),
+                ScanRun(source="reddit", keyword="k", saved_count=3, started_at=now),
+                ScanRun(source="reddit", keyword="k", saved_count=40, started_at=now.replace(day=1) - timedelta(days=3)),
+            ])
+            await session.commit()
+
+    asyncio.run(go())
+    insert_lead(session_factory, url="https://u.io/1")
+    assert client.get("/leads/usage").json() == {"found_this_month": 10, "found_last_month": 40, "stored": 1}

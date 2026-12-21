@@ -426,6 +426,7 @@
         team: [],
         conversion: null,
         conversionAt: 0,
+        usage: null,
         runs: [],
         suppressions: [],
         outreachTab: 'due',
@@ -532,8 +533,12 @@
         $('nav-outreach-count').textContent = due ? `${due} due` : '';
         $('tab-badge').hidden = !due;
         $('tab-badge').textContent = String(due);
-        $('quota-text').textContent = `${total} of 250`;
-        $('quota-bar').dataset.w = String(Math.min(1, total / 250));
+        // Found by scans this month, counted on the server; the bar compares it with last month. No cap exists.
+        const usage = state.usage;
+        const month = usage ? Number(usage.found_this_month) || 0 : 0;
+        const last = usage ? Number(usage.found_last_month) || 0 : 0;
+        $('quota-text').textContent = usage ? String(month) : '–';
+        $('quota-bar').dataset.w = String(Math.min(1, month / Math.max(1, month, last)));
         $('active-n').textContent = String(active.length);
         $('archive-n').textContent = String(total - active.length);
         paint(qs('.rail'));
@@ -1427,7 +1432,7 @@
                 }
             }
             const before = new Set(state.leads.map((l) => l.id));
-            await Promise.all([loadLeads(true), loadRuns()]);
+            await Promise.all([loadLeads(true), loadRuns(), loadUsage()]);
             const fresh = new Set(state.leads.filter((l) => !before.has(l.id)).map((l) => l.id));
             if (state.route !== 'leads') go('leads');
             renderLeads(fresh);
@@ -1543,8 +1548,9 @@
 
     function renderPlans() {
         const total = state.leads.length;
-        $('plans-usage').textContent = `Free pilot: ${total} of 250 leads used this cycle.`;
-        $('plans-bar').dataset.w = String(Math.min(1, total / 250));
+        const month = state.usage ? Number(state.usage.found_this_month) || 0 : 0;
+        $('plans-usage').textContent = `Runs on your own server, with no lead cap: ${month} found this month, ${total} stored.`;
+        $('plans-bar').dataset.w = String(Math.min(1, month / Math.max(1, month, Number(state.usage?.found_last_month) || 0)));
         requestAnimationFrame(() => paint(qs('[data-screen="plans"]')));
     }
 
@@ -1658,6 +1664,16 @@
     }
     const loadDue = () => loadList('/outreach/due?limit=100', 'due', () => { renderCounts(); if (state.route === 'outreach') renderOutreach(); });
     const loadTeam = () => loadList('/team', 'team', () => { if (state.route === 'settings') renderTeam(); if (state.route === 'stats') renderStats(); });
+    async function loadUsage() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/usage`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            if (data && typeof data === 'object') { state.usage = data; renderCounts(); }
+        } catch {
+            // the rail shows a dash
+        }
+    }
     async function loadConversion() {
         try {
             const resp = await apiFetch(`${API_BASE}/outreach/conversion`, { signal: AbortSignal.timeout(8000) });
@@ -2149,4 +2165,5 @@
     loadTeam();
     loadSuppressions();
     loadProfile();
+    loadUsage();
 })();
