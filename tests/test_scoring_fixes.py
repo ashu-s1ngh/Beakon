@@ -190,7 +190,7 @@ def test_research_tags_a_missing_hero_video_and_stores_the_real_score(client, se
     lead_id = asyncio.run(seed())
 
     def dossier(hero_video):
-        async def fake_research(item, cfg, *, force=False):
+        async def fake_research(item, cfg, *, force=False, profile=None):
             return {"website_url": "https://acme.com", "contact_email": None, "mx_verified": False,
                     "detected_gaps": [], "company_summary": "", "mx_label": "", "pages_checked": [],
                     "hero_video": hero_video}

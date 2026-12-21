@@ -52,6 +52,21 @@ def _sanitize_context_text(value: object) -> str | None:
 
 PLAIN = AfterValidator(refuse_control_characters)
 
+LINE_BREAKS = ("\r\n", "\r")
+
+
+def refuse_control_characters_but_line_breaks(text: str) -> str:
+    """For message bodies and notes: paragraphs and tabs are kept (CRLF becomes LF); every other control or
+    invisible formatting character is refused, as in one-line text."""
+    for brk in LINE_BREAKS:
+        text = text.replace(brk, "\n")
+    for line in text.split("\n"):
+        refuse_control_characters(line.replace("\t", " "))
+    return text
+
+
+MULTILINE = AfterValidator(refuse_control_characters_but_line_breaks)
+
 Text = Annotated[str, StringConstraints(min_length=1, max_length=TEXT_MAX_LENGTH), PLAIN]
 ContextText = Annotated[str, StringConstraints(max_length=CONTEXT_MAX_LENGTH), PLAIN]
 Author = Annotated[str, StringConstraints(max_length=TEXT_MAX_LENGTH), PLAIN]
@@ -158,7 +173,11 @@ LEAD_STATUSES = Literal[
     "new", "qualified", "contacted", "replied", "booked", "proposal", "won", "lost", "archived"
 ]
 OUTREACH_STATUSES = Literal["draft", "sent", "replied", "positive_reply", "bounced"]
-OUTREACH_CHANNELS = Literal["email", "linkedin", "x_dm"]
+OUTREACH_CHANNELS = Literal["email", "linkedin", "x_dm", "instagram", "whatsapp", "phone", "in_person", "other"]
+REPLY_OUTCOMES = Literal["interested", "booked", "not_interested", "unsubscribe"]
+PITCH_LENGTHS = Literal["short", "standard", "detailed"]
+FOLLOW_UP_MAX_DAYS = 60
+MANUAL_LOG_MAX_AGE = timedelta(days=365)
 NOTES_MAX_LENGTH = 2000
 
 
@@ -193,8 +212,28 @@ class LeadResponse(BaseModel):
     icp_fit: Optional[int] = None
     radar_score: Optional[int] = None
     published_at: Optional[datetime] = None
+    next_follow_up_at: Optional[datetime] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
+
+
+def _utc(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _optional_public_url(value: object, max_length: int = WEBSITE_URL_MAX_LENGTH) -> str:
+    """An https link to a public host, or "" for none. Anything else is refused, not silently dropped."""
+    candidate = "" if value is None else str(value).strip()
+    if not candidate:
+        return ""
+    if len(candidate) > max_length:
+        raise PydanticCustomError("url_too_long", "Link should have at most {max_length} characters", {"max_length": max_length})
+    refuse_control_characters(candidate)
+    if not is_public_https_url(candidate):
+        raise PydanticCustomError("url_not_public", "Link should be an https:// address on a public site")
+    return candidate
 
 
 class LeadUpdate(BaseModel):
@@ -203,9 +242,28 @@ class LeadUpdate(BaseModel):
     status: Optional[LEAD_STATUSES] = None
     assigned_to_id: Optional[int] = Field(default=None, ge=1)
     estimated_value: Optional[int] = Field(default=None, ge=0, le=10_000_000)
-    notes: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), PLAIN]] = None
-    outreach_pitch: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), PLAIN]] = None
+    notes: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
+    outreach_pitch: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
     contact_email: Optional[Annotated[str, StringConstraints(min_length=3, max_length=255), PLAIN]] = None
+    # A profile found by hand (LinkedIn, X ...); "" clears it.
+    contact_social_url: Optional[str] = None
+    # A reminder date; null clears it.
+    next_follow_up_at: Optional[datetime] = None
+
+    @field_validator("contact_social_url", mode="before")
+    @classmethod
+    def social_is_public_https(cls, value: object) -> str | None:
+        return None if value is None else _optional_public_url(value)
+
+    @field_validator("next_follow_up_at")
+    @classmethod
+    def follow_up_in_utc_within_a_year(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        value = _utc(value)
+        if value > datetime.now(timezone.utc) + MANUAL_LOG_MAX_AGE:
+            raise PydanticCustomError("follow_up_too_far", "Follow-up should be within a year")
+        return value
 
 
 class TeamMemberCreate(BaseModel):
@@ -242,7 +300,7 @@ class OutreachCreate(BaseModel):
     step_number: int = Field(default=1, ge=1, le=4)
     channel: OUTREACH_CHANNELS = "email"
     subject: Optional[Text] = None
-    body: Optional[Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), PLAIN]] = None
+    body: Optional[Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
 
 
 class OutreachUpdate(BaseModel):
@@ -250,7 +308,99 @@ class OutreachUpdate(BaseModel):
 
     status: Optional[OUTREACH_STATUSES] = None
     subject: Optional[Text] = None
-    body: Optional[Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), PLAIN]] = None
+    body: Optional[Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
+    note: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
+
+
+ContactDetail = Annotated[str, StringConstraints(max_length=255), PLAIN]
+MessageBody = Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]
+
+
+class ManualOutreachCreate(BaseModel):
+    """Contact the user made outside LeadSense: their own inbox, a DM, a call. Logged, never sent."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    channel: OUTREACH_CHANNELS = "email"
+    contact_detail: Optional[ContactDetail] = None
+    subject: Optional[Annotated[str, StringConstraints(max_length=TEXT_MAX_LENGTH), PLAIN]] = None
+    body: Optional[MessageBody] = None
+    note: Optional[MessageBody] = None
+    sent_at: Optional[datetime] = None
+    follow_up_days: int = Field(default=4, ge=0, le=FOLLOW_UP_MAX_DAYS)
+
+    @field_validator("sent_at")
+    @classmethod
+    def sent_at_is_past_and_recent(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        value = _utc(value)
+        now = datetime.now(timezone.utc)
+        if value > now + PUBLISHED_AT_MAX_AHEAD:
+            raise PydanticCustomError("sent_at_in_future", "A logged contact can't be in the future")
+        if value < now - MANUAL_LOG_MAX_AGE:
+            raise PydanticCustomError("sent_at_too_old", "A logged contact should be within the last year")
+        return value
+
+
+class ReplyCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    outcome: REPLY_OUTCOMES
+    note: Optional[MessageBody] = None
+
+
+class WorkSample(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    title: Annotated[str, StringConstraints(min_length=1, max_length=80), PLAIN]
+    url: str
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def url_is_public_https(cls, value: object) -> str:
+        url = _optional_public_url(value)
+        if not url:
+            raise PydanticCustomError("url_required", "Each piece of work needs a link")
+        return url
+
+
+class OutreachProfileUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    sender_name: Annotated[str, StringConstraints(max_length=80), PLAIN] = ""
+    sender_title: Annotated[str, StringConstraints(max_length=120), PLAIN] = ""
+    portfolio_url: str = ""
+    booking_url: str = ""
+    work_samples: list[WorkSample] = Field(default_factory=list, max_length=3)
+    closing_line: Annotated[str, StringConstraints(max_length=300), PLAIN] = ""
+    include_in_emails: bool = True
+    pitch_length: PITCH_LENGTHS = "standard"
+
+    @field_validator("portfolio_url", "booking_url", mode="before")
+    @classmethod
+    def links_are_public_https(cls, value: object) -> str:
+        return _optional_public_url(value)
+
+    @field_validator("sender_name", "sender_title")
+    @classmethod
+    def one_line(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
+class OutreachProfileResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    sender_name: str = ""
+    sender_title: str = ""
+    portfolio_url: str = ""
+    booking_url: str = ""
+    work_samples: list[dict] = []
+    closing_line: str = ""
+    include_in_emails: bool = True
+    pitch_length: str = "standard"
+    # What is added under every email, exactly as it will be sent ("" when nothing is).
+    signature: str = ""
 
 
 class OutreachSendRequest(BaseModel):
@@ -276,6 +426,8 @@ class OutreachResponse(BaseModel):
     error_message: Optional[str] = None
     sent_at: Optional[datetime] = None
     replied_at: Optional[datetime] = None
+    contact_detail: Optional[str] = None
+    note: Optional[str] = None
     created_at: datetime
 
 

@@ -38,10 +38,25 @@ def reveals_source(text: str | None) -> bool:
 
 
 def safe_fallback_pitch(name: str | None, company: str | None, gap_hint: str) -> str:
-    """The pitch used when the model gives none, or one that breaks the rule: names no source, no signal."""
-    greeting = (name or "").strip() or "there"
+    """The email used when the model gives none, or one that breaks the rule: names no source, no signal.
+    Written as a real short email (greeting, the idea, why it matters, a soft ask), not a one-liner."""
+    greeting = (name or "").strip().split(" ")[0] or "there"
+    target = (company or "").strip() or "your product"
+    return (
+        f"Hi {greeting},\n\n"
+        f"I came across {target} and liked what you're building. I had a quick idea for {gap_hint}.\n\n"
+        "Most visitors decide in a few seconds whether a product is for them, so a short, clear piece that shows "
+        "the product doing its job tends to do more than another paragraph of copy. It also gives you something "
+        "you can reuse on your site, in demos and on social.\n\n"
+        "Happy to put together a rough example for you first, no strings attached. Would that be useful?"
+    )
+
+
+def safe_fallback_dm(name: str | None, company: str | None, gap_hint: str) -> str:
+    """The short direct-message version of the fallback, for LinkedIn or X."""
+    greeting = (name or "").strip().split(" ")[0] or "there"
     target = (company or "").strip() or "your product"
     return (
         f"Hi {greeting}, came across {target} and had a quick idea for {gap_hint}. "
-        "Open to a 30-second look?"
+        "Happy to mock up a rough example first if that's useful?"
     )

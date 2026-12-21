@@ -69,15 +69,15 @@
 
         <!-- OUTREACH -->
         <section class="screen" data-screen="outreach" aria-labelledby="outreach-title">
-            <div class="head"><h1 id="outreach-title">Outreach</h1><p>Plain-text emails from your own inbox. No tracking pixels, no blasts.</p></div>
+            <div class="head"><h1 id="outreach-title">Outreach</h1><p>Plain-text emails from your own inbox, no tracking pixels. Reached someone on LinkedIn, by phone or from your own Gmail? Log it on their page and it's tracked here too.</p></div>
             <div class="kpis" id="outreach-kpis"></div>
             <div class="grid2">
                 <div class="stack">
-                    <div><div class="seg" id="outreach-tabs" role="group" aria-label="Outreach list"><span class="ind"></span><button type="button" aria-pressed="true" data-otab="due">Due<span class="n" id="o-due-n"></span></button><button type="button" aria-pressed="false" data-otab="ready">Ready<span class="n" id="o-ready-n"></span></button><button type="button" aria-pressed="false" data-otab="sent">Sent<span class="n" id="o-sent-n"></span></button><button type="button" aria-pressed="false" data-otab="replied">Replied<span class="n" id="o-replied-n"></span></button></div></div>
+                    <div><div class="seg" id="outreach-tabs" role="group" aria-label="Outreach list"><span class="ind"></span><button type="button" aria-pressed="true" data-otab="due">Due<span class="n" id="o-due-n"></span></button><button type="button" aria-pressed="false" data-otab="follow">Follow up<span class="n" id="o-follow-n"></span></button><button type="button" aria-pressed="false" data-otab="ready">Ready<span class="n" id="o-ready-n"></span></button><button type="button" aria-pressed="false" data-otab="sent">Sent<span class="n" id="o-sent-n"></span></button><button type="button" aria-pressed="false" data-otab="replied">Replied<span class="n" id="o-replied-n"></span></button></div></div>
                     <ul class="list" id="outreach-list" aria-label="Outreach"></ul>
                 </div>
                 <div class="stack">
-                    <div class="card"><h2>Follow-up sequence</h2><p class="hint">Each lead gets up to four plain notes, spaced out, and stops the moment they reply.</p>
+                    <div class="card"><h2>Follow-up sequence</h2><p class="hint">Up to four plain notes, spaced out, stopping the moment they reply. Every message you send or log sets a reminder, on any channel, and it shows under Follow up when it's due.</p>
                         <ol class="seq"><li><span>First email<br><small>Day 0, the pitch</small></span></li><li><span>Gentle nudge<br><small>Day 3, one line</small></span></li><li><span>Share an idea<br><small>Day 7, a quick concept</small></span></li><li><span>Close the loop<br><small>Day 14, last note</small></span></li></ol>
                     </div>
                     <div class="card"><h2>Do not contact</h2><p class="hint">Addresses here are skipped by every send, including unsubscribes and bounces.</p>
@@ -147,6 +147,29 @@
                         <div id="team-list" class="mt-s"></div>
                         <form class="inline-form" id="team-form"><label class="field grow">Name<input id="team-name" required maxlength="80" autocomplete="off"></label><label class="field grow">Role<input id="team-role" maxlength="80" placeholder="Account lead" autocomplete="off"></label><button class="btn sm" type="submit">Add</button></form>
                     </div>
+                    <div class="card" id="profile-card"><h2>Signature and portfolio</h2><p class="hint">Added under every email LeadSense sends, and to Open in Gmail and Copy. Links, not attachments: files in a first email often land in spam.</p>
+                        <form id="profile-form">
+                            <div class="fields">
+                                <label class="field">Your name<input id="pf-name" maxlength="80" autocomplete="name"></label>
+                                <label class="field">Title and studio<input id="pf-title" maxlength="120" placeholder="Founder, Studio Name"></label>
+                                <label class="field">Portfolio link<input id="pf-portfolio" type="url" maxlength="512" placeholder="https://"></label>
+                                <label class="field">Booking link<input id="pf-booking" type="url" maxlength="512" placeholder="https://cal.com/…"></label>
+                            </div>
+                            <h3 class="mt">Work to show <small class="hint">up to three; the pitch may mention these by name, never others</small></h3>
+                            <div class="samples">
+                                <label class="field">Title<input id="pf-s1-title" maxlength="80" placeholder="Launch film for Nova"></label><label class="field">Link<input id="pf-s1-url" type="url" maxlength="512" placeholder="https://"></label>
+                                <label class="field"><span class="visually-hidden">Title</span><input id="pf-s2-title" maxlength="80" aria-label="Second piece, title" placeholder="Second piece (optional)"></label><label class="field"><span class="visually-hidden">Link</span><input id="pf-s2-url" type="url" maxlength="512" aria-label="Second piece, link" placeholder="https://"></label>
+                                <label class="field"><span class="visually-hidden">Title</span><input id="pf-s3-title" maxlength="80" aria-label="Third piece, title" placeholder="Third piece (optional)"></label><label class="field"><span class="visually-hidden">Link</span><input id="pf-s3-url" type="url" maxlength="512" aria-label="Third piece, link" placeholder="https://"></label>
+                            </div>
+                            <div class="fields">
+                                <label class="field">Last line<input id="pf-closing" maxlength="300" placeholder="P.S. Happy to send a rough cut first."></label>
+                                <label class="field">Pitch length<select id="pf-length"><option value="short">Short, 60 to 85 words</option><option value="standard">Standard, 100 to 140 words</option><option value="detailed">Detailed, 150 to 200 words</option></select></label>
+                            </div>
+                            <div class="setrow"><span>Add to every email<small>Off sends the message alone</small></span><button class="sw" type="button" role="switch" aria-checked="true" id="pf-include" aria-label="Add the signature to every email"></button></div>
+                            <div class="blk"><h3>Added under each email</h3><pre class="sig" id="sig-preview"></pre></div>
+                            <div class="acts"><button class="btn" type="submit">Save</button></div>
+                        </form>
+                    </div>
                     <div class="card"><h2>Sending</h2><p class="hint">Emails go out from the accounts set on the server: Gmail through SMTP for your own sends, Resend for a business domain. Each send asks which one to use.</p></div>
                 </div>
                 <div class="stack">
@@ -198,6 +221,8 @@
     <button type="button" role="menuitem" data-reply="booked">Call booked</button>
     <button type="button" role="menuitem" data-reply="lost">Not interested</button>
     <button type="button" role="menuitem" data-reply="unsubscribe">Unsubscribe</button>
+    <hr>
+    <button type="button" role="menuitem" data-reply="snooze">Remind me in 3 days</button>
 </div>
 
 <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
@@ -206,6 +231,21 @@
         <p id="confirm-body"></p>
         <label class="field" id="confirm-provider-wrap" hidden>Send from<select id="confirm-provider"><option value="auto">Whichever is set up</option><option value="smtp">My Gmail</option><option value="resend">Business address (Resend)</option></select></label>
         <div class="acts"><button class="btn quiet" value="cancel" type="submit">Cancel</button><button class="btn" value="ok" type="submit" id="confirm-ok">OK</button></div>
+    </form>
+</dialog>
+<dialog class="dialog wide" id="log-dialog" aria-labelledby="log-title">
+    <form method="dialog" id="log-form">
+        <h2 id="log-title">Log contact</h2>
+        <p id="log-sub"></p>
+        <div class="fields">
+            <label class="field">How<select id="log-channel"><option value="email">Email from my own inbox</option><option value="linkedin">LinkedIn</option><option value="x_dm">X (Twitter)</option><option value="instagram">Instagram</option><option value="whatsapp">WhatsApp</option><option value="phone">Phone call</option><option value="in_person">In person</option><option value="other">Other</option></select></label>
+            <label class="field">To<input id="log-contact" maxlength="255" placeholder="Email, profile link or number" autocomplete="off"></label>
+            <label class="field">When<input id="log-date" type="date"></label>
+            <label class="field">Follow up<select id="log-follow"><option value="0">No reminder</option><option value="2">In 2 days</option><option value="3">In 3 days</option><option value="4">In 4 days</option><option value="7">In a week</option><option value="14">In 2 weeks</option></select></label>
+        </div>
+        <label class="field"><span>What you sent <small class="hint">optional</small></span><textarea id="log-body" rows="4" maxlength="2000"></textarea></label>
+        <label class="field"><span>Note <small class="hint">optional, only you see it</small></span><input id="log-note" maxlength="2000" autocomplete="off"></label>
+        <div class="acts"><button class="btn quiet" value="cancel" type="submit" formnovalidate>Cancel</button><button class="btn" value="ok" type="submit" id="log-ok">Log it</button></div>
     </form>
 </dialog>
 <dialog class="dialog" id="key-dialog" aria-labelledby="key-title">

@@ -7,7 +7,7 @@ import pytest
 
 from app.db.models import Lead
 from app.services import enrichment
-from app.services.pitch_rules import SOURCE_PRIVACY_RULE, reveals_source, safe_fallback_pitch
+from app.services.pitch_rules import SOURCE_PRIVACY_RULE, reveals_source, safe_fallback_dm, safe_fallback_pitch
 
 
 def insert_lead(session_factory, **fields) -> int:
@@ -61,9 +61,13 @@ def test_reveals_source_allows_product_talk(text):
 
 def test_safe_fallback_names_no_source_and_no_username():
     pitch = safe_fallback_pitch(None, None, "a short demo")
-    assert pitch.startswith("Hi there, came across your product")
+    assert pitch.startswith("Hi there,\n\nI came across your product")
     assert not reveals_source(pitch)
-    assert safe_fallback_pitch("Jane", "Acme", "x").startswith("Hi Jane, came across Acme")
+    # A real short email now, not a one-liner, greeting the first name only.
+    assert safe_fallback_pitch("Jane Doe", "Acme", "x").startswith("Hi Jane,\n\nI came across Acme")
+    assert 70 <= len(pitch.split()) <= 140
+    dm = safe_fallback_dm("Jane Doe", "Acme", "a short demo")
+    assert dm.startswith("Hi Jane, came across Acme") and not reveals_source(dm) and len(dm.split()) <= 45
 
 
 def test_research_drops_a_pitch_that_names_the_source(client, session_factory, monkeypatch):
@@ -97,8 +101,9 @@ def test_research_drops_a_pitch_that_names_the_source(client, session_factory, m
     assert SOURCE_PRIVACY_RULE in seen["system"]
     pitch = data["outreach_pitch"]
     assert not reveals_source(pitch)
-    assert pitch.startswith("Hi Jane Doe, came across Acme")
+    assert pitch.startswith("Hi Jane,\n\nI came across Acme")
     assert "jane_hn_handle" not in pitch
+    assert not reveals_source(data["outreach_dm"])
 
 
 def test_research_keeps_a_clean_pitch(client, session_factory, monkeypatch):
@@ -118,7 +123,7 @@ def test_research_keeps_a_clean_pitch(client, session_factory, monkeypatch):
 @pytest.mark.parametrize(
     "draft,expected_start",
     [
-        ("Congrats on raising your seed! Want a launch video?", "Hi Jane, came across Acme"),
+        ("Congrats on raising your seed! Want a launch video?", "Hi Jane,\n\nI came across Acme"),
         ("Acme's onboarding would shine in a short demo.", "Acme's onboarding would shine"),
     ],
 )
@@ -130,13 +135,15 @@ def test_regenerate_checks_the_model_answer(draft, expected_start, monkeypatch):
 
     async def fake_llm(prompt, schema, **kwargs):
         seen["system"] = kwargs.get("system_instruction", "")
-        return schema(outreach_pitch=draft)
+        return schema(outreach_pitch=draft, dm_pitch="Saw your Show HN post, want a video?")
 
     monkeypatch.setattr(enrichment, "generate_structured_json", fake_llm)
-    pitch = asyncio.run(enrichment.regenerate_outreach_pitch(lead))
+    pitch, dm = asyncio.run(enrichment.regenerate_outreach_pitch(lead))
     assert SOURCE_PRIVACY_RULE in seen["system"]
     assert pitch.startswith(expected_start)
     assert not reveals_source(pitch) and "jane_hn" not in pitch
+    # The DM is checked on its own: this one names the source, so the safe one replaces it.
+    assert not reveals_source(dm) and "jane_hn" not in dm
 
 
 def test_regenerate_fallback_without_model_names_no_source(monkeypatch):
@@ -147,9 +154,10 @@ def test_regenerate_fallback_without_model_names_no_source(monkeypatch):
         return None
 
     monkeypatch.setattr(enrichment, "generate_structured_json", no_llm)
-    pitch = asyncio.run(enrichment.regenerate_outreach_pitch(lead))
-    assert pitch.startswith("Hi there, came across your product")
+    pitch, dm = asyncio.run(enrichment.regenerate_outreach_pitch(lead))
+    assert pitch.startswith("Hi there,\n\nI came across your product")
     assert not reveals_source(pitch) and "hiring_mgr" not in pitch
+    assert not reveals_source(dm) and "hiring_mgr" not in dm
 
 
 def test_draft_defaults_name_no_source(client, session_factory):
@@ -160,7 +168,7 @@ def test_draft_defaults_name_no_source(client, session_factory):
     )
     draft = client.post(f"/leads/{lead_id}/outreach", json={"step_number": 1, "channel": "email"}).json()
     assert draft["subject"] == "quick idea for Acme"
-    assert draft["body"].startswith("Hi Jane, came across Acme")
+    assert draft["body"].startswith("Hi Jane,\n\nI came across Acme")
     assert not reveals_source(draft["subject"] + " " + draft["body"])
 
 

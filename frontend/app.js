@@ -207,6 +207,62 @@
         }
     }
 
+    // ---------- tracking: contact made anywhere, and when to follow up ----------
+    const CHANNEL_LABELS = {
+        email: 'Email', linkedin: 'LinkedIn', x_dm: 'X', instagram: 'Instagram', whatsapp: 'WhatsApp',
+        phone: 'Phone call', in_person: 'In person', other: 'Other',
+    };
+    const STAGES = ['new', 'qualified', 'contacted', 'replied', 'booked', 'proposal', 'won', 'lost', 'archived'];
+
+    // The block the server adds under every email, as it gave it (the page never rebuilds it).
+    function signature() {
+        const p = state.profile;
+        return p && p.include_in_emails && typeof p.signature === 'string' ? p.signature.trim() : '';
+    }
+    function withSignature(body) {
+        const sig = signature();
+        const text = String(body || '').trim();
+        return sig && !text.includes(sig) ? `${text}\n\n${sig}` : text;
+    }
+
+    const followDue = (l) => Boolean(l.nextFollowUpAt) && new Date(l.nextFollowUpAt).getTime() <= Date.now();
+
+    function dayLabel(value) {
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return '';
+        const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+        const days = Math.round((start(d) - start(new Date())) / 86400000);
+        if (days === 0) return 'today';
+        if (days === 1) return 'tomorrow';
+        if (days === -1) return 'yesterday';
+        if (days > 1 && days < 7) return `in ${days} days`;
+        if (days < -1 && days > -7) return `${-days} days ago`;
+        return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(d);
+    }
+
+    function dateInputValue(value) {
+        const d = value ? new Date(value) : new Date();
+        if (Number.isNaN(d.getTime())) return '';
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+
+    // A day picked in a date box, as a time: today means now; another day means midday there.
+    function fromDateInput(value) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+        if (!m) return null;
+        if (value === dateInputValue()) return new Date();
+        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+    }
+
+    function guessChannel(l) {
+        const host = l.contactSocialUrl ? hostLabel(l.contactSocialUrl).toLowerCase() : '';
+        if (host.includes('linkedin')) return 'linkedin';
+        if (host === 'x.com' || host.includes('twitter')) return 'x_dm';
+        if (host.includes('instagram')) return 'instagram';
+        return 'linkedin';
+    }
+
     // ---------- a pitch never says where we found them ----------
     // The same words as app/services/pitch_rules.py: a pitch that names the platform, the funding or the job post
     // tells the reader how they were found. tests/test_dashboard.py checks both lists agree.
@@ -284,6 +340,10 @@
         // A pitch saved before the source rule existed can still name the source: drop it, as the server does.
         const savedPitch = typeof enr?.outreach_pitch === 'string' ? enr.outreach_pitch.trim() : '';
         const pitch = savedPitch && !revealsSource(savedPitch) ? savedPitch : (prev?.aiPitch || null);
+        const savedDm = typeof enr?.outreach_dm === 'string' ? enr.outreach_dm.trim() : '';
+        const dm = savedDm && !revealsSource(savedDm) ? savedDm : null;
+        const greetName = String(enr?.founder_name || '').trim().split(' ')[0] || 'there';
+        const target = companyName || 'your product';
 
         return {
             id: String(row.id),
@@ -325,8 +385,9 @@
             researched: Boolean(enr || prev?.researched),
             // Fallback text names no source: no post title, no username, no host. Only a real company name.
             emailSubject: prev?.emailSubject || (companyName ? `quick idea for ${companyName}` : 'quick idea'),
-            emailPitch: pitch || prev?.emailPitch || `hi there,\n\ncame across ${companyName || 'your product'} and had a quick idea for how it could come across in its first few seconds.\n\nopen to a 30-second look?`,
-            dmPitch: pitch || prev?.dmPitch || `hi, came across ${companyName || 'your product'} and had a quick idea for it. open to a 30-second look?`,
+            emailPitch: pitch || prev?.emailPitch || `Hi ${greetName},\n\nI came across ${target} and liked what you're building. I had a quick idea for how it could come across in its first few seconds.\n\nMost visitors decide in a few seconds whether a product is for them, so a short, clear piece that shows the product doing its job tends to do more than another paragraph of copy. It also gives you something you can reuse on your site, in demos and on social.\n\nHappy to put together a rough example for you first, no strings attached. Would that be useful?`,
+            dmPitch: dm || prev?.dmPitch || `Hi ${greetName}, came across ${target} and had a quick idea for how it comes across in its first few seconds. Happy to mock up a rough example first if that's useful?`,
+            nextFollowUpAt: row.next_follow_up_at || null,
             aiPitch: pitch,
         };
     }
@@ -373,6 +434,9 @@
         similar: new Map(),
         agencyMode: 'video_creative',
         menuLeadId: null,
+        profile: null,
+        history: new Map(),
+        editContact: false,
     };
     const BEST = 3;
     const leadById = (id) => state.leads.find((l) => l.id === String(id));
@@ -402,6 +466,7 @@
             state.currentLeadId = leadId;
             state.researchResult = null;
             state.pitchMode = 'email';
+            state.editContact = false;
         }
         state.route = route;
         qsa('.screen').forEach((s) => s.classList.toggle('on', s.dataset.screen === route));
@@ -458,7 +523,7 @@
         const active = state.leads.filter((l) => !l.archived);
         const total = state.leads.length;
         $('nav-leads-count').textContent = state.loaded ? String(active.length) : '';
-        const due = state.due.length;
+        const due = state.due.length + active.filter((l) => l.statusKey === 'contacted' && followDue(l)).length;
         $('nav-outreach-count').textContent = due ? `${due} due` : '';
         $('tab-badge').hidden = !due;
         $('tab-badge').textContent = String(due);
@@ -704,6 +769,7 @@
                     ${l.archived
                         ? `<button class="btn quiet sm" type="button" data-restore="${escapeHtml(l.id)}">Restore</button>`
                         : `<button class="btn quiet sm" type="button" data-skip>Not a fit</button>`}
+                    <button class="btn quiet sm" type="button" data-log>Log contact</button>
                     <button class="btn sm${booked ? ' quiet' : ''}" type="button" data-book aria-pressed="${booked}">${booked ? '✓ Booked' : 'Mark booked'}</button>
                 </div></div>
             ${researchBox(l)}
@@ -711,7 +777,7 @@
                 <div><small>Website</small>${l.websiteUrl ? `<a href="${escapeHtml(safeUrl(l.websiteUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(hostLabel(l.websiteUrl))}</a>` : '<b>Not found yet</b>'}</div>
                 <div><small>Found on</small><a href="${escapeHtml(safeUrl(l.sourceUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.source)}, ${escapeHtml(timeAgo(l.createdAt))} ago</a></div>
                 <div><small>Fit</small><b>${escapeHtml((l.confidenceTier || 'unrated').replace(/_/g, ' '))}</b></div>
-                <div><small>Status</small><b>${escapeHtml(l.status)}</b></div>
+                <div><small>Stage</small><label class="select"><span class="visually-hidden">Stage</span><select id="stage-select">${STAGES.map((k) => `<option value="${k}"${k === l.statusKey ? ' selected' : ''}>${escapeHtml(STATUS_LABELS[k])}</option>`).join('')}</select></label></div>
             </div>
             <div class="grid2">
                 <div class="stack">
@@ -724,10 +790,16 @@
                             : '<p class="hint">Research reads their site and lists what\'s missing, like a demo video or a clear launch page.</p>'}
                         ${l.techStack.length ? `<div class="chips mt">${l.techStack.slice(0, 12).map((t) => `<span>${escapeHtml(t)}</span>`).join('')}</div>` : ''}
                     </div>
-                    <div class="card"><h2>Activity</h2><ul class="timeline">
+                    <div class="card"><h2>Activity</h2>
+                        <div class="track">
+                            <label class="field">Next follow-up<input type="date" id="follow-date" value="${escapeHtml(l.nextFollowUpAt ? dateInputValue(l.nextFollowUpAt) : '')}"></label>
+                            <p class="hint">${l.nextFollowUpAt ? `${followDue(l) ? 'Due' : 'Reminder'} ${escapeHtml(dayLabel(l.nextFollowUpAt))}.` : 'No reminder set. Logging a message sets one.'}</p>
+                            <div class="acts"><button class="btn sm" type="button" data-log>Log contact</button><button class="btn quiet sm" type="button" data-menu="reply" data-lead="${escapeHtml(l.id)}" aria-haspopup="menu" aria-expanded="false">Log reply</button>${l.nextFollowUpAt ? '<button class="btn quiet sm" type="button" data-clear-follow>Clear reminder</button>' : ''}</div>
+                        </div>
+                        <ul class="history" id="history" aria-label="Messages and replies">${historyItems(l)}</ul>
+                        <ul class="timeline">
                         <li>Found on ${escapeHtml(l.source)}<small>${escapeHtml(shortDate(l.createdAt) || 'Recently')}</small></li>
                         ${l.researched ? `<li>Researched: ${l.pagesChecked.length} page${l.pagesChecked.length === 1 ? '' : 's'} read, ${people.length} ${people.length === 1 ? 'person' : 'people'} found</li>` : ''}
-                        ${l.statusKey !== 'new' ? `<li>${escapeHtml(l.status)}</li>` : ''}
                     </ul></div>
                 </div>
                 <div class="stack">
@@ -743,7 +815,9 @@
                             return `<div class="person"><span class="av" aria-hidden="true">${escapeHtml(initials(p.name))}</span><span>${escapeHtml(p.name)}<small>${escapeHtml(p.role || 'Decision maker')}</small></span>
                                 ${badge || links.length ? `<span class="chips">${badge}${links.map(([label, u]) => `<a class="pill acc" href="${escapeHtml(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('')}</span>` : ''}</div>`;
                         }).join('') : `<p class="hint">${l.researched ? 'No one named on their site yet.' : 'Run research to find the founders and decision makers.'}</p>`}</div>
-                        <div class="blk"><h3>Send to</h3>${l.contactEmail
+                        <div class="blk"><h3>Send to <button class="btn quiet sm" type="button" data-edit-contact aria-expanded="${state.editContact}">${state.editContact ? 'Close' : 'Edit'}</button></h3>
+                            ${state.editContact ? `<form class="contact-edit" id="contact-form"><label class="field">Email you found<input type="email" id="ct-email" maxlength="255" autocomplete="off" value="${escapeHtml(l.contactEmail || '')}" placeholder="name@company.com"></label><label class="field">Profile link<input type="url" id="ct-social" maxlength="512" autocomplete="off" value="${escapeHtml(l.contactSocialUrl && l.contactSocialUrl !== '#' ? l.contactSocialUrl : '')}" placeholder="https://www.linkedin.com/in/…"></label><div class="acts"><button class="btn sm" type="submit">Save contact</button></div></form>` : ''}
+                            ${l.contactEmail
                             ? `<p class="mt-s"><b>${escapeHtml(l.contactEmail)}</b> <span class="pill ${l.mxVerified ? 'ok' : ''}">${l.mxVerified ? 'Receives mail' : 'Not checked'}</span></p>`
                             : `<p class="hint">${l.mxVerified ? 'Their domain receives mail, but no public address was found.' : 'No email found yet.'}</p>`}
                             ${altEmails.length > 1 ? `<div class="chips mt-s">${altEmails.map((e) => `<button type="button" class="pill" data-pick-email="${escapeHtml(e)}" aria-pressed="${e === l.contactEmail}">${escapeHtml(e)}</button>`).join('')}</div>` : ''}
@@ -752,11 +826,13 @@
                     </div>
                     <div class="card composer"><div class="head"><h2>Your message</h2><div class="right"><div class="seg" id="pitch-seg" role="group" aria-label="Message type"><span class="ind"></span><button type="button" aria-pressed="${isEmail}" data-pitch="email">Email</button><button type="button" aria-pressed="${!isEmail}" data-pitch="dm">DM</button></div></div></div>
                         ${isEmail ? `<label class="field">Subject<input id="pitch-subject" maxlength="255" value="${escapeHtml(l.emailSubject)}"></label>` : ''}
-                        <label class="field">Message<textarea id="pitch-body" rows="7" maxlength="2000">${escapeHtml(isEmail ? l.emailPitch : l.dmPitch)}</textarea></label>
+                        <label class="field">Message<textarea id="pitch-body" rows="${isEmail ? 14 : 5}" maxlength="2000">${escapeHtml(isEmail ? l.emailPitch : l.dmPitch)}</textarea></label>
+                        ${isEmail ? (signature() ? `<pre class="sig" aria-label="Added under the message">${escapeHtml(signature())}</pre>` : '<p class="hint mt-s">Add your name, portfolio and work in <a href="#settings">Settings</a> and they go out with every email.</p>') : ''}
                         <div class="meta" id="pitch-meta"></div>
                         <div class="acts">
                             ${isEmail ? '<button class="btn" type="button" data-send>Send</button><a class="btn quiet" id="gmail-link" target="_blank" rel="noopener noreferrer">Open in Gmail</a>' : ''}
                             <button class="btn quiet" type="button" data-copy>Copy</button>
+                            <button class="btn quiet" type="button" data-log-composer>Log as sent</button>
                             <button class="btn quiet" type="button" data-regenerate>New version</button>
                         </div>
                     </div>
@@ -768,6 +844,103 @@
         requestAnimationFrame(() => qsa('.seg', el).forEach(placeInd));
         if (state.researchResult && state.researchResult.id === l.id) tickResearch();
         loadSimilar(l);
+        loadHistory(l);
+    }
+
+    function historyItems(l) {
+        const rows = state.history.get(l.id);
+        if (!rows) return '<li><small>Loading messages…</small></li>';
+        if (!rows.length) return '<li><small>No messages yet. Send one here, or log one you sent elsewhere.</small></li>';
+        return rows.slice(0, 30).map((o) => {
+            const manual = o.provider === 'manual';
+            const channel = CHANNEL_LABELS[o.channel] || 'Message';
+            let what;
+            if (o.status === 'draft') what = 'Email draft, waiting in Due';
+            else if (o.status === 'sending') what = 'Email sending';
+            else if (manual) what = `${channel}, logged by you`;
+            else if (o.status === 'bounced') what = 'Email bounced';
+            else what = 'Email sent from LeadSense';
+            const replied = o.status === 'positive_reply' ? '<span class="pill ok">Interested</span>' : o.status === 'replied' ? '<span class="pill">Replied</span>' : '';
+            const to = o.contact_detail || o.recipient_email || '';
+            const when = shortDate(o.sent_at || o.created_at);
+            const removable = manual || o.status === 'draft';
+            return `<li><span>${escapeHtml(what)} ${replied}<small>${escapeHtml([to, when].filter(Boolean).join(' · '))}</small></span>
+                ${removable ? `<button class="btn quiet sm" type="button" data-del-log="${escapeHtml(o.id)}" aria-label="Remove this entry">Remove</button>` : '<span></span>'}
+                ${o.note ? `<p class="h-note">${escapeHtml(o.note)}</p>` : ''}</li>`;
+        }).join('');
+    }
+
+    async function loadHistory(l) {
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}/outreach`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const rows = await resp.json();
+            if (!Array.isArray(rows)) return;
+            state.history.set(l.id, rows.filter((r) => r && typeof r === 'object'));
+        } catch {
+            return;
+        }
+        const box = $('history');
+        if (box && state.currentLeadId === l.id) box.innerHTML = historyItems(l);
+    }
+
+    // After anything that changes what happened with a lead: its list row, its history and the Due list.
+    async function refreshTracking(l) {
+        state.history.delete(l.id);
+        await Promise.all([loadLeads(true), loadDue()]);
+        renderRoute();
+    }
+
+    // Record contact made outside LeadSense. Nothing is sent from here.
+    function openLogDialog(l, preset = {}) {
+        const dialog = $('log-dialog');
+        const channel = preset.channel || (l.contactEmail ? 'email' : guessChannel(l));
+        $('log-title').textContent = preset.title || 'Log contact';
+        $('log-sub').textContent = `${l.company}. Logged, not sent: this keeps your tracking right when you reach out elsewhere.`;
+        $('log-channel').value = channel;
+        $('log-contact').value = preset.contact ?? (channel === 'email' ? (l.contactEmail || '') : (l.contactSocialUrl && l.contactSocialUrl !== '#' ? l.contactSocialUrl : ''));
+        $('log-date').value = dateInputValue();
+        $('log-date').max = dateInputValue();
+        $('log-follow').value = '4';
+        $('log-body').value = preset.body || '';
+        $('log-note').value = '';
+        return new Promise((resolve) => {
+            const done = async () => {
+                dialog.removeEventListener('close', done);
+                if (dialog.returnValue !== 'ok') { resolve(false); return; }
+                const when = fromDateInput($('log-date').value);
+                const payload = {
+                    channel: $('log-channel').value,
+                    contact_detail: $('log-contact').value.trim().slice(0, 255) || null,
+                    subject: preset.subject ? String(preset.subject).slice(0, 255) : null,
+                    body: $('log-body').value.trim().slice(0, 2000) || null,
+                    note: $('log-note').value.trim().slice(0, 2000) || null,
+                    follow_up_days: Number($('log-follow').value) || 0,
+                };
+                if (when && $('log-date').value !== dateInputValue()) payload.sent_at = when.toISOString();
+                try {
+                    const resp = await postJson(`/leads/${encodeURIComponent(l.id)}/touches`, payload);
+                    if (!resp.ok) { showToast(await readError(resp, `Couldn't log it (${resp.status})`)); resolve(false); return; }
+                    showToast(payload.follow_up_days ? `Logged. Follow up with ${l.company} ${dayLabel(Date.now() + payload.follow_up_days * 86400000)}.` : 'Logged');
+                    await refreshTracking(l);
+                    resolve(true);
+                } catch {
+                    showToast('Couldn\'t reach the server.');
+                    resolve(false);
+                }
+            };
+            dialog.addEventListener('close', done);
+            dialog.returnValue = '';
+            dialog.showModal();
+        });
+    }
+
+    function composerPreset(l, title) {
+        const isEmail = state.pitchMode === 'email';
+        const body = $('pitch-body')?.value || (isEmail ? l.emailPitch : l.dmPitch);
+        return isEmail
+            ? { title, channel: 'email', contact: l.contactEmail || '', subject: l.emailSubject, body: withSignature(body) }
+            : { title, channel: guessChannel(l), body };
     }
 
     function updateComposerMeta(l) {
@@ -783,7 +956,7 @@
         const gmail = $('gmail-link');
         if (gmail) {
             const to = l.contactEmail ? encodeURIComponent(l.contactEmail) : '';
-            gmail.href = safeUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(l.emailSubject)}&body=${encodeURIComponent(l.emailPitch)}`);
+            gmail.href = safeUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(l.emailSubject)}&body=${encodeURIComponent(withSignature(l.emailPitch))}`);
         }
     }
 
@@ -856,7 +1029,8 @@
             if (Array.isArray(data.pages_checked)) mapped.pagesChecked = data.pages_checked;
             mapped.researched = true;
             if (typeof data.outreach_pitch === 'string' && data.outreach_pitch.trim()) {
-                mapped.aiPitch = mapped.emailPitch = mapped.dmPitch = data.outreach_pitch.trim();
+                mapped.aiPitch = mapped.emailPitch = data.outreach_pitch.trim();
+                if (typeof data.outreach_dm === 'string' && data.outreach_dm.trim()) mapped.dmPitch = data.outreach_dm.trim();
             }
             if (idx !== -1) state.leads[idx] = mapped;
             const pages = mapped.pagesChecked.length;
@@ -902,7 +1076,8 @@
             }
             const data = await resp.json();
             if (typeof data?.outreach_pitch === 'string' && data.outreach_pitch.trim()) {
-                l.aiPitch = l.emailPitch = l.dmPitch = data.outreach_pitch.trim();
+                l.aiPitch = l.emailPitch = data.outreach_pitch.trim();
+                if (typeof data.outreach_dm === 'string' && data.outreach_dm.trim()) l.dmPitch = data.outreach_dm.trim();
             }
             renderDossier();
             showToast('Wrote a new version');
@@ -961,11 +1136,10 @@
         const l = leadById(state.currentLeadId);
         if (!l) return;
         if (!l.contactEmail) { showToast('No email for this lead yet. Run research first.'); return; }
-        if (!l.mxVerified) { showToast('Their email isn\'t checked yet. Run research first.'); return; }
         const subject = (l.emailSubject || 'quick idea').slice(0, 255);
         const body = (l.emailPitch || '').trim().slice(0, 2000);
         if (!body) { showToast('Write a message first.'); return; }
-        const answer = await confirmAction({ title: `Send to ${l.contactEmail}?`, body: `Subject: ${subject}`, ok: 'Send', provider: true });
+        const answer = await confirmAction({ title: `Send to ${l.contactEmail}?`, body: `Subject: ${subject}${signature() ? '\nYour signature and work are added under the message.' : ''}`, ok: 'Send', provider: true });
         if (!answer) return;
         busy(btn, true, 'Sending…');
         try {
@@ -987,8 +1161,8 @@
                 signal: AbortSignal.timeout(20000),
             });
             if (!sent.ok) { showToast(await readError(sent, `Couldn't send (${sent.status})`)); return; }
-            showToast(`Sent to ${l.contactEmail}`);
-            await Promise.all([loadDue(), loadLeads()]);
+            showToast(`Sent to ${l.contactEmail}. Follow-up reminder set.`);
+            await refreshTracking(l);
         } catch {
             showToast('Couldn\'t reach the server.');
         } finally {
@@ -1000,9 +1174,12 @@
     function outreachGroups() {
         const active = state.leads.filter((l) => !l.archived);
         const queued = new Set(state.due.map((o) => String(o.lead_id)));
+        const reachable = (l) => Boolean(l.contactEmail || (l.contactSocialUrl && l.contactSocialUrl !== '#'));
+        const contacted = active.filter((l) => l.statusKey === 'contacted');
         return {
-            ready: active.filter((l) => !queued.has(l.id) && ['new', 'qualified'].includes(l.statusKey) && l.contactEmail).sort((a, b) => b.score - a.score),
-            sent: active.filter((l) => l.statusKey === 'contacted'),
+            ready: active.filter((l) => !queued.has(l.id) && ['new', 'qualified'].includes(l.statusKey) && reachable(l)).sort((a, b) => b.score - a.score),
+            follow: contacted.filter(followDue).sort((a, b) => new Date(a.nextFollowUpAt) - new Date(b.nextFollowUpAt)),
+            sent: contacted,
             replied: active.filter((l) => ['replied', 'booked', 'proposal', 'won'].includes(l.statusKey)),
         };
     }
@@ -1013,13 +1190,14 @@
         const booked = g.replied.filter((l) => ['booked', 'won'].includes(l.statusKey)).length;
         const contacted = g.sent.length + g.replied.length;
         $('outreach-kpis').innerHTML = [
-            ['Due today', state.due.length, 'Drafts waiting'],
-            ['Waiting on reply', g.sent.length, 'Sent, no answer yet'],
-            ['Reply rate', contacted ? `${Math.round((g.replied.length / contacted) * 100)}%` : '–', `${g.replied.length} of ${contacted}`],
-            ['Calls booked', booked, 'All time'],
+            ['Drafts due', state.due.length, 'Waiting to send'],
+            ['Follow-ups due', g.follow.length, 'Reminders that came up'],
+            ['Waiting on reply', g.sent.length, 'Any channel, no answer yet'],
+            ['Reply rate', contacted ? `${Math.round((g.replied.length / contacted) * 100)}%` : '–', `${g.replied.length} of ${contacted}, ${booked} booked`],
         ].map(([k, v, s]) => `<div class="kpi"><small>${k}</small><b>${escapeHtml(v)}</b><span>${escapeHtml(s)}</span></div>`).join('');
         $('o-due-n').textContent = String(state.due.length);
         $('o-ready-n').textContent = String(g.ready.length);
+        $('o-follow-n').textContent = String(g.follow.length);
         $('o-sent-n').textContent = String(g.sent.length);
         $('o-replied-n').textContent = String(g.replied.length);
         qsa('#outreach-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.otab === state.outreachTab)));
@@ -1037,13 +1215,17 @@
                     <span class="acts">${o.channel === 'email' ? `<button class="btn sm" type="button" data-send-due="${escapeHtml(o.id)}">Send</button>` : ''}<button class="btn quiet sm" type="button" data-mark-sent="${escapeHtml(o.id)}">Mark sent</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(o.lead_id)}">Open</button></span></div></li>`;
             }).join('');
             if (!rows) rows = '<li class="empty"><b>Nothing due</b>Queue a first email from the Ready tab.</li>';
+        } else if (state.outreachTab === 'follow') {
+            rows = g.follow.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>Follow-up due ${escapeHtml(dayLabel(l.nextFollowUpAt))}${l.contactEmail ? `, ${escapeHtml(l.contactEmail)}` : ''}</p></span>
+                <span class="acts"><button class="btn sm" type="button" data-log-lead="${escapeHtml(l.id)}">Log follow-up</button><button class="btn quiet sm" type="button" data-menu="reply" data-lead="${escapeHtml(l.id)}" aria-haspopup="menu" aria-expanded="false">Log reply</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(l.id)}">Open</button></span></div></li>`).join('');
+            if (!rows) rows = '<li class="empty"><b>No follow-ups due</b>Every message you send or log sets a reminder. They show here on the day.</li>';
         } else if (state.outreachTab === 'ready') {
-            rows = g.ready.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>Score ${l.score}, ${escapeHtml(l.contactEmail || '')}</p></span>
-                <span class="acts"><button class="btn sm" type="button" data-queue="${escapeHtml(l.id)}">Queue first email</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(l.id)}">Open</button></span></div></li>`).join('');
-            if (!rows) rows = '<li class="empty"><b>No one ready</b>Leads appear here once research finds an email.</li>';
+            rows = g.ready.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>Score ${l.score}, ${escapeHtml(l.contactEmail || hostLabel(l.contactSocialUrl || ''))}</p></span>
+                <span class="acts">${l.contactEmail ? `<button class="btn sm" type="button" data-queue="${escapeHtml(l.id)}">Queue first email</button>` : ''}<button class="btn quiet sm" type="button" data-log-lead="${escapeHtml(l.id)}">Log contact</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(l.id)}">Open</button></span></div></li>`).join('');
+            if (!rows) rows = '<li class="empty"><b>No one ready</b>Leads appear here once research finds an email, or once you add one you found yourself.</li>';
         } else {
             const items = state.outreachTab === 'sent' ? g.sent : g.replied;
-            rows = items.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>${escapeHtml(l.status)}${l.contactEmail ? `, ${escapeHtml(l.contactEmail)}` : ''}</p></span>
+            rows = items.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>${escapeHtml(l.status)}${l.contactEmail ? `, ${escapeHtml(l.contactEmail)}` : ''}${state.outreachTab === 'sent' && l.nextFollowUpAt ? `, follow up ${escapeHtml(dayLabel(l.nextFollowUpAt))}` : ''}</p></span>
                 <span class="acts">${state.outreachTab === 'sent' ? `<button class="btn sm" type="button" data-menu="reply" data-lead="${escapeHtml(l.id)}" aria-haspopup="menu" aria-expanded="false">Log reply</button>` : ''}<button class="btn quiet sm" type="button" data-dossier="${escapeHtml(l.id)}">Open</button></span></div></li>`).join('');
             if (!rows) rows = `<li class="empty"><b>${state.outreachTab === 'sent' ? 'Nothing sent yet' : 'No replies yet'}</b>${state.outreachTab === 'sent' ? 'Sent emails wait here for an answer.' : 'Log a reply from the Sent tab.'}</li>`;
         }
@@ -1067,26 +1249,34 @@
         });
     }
 
+    // They answered, on any channel. The server marks the message replied, moves the lead and clears the reminder.
     async function logReply(kind) {
         const l = leadById(state.menuLeadId);
         closeMenus();
         if (!l) return;
-        if (kind === 'interested') await setStatus(l.id, 'replied', 'Logged: {name} is interested');
-        if (kind === 'booked') await setStatus(l.id, 'booked', 'Call booked with {name}');
-        if (kind === 'lost') await setStatus(l.id, 'lost', 'Logged: {name} isn\'t interested');
-        if (kind === 'unsubscribe') {
-            if (l.contactEmail) {
-                try {
-                    const resp = await postJson('/outreach/suppressions', { email: l.contactEmail, reason: 'unsubscribe', source: 'dashboard' });
-                    if (!resp.ok && resp.status !== 409) { showToast(await readError(resp, 'Couldn\'t block that address')); return; }
-                } catch {
-                    showToast('Couldn\'t reach the server.');
-                    return;
-                }
-            }
-            await setStatus(l.id, 'lost', '{name} unsubscribed and won\'t be emailed again');
-            loadSuppressions();
+        if (kind === 'snooze') {
+            const saved = await saveLead(l.id, { next_follow_up_at: new Date(Date.now() + 3 * 86400000).toISOString() });
+            if (saved) { showToast(`Reminder for ${saved.company} moved to ${dayLabel(saved.nextFollowUpAt)}`); renderRoute(); renderCounts(); }
+            return;
         }
+        const outcome = { interested: 'interested', booked: 'booked', lost: 'not_interested', unsubscribe: 'unsubscribe' }[kind];
+        if (!outcome) return;
+        try {
+            const resp = await postJson(`/leads/${encodeURIComponent(l.id)}/reply`, { outcome });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't log the reply (${resp.status})`)); return; }
+        } catch {
+            showToast('Couldn\'t reach the server.');
+            return;
+        }
+        const messages = {
+            interested: `Logged: ${l.company} is interested`,
+            booked: `Call booked with ${l.company}`,
+            not_interested: `Logged: ${l.company} isn't interested`,
+            unsubscribe: `${l.company} unsubscribed and won't be emailed again`,
+        };
+        showToast(messages[outcome]);
+        await refreshTracking(l);
+        if (outcome === 'unsubscribe') loadSuppressions();
     }
 
     // ---------- Sources ----------
@@ -1339,6 +1529,66 @@
         requestAnimationFrame(() => paint(qs('[data-screen="plans"]')));
     }
 
+    // ---------- signature and portfolio ----------
+    const SAMPLE_SLOTS = [1, 2, 3];
+    function fillProfileForm(p) {
+        $('pf-name').value = p.sender_name || '';
+        $('pf-title').value = p.sender_title || '';
+        $('pf-portfolio').value = p.portfolio_url || '';
+        $('pf-booking').value = p.booking_url || '';
+        const samples = Array.isArray(p.work_samples) ? p.work_samples : [];
+        SAMPLE_SLOTS.forEach((n, i) => {
+            $(`pf-s${n}-title`).value = typeof samples[i]?.title === 'string' ? samples[i].title : '';
+            $(`pf-s${n}-url`).value = typeof samples[i]?.url === 'string' ? samples[i].url : '';
+        });
+        $('pf-closing').value = p.closing_line || '';
+        $('pf-length').value = ['short', 'standard', 'detailed'].includes(p.pitch_length) ? p.pitch_length : 'standard';
+        $('pf-include').setAttribute('aria-checked', String(p.include_in_emails !== false));
+        $('sig-preview').textContent = typeof p.signature === 'string' ? p.signature : '';
+    }
+
+    async function loadProfile() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/outreach/profile`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const p = await resp.json();
+            if (!p || typeof p !== 'object') return;
+            state.profile = p;
+            fillProfileForm(p);
+            if (state.route === 'dossier') renderDossier();
+        } catch {
+            // the form stays empty
+        }
+    }
+
+    async function saveProfile() {
+        const work = SAMPLE_SLOTS
+            .map((n) => ({ title: $(`pf-s${n}-title`).value.trim(), url: $(`pf-s${n}-url`).value.trim() }))
+            .filter((w) => w.title || w.url);
+        if (work.some((w) => !w.title || !w.url)) { showToast('Each piece of work needs a title and a link.'); return; }
+        const payload = {
+            sender_name: $('pf-name').value.trim(),
+            sender_title: $('pf-title').value.trim(),
+            portfolio_url: $('pf-portfolio').value.trim(),
+            booking_url: $('pf-booking').value.trim(),
+            work_samples: work,
+            closing_line: $('pf-closing').value.trim(),
+            include_in_emails: $('pf-include').getAttribute('aria-checked') === 'true',
+            pitch_length: $('pf-length').value,
+        };
+        try {
+            const resp = await apiFetch(`${API_BASE}/outreach/profile`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(6000),
+            });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't save (${resp.status})`)); return; }
+            state.profile = await resp.json();
+            fillProfileForm(state.profile);
+            showToast('Saved. New pitches use this length; Send and Gmail add the signature.');
+        } catch {
+            showToast('Couldn\'t reach the server.');
+        }
+    }
+
     // ---------- loading ----------
     async function loadLeads(silent = false) {
         try {
@@ -1582,6 +1832,51 @@
         const send = t.closest('[data-send]');
         if (send) { sendFromDossier(send); return; }
 
+        // tracking
+        if (t.closest('[data-log]')) {
+            const l = leadById(state.currentLeadId);
+            if (l) openLogDialog(l);
+            return;
+        }
+        if (t.closest('[data-log-composer]')) {
+            const l = leadById(state.currentLeadId);
+            if (l) openLogDialog(l, composerPreset(l, 'Log as sent'));
+            return;
+        }
+        const logLead = t.closest('[data-log-lead]');
+        if (logLead) {
+            const l = leadById(logLead.dataset.logLead);
+            if (l) openLogDialog(l, l.statusKey === 'contacted' ? { title: 'Log follow-up' } : {});
+            return;
+        }
+        if (t.closest('#gmail-link')) {
+            // Gmail opens in a new tab; when they come back, the question is waiting so the send gets tracked.
+            const l = leadById(state.currentLeadId);
+            if (l) setTimeout(() => openLogDialog(l, composerPreset(l, 'Sent it from Gmail?')), 400);
+            return;
+        }
+        const delLog = t.closest('[data-del-log]');
+        if (delLog) {
+            const l = leadById(state.currentLeadId);
+            const ok = await confirmAction({ title: 'Remove this entry?', body: 'For a mistake or a duplicate. Emails LeadSense sent stay in the history.', ok: 'Remove' });
+            if (!ok || !l) return;
+            try {
+                const resp = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(delLog.dataset.delLog)}`, { method: 'DELETE', signal: AbortSignal.timeout(6000) });
+                if (!resp.ok) { showToast(await readError(resp, `Couldn't remove (${resp.status})`)); return; }
+                showToast('Removed');
+                await refreshTracking(l);
+            } catch {
+                showToast('Couldn\'t reach the server.');
+            }
+            return;
+        }
+        if (t.closest('[data-edit-contact]')) { state.editContact = !state.editContact; renderDossier(); if (state.editContact) $('ct-email')?.focus(); return; }
+        if (t.closest('[data-clear-follow]')) {
+            const l = leadById(state.currentLeadId);
+            if (l && await saveLead(l.id, { next_follow_up_at: null })) { showToast('Reminder cleared'); renderRoute(); renderCounts(); }
+            return;
+        }
+
         // outreach actions
         const queue = t.closest('[data-queue]');
         if (queue) {
@@ -1676,6 +1971,28 @@
         }
     });
 
+    $('profile-form').addEventListener('submit', (e) => { e.preventDefault(); saveProfile(); });
+
+    // The lead page's contact form is drawn with the page, so its submit is caught here.
+    document.addEventListener('submit', async (e) => {
+        if (e.target.id !== 'contact-form') return;
+        e.preventDefault();
+        const l = leadById(state.currentLeadId);
+        if (!l) return;
+        const email = $('ct-email').value.trim();
+        const social = $('ct-social').value.trim();
+        const changes = {};
+        if (email !== (l.contactEmail || '')) changes.contact_email = email || null;
+        if (social !== (l.contactSocialUrl && l.contactSocialUrl !== '#' ? l.contactSocialUrl : '')) changes.contact_social_url = social;
+        if (!Object.keys(changes).length) { state.editContact = false; renderDossier(); return; }
+        const saved = await saveLead(l.id, changes);
+        if (!saved) return;
+        state.editContact = false;
+        showToast(saved.contactEmail ? `Saved. Emails go to ${saved.contactEmail}; its domain is checked when you send.` : 'Contact saved');
+        renderDossier();
+        renderCounts();
+    });
+
     $('team-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const name = $('team-name').value.trim();
@@ -1712,11 +2029,25 @@
         }
         if (e.target.id === 'cmd-input') cmdFill(e.target.value);
     });
-    document.addEventListener('change', (e) => {
+    document.addEventListener('change', async (e) => {
+        if (e.target.id === 'stage-select') {
+            const l = leadById(state.currentLeadId);
+            if (l && e.target.value !== l.statusKey) await setStatus(l.id, e.target.value, `{name} moved to ${STATUS_LABELS[e.target.value]}`);
+            return;
+        }
+        if (e.target.id === 'follow-date') {
+            const l = leadById(state.currentLeadId);
+            if (!l) return;
+            const when = e.target.value ? fromDateInput(e.target.value) : null;
+            if (when && e.target.value !== dateInputValue()) when.setHours(9, 0, 0, 0);
+            const saved = await saveLead(l.id, { next_follow_up_at: when ? when.toISOString() : null });
+            if (saved) { showToast(when ? `Follow up ${dayLabel(saved.nextFollowUpAt)}` : 'Reminder cleared'); renderRoute(); renderCounts(); }
+            return;
+        }
         if (e.target.id !== 'pitch-body') return;
         const l = leadById(state.currentLeadId);
         const text = e.target.value.trim();
-        if (!l || !text) return;
+        if (!l || !text || state.pitchMode !== 'email') return;
         l.aiPitch = text;
         saveLead(l.id, { outreach_pitch: text.slice(0, 2000) });
     });
@@ -1785,4 +2116,5 @@
     loadDue();
     loadTeam();
     loadSuppressions();
+    loadProfile();
 })();

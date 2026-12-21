@@ -22,6 +22,7 @@ from app.schemas.lead import (
     TAGS_MAX_COUNT,
 )
 from app.services.enrichment import regenerate_outreach_pitch, research_lead_website
+from app.services.outreach_profile import load_profile
 from app.services.export import leads_to_csv
 from app.services.github import KEYWORD_PATTERN, GitHubProvider, RateLimitError, TokenRefusedError
 from app.services.leads import build_lead, save_new_leads
@@ -232,7 +233,7 @@ async def research_lead(
     radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
 
     try:
-        result = await research_lead_website(lead, radar_cfg, force=force)
+        result = await research_lead_website(lead, radar_cfg, force=force, profile=await load_profile(db))
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
 
@@ -243,13 +244,20 @@ async def research_lead(
         excluded = build_excluded_domains(getattr(radar_cfg, "excluded_domains", None))
         if (urlparse(lead.website_url).hostname or "").lower() in excluded:
             lead.website_url = None
-    if result.get("contact_email"):
-        lead.contact_email = result["contact_email"][:255]
+    # An address the user found and entered themselves is kept: research adds options, it doesn't overrule them.
+    kept_manual = lead.email_source == "manual" and bool(lead.contact_email)
+    found_email = (result.get("contact_email") or "")[:255]
+    if found_email and not kept_manual:
+        lead.contact_email = found_email
         lead.email_source = result.get("email_source")
-    if result.get("contact_social_url"):
+    if result.get("contact_social_url") and not lead.contact_social_url:
         lead.contact_social_url = result["contact_social_url"][:512]
-    lead.mx_verified = bool(result.get("mx_verified"))
-    lead.mx_checked_at = datetime.now(timezone.utc)
+    # Research's MX answer is about the domain it checked: it applies to the kept address only if that's the same.
+    found_domain = found_email.rsplit("@", 1)[-1].lower() if "@" in found_email else ""
+    kept_domain = (lead.contact_email or "").rsplit("@", 1)[-1].lower() if lead.contact_email else ""
+    if not kept_manual or (found_domain and found_domain == kept_domain):
+        lead.mx_verified = bool(result.get("mx_verified"))
+        lead.mx_checked_at = datetime.now(timezone.utc)
 
     prior_rationale = list(lead.score_rationale or [])
     ai_notes = [r for r in prior_rationale if r.startswith("AI fit:") or r.startswith("AI triage:")]
@@ -296,6 +304,7 @@ async def research_lead(
         "company_summary": result["company_summary"],
         "detected_gaps": result["detected_gaps"],
         "outreach_pitch": result.get("outreach_pitch", ""),
+        "outreach_dm": result.get("outreach_dm", ""),
         "founder_name": result.get("founder_name"),
         "founder_role": result.get("founder_role"),
         "people": result.get("people", []),
@@ -320,7 +329,9 @@ async def regenerate_lead_pitch(
 
     radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
     previous_pitch = str((payload or {}).get("previous_pitch") or "").strip() or None
-    pitch = await regenerate_outreach_pitch(lead, radar_cfg, previous_pitch=previous_pitch)
+    pitch, dm = await regenerate_outreach_pitch(
+        lead, radar_cfg, previous_pitch=previous_pitch, profile=await load_profile(db)
+    )
 
     existing: dict = {}
     if lead.enrichment_json:
@@ -331,6 +342,7 @@ async def regenerate_lead_pitch(
         except Exception:
             existing = {}
     existing["outreach_pitch"] = pitch
+    existing["outreach_dm"] = dm
     lead.enrichment_json = json.dumps(existing, ensure_ascii=False)
 
     await db.commit()
@@ -338,7 +350,11 @@ async def regenerate_lead_pitch(
     return {
         "lead": LeadResponse.model_validate(lead),
         "outreach_pitch": pitch,
+        "outreach_dm": dm,
     }
+
+
+FOLLOW_UP_DONE_STATUSES = frozenset({"replied", "booked", "proposal", "won", "lost", "archived"})
 
 
 @router.patch("/{lead_id}", response_model=LeadResponse)
@@ -379,6 +395,11 @@ async def update_lead(
             cached = {}
         cached["outreach_pitch"] = pitch_val or ""
         db_lead.enrichment_json = json.dumps(cached, ensure_ascii=False)
+    if "contact_social_url" in updates:
+        db_lead.contact_social_url = updates.pop("contact_social_url") or None
+    # A lead that answered, or is out, needs no reminder; one set in the same request wins.
+    if updates.get("status") in FOLLOW_UP_DONE_STATUSES and "next_follow_up_at" not in updates:
+        db_lead.next_follow_up_at = None
     for field, value in updates.items():
         setattr(db_lead, field, value)
 

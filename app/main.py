@@ -43,6 +43,7 @@ NEW_LEAD_COLUMNS: tuple[tuple[str, str], ...] = (
     ("triaged_at", "TIMESTAMP"),
     ("published_at", "TIMESTAMP"),
     ("radar_score", "INTEGER"),
+    ("next_follow_up_at", "TIMESTAMP"),
 )
 
 NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -50,6 +51,8 @@ NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("provider", "VARCHAR(32)"),
     ("provider_message_id", "VARCHAR(255)"),
     ("error_message", "TEXT"),
+    ("contact_detail", "VARCHAR(255)"),
+    ("note", "TEXT"),
 )
 
 

@@ -7,7 +7,7 @@ from app.db.models import Lead, OutreachLog, SuppressedEmail
 from app.services.mailer import MailerSendError, SendResult
 
 
-def test_team_outreach_queue_and_25_per_day_send_cap(client):
+def test_team_outreach_queue_and_25_per_day_send_cap(client, session_factory, monkeypatch):
     member_resp = client.post(
         "/team",
         json={"name": "Ashu Singh", "role": "Founder", "specialty": "ai", "initials": "AS"},
@@ -40,15 +40,44 @@ def test_team_outreach_queue_and_25_per_day_send_cap(client):
     assert due_resp.status_code == 200
     assert len(due_resp.json()) == 26
 
+    # Marking a draft sent records an email the user sent themselves: logged as manual, never capped.
     for oid in outreach_ids[:25]:
         sent_resp = client.patch(f"/outreach/{oid}", json={"status": "sent"})
         assert sent_resp.status_code == 200
+        assert sent_resp.json()["provider"] == "manual"
+    assert client.patch(f"/outreach/{outreach_ids[25]}", json={"status": "sent"}).status_code == 200
 
-    capped = client.patch(f"/outreach/{outreach_ids[25]}", json={"status": "sent"})
+    # The cap counts what LeadSense itself delivered today: 25 of those, and the next platform send is refused.
+    async def fill_cap():
+        async with session_factory() as session:
+            other = Lead(title="Other", url="https://example.com/cap-other", source="manual",
+                         contact_email="ceo@capped.io", mx_verified=True)
+            session.add(other)
+            await session.flush()
+            now = datetime.now(timezone.utc)
+            for i in range(25):
+                session.add(OutreachLog(lead_id=other.id, subject="s", body="b", status="sent", provider="smtp",
+                                        recipient_email=f"p{i}@elsewhere{i}.io", sent_at=now))
+            fresh = Lead(title="Fresh", url="https://example.com/cap-fresh", source="manual",
+                         contact_email="founder@fresh.io", mx_verified=True)
+            session.add(fresh)
+            await session.flush()
+            draft = OutreachLog(lead_id=fresh.id, subject="s", body="b", status="draft")
+            session.add(draft)
+            await session.commit()
+            return draft.id
+
+    draft_id = asyncio.run(fill_cap())
+
+    async def mx_ok(session, domain: str) -> bool:
+        return True
+
+    monkeypatch.setattr("app.api.agency.check_domain_mx", mx_ok)
+    capped = client.post(f"/outreach/{draft_id}/send")
     assert capped.status_code == 429
 
     # Lead status moved to contacted, and team pipeline reflects estimated_value
-    updated_lead = client.get("/leads/").json()[0]
+    updated_lead = next(l for l in client.get("/leads/").json() if l["id"] == lead_id)
     assert updated_lead["status"] == "contacted"
 
     team = client.get("/team").json()
@@ -58,7 +87,7 @@ def test_team_outreach_queue_and_25_per_day_send_cap(client):
 
 
 def test_send_outreach_requires_mx_and_blocks_duplicate_company_domain(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "") -> SendResult:
         return SendResult(provider="resend", message_id="msg_123")
 
     async def fake_mx(session, domain: str) -> bool:
@@ -80,9 +109,15 @@ def test_send_outreach_requires_mx_and_blocks_duplicate_company_domain(client, s
         json={"step_number": 1, "channel": "email", "subject": "Quick idea", "body": "Hi there"},
     ).json()
 
-    # Blocked before MX verification
+    # An address added by hand is checked live at send time: a domain without MX is refused, and stays unverified.
+    async def no_mx_check(session, domain: str) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.agency.check_domain_mx", no_mx_check)
     no_mx = client.post(f"/outreach/{draft_1['id']}/send")
     assert no_mx.status_code == 400
+    assert next(l for l in client.get("/leads/").json() if l["id"] == lead_1["id"])["mx_verified"] is False
+    monkeypatch.setattr("app.api.agency.check_domain_mx", fake_mx)
 
     async def _set_mx(lid: int):
         async with session_factory() as session:
@@ -121,7 +156,7 @@ def test_concurrent_send_only_sends_once_and_failure_reverts_draft(client, sessi
 
     send_calls = 0
 
-    async def slow_send(*, to_email: str, subject: str, body: str, provider: str | None = None) -> SendResult:
+    async def slow_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "") -> SendResult:
         nonlocal send_calls
         send_calls += 1
         await asyncio.sleep(0.05)
@@ -165,7 +200,7 @@ def test_concurrent_send_only_sends_once_and_failure_reverts_draft(client, sessi
     assert send_calls == 1
 
     # Failure on another draft reverts status to draft and records error_message
-    async def failing_send(*, to_email: str, subject: str, body: str, provider: str | None = None) -> SendResult:
+    async def failing_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "") -> SendResult:
         raise MailerSendError("SMTP timeout")
 
     monkeypatch.setattr("app.api.agency.send_outreach_email", failing_send)
@@ -191,7 +226,7 @@ def test_concurrent_send_only_sends_once_and_failure_reverts_draft(client, sessi
 
 
 def test_patch_contact_email_resets_mx_and_send_rechecks_mx(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "") -> SendResult:
         return SendResult(provider="smtp", message_id="msg_mx")
 
     monkeypatch.setattr("app.api.agency.send_outreach_email", fake_send)
@@ -248,7 +283,7 @@ def test_patch_contact_email_resets_mx_and_send_rechecks_mx(client, session_fact
 
 
 def test_followup_steps_and_domain_dedupe_expiry(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "") -> SendResult:
         return SendResult(provider="resend", message_id="msg_followup")
 
     async def fake_mx(session, domain: str) -> bool:
@@ -336,7 +371,7 @@ def test_followup_steps_and_domain_dedupe_expiry(client, session_factory, monkey
 
 
 def test_suppression_list_and_manual_patch_metadata(client, session_factory, monkeypatch):
-    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None) -> SendResult:
+    async def fake_send(*, to_email: str, subject: str, body: str, provider: str | None = None, signature: str = "") -> SendResult:
         return SendResult(provider="smtp", message_id="msg_sup")
 
     async def fake_mx(session, domain: str) -> bool:

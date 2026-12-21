@@ -4,6 +4,53 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-21, session 36: tracking outreach done anywhere, a portfolio with every email, longer pitches
+
+**Asked:** Review the project's status, then: emails are too short; send a portfolio (or similar) along with each email; fix tracking, because many leads have no email after research and the owner finds contacts and reaches them outside LeadSense, and that contact was never tracked. "Any suggestions you want to make, you are free to do."
+
+**Status at start:** 1080 passed, 2 skipped, 1 failed (`test_repo_root_holds_these_four_folders_and_no_other`, caused only by the untracked `repo/` copy, still not deleted: the owner's call).
+
+**Why tracking broke (found):**
+- A lead moved to "In outreach" only when LeadSense sent an email or a queued draft was marked sent. Open in Gmail, Copy, and any LinkedIn/X/phone contact left it at New.
+- "Mark sent" counted against the 25/day send cap, so recording contact made elsewhere could be refused with 429.
+- "Log reply" changed only the lead's status: the message was never marked replied and `replied_at` was never set.
+- An email found by hand could not be sent from LeadSense until research ran again, and research then overwrote it.
+- **Every multi-paragraph message was refused (422).** Bodies used the one-line text rule, which refuses control characters, and a newline is one. The dashboard's own default email ("hi there,\n\n...") could not be queued or sent.
+
+**Done:**
+- Message bodies, notes and pitches use a new `MULTILINE` rule: line breaks and tabs kept (CRLF becomes LF), every other control or invisible character still refused.
+- `POST /leads/{id}/touches` records contact made outside LeadSense (email from own inbox, LinkedIn, X, Instagram, WhatsApp, phone, in person, other), with where, when (past year only), what was sent, a note and a follow-up in N days. Stored as an `OutreachLog` with provider `manual`. Never capped; suppression still applies to email.
+- `POST /leads/{id}/reply` (interested, booked, not interested, unsubscribe) marks the latest message replied, moves the lead, clears the reminder; unsubscribe blocks the address.
+- `GET /leads/{id}/outreach`: the lead's history. `DELETE /outreach/{id}`: removes a draft or hand-logged entry (a mistake); emails LeadSense delivered can't be deleted, since the guards and the cap rely on them.
+- `Lead.next_follow_up_at`: set by every send or log (default 4 days), cleared by a reply or a closing stage, editable on the lead page. The Outreach screen has a Follow up tab.
+- The daily cap counts only emails LeadSense delivered (`provider` in smtp/resend). The repeat-send guard looks only at email, so a LinkedIn DM doesn't block a first email, but an email logged from the owner's own inbox does.
+- Sending checks the recipient's MX live and no longer needs research first. Research keeps an email the user entered (`email_source == "manual"`) and only adds options.
+- `PATCH /leads/{id}` accepts `contact_social_url` (https, public host) and `next_follow_up_at`.
+- **Portfolio and signature:** new `OutreachProfile` (name, title, portfolio link, booking link, up to 3 pieces of work, last line, on/off, pitch length), `GET/PUT /outreach/profile`. The server builds the plain-text block once (`app/services/outreach_profile.py`) and adds it at send time above the opt-out line; the dashboard shows the server's text and adds it to Open in Gmail and Copy. Links, not attachments: attachments in a first cold email hurt delivery and need upload storage.
+- **Longer pitches:** the 55-word cap is gone. The writer gets a length (short 60-85, standard 100-140, detailed 150-200 words) and a shape (greeting; what their product does; one concrete idea and its result; a line pointing at the linked work, naming only the owner's real pieces; a soft question). The model also writes a separate DM version (max 45 words), checked against the source rule on its own. The fallback email is a real four-paragraph email now.
+- Dashboard: Log contact (header, Activity card, Outreach rows), Log as sent from the composer, a "Sent it from Gmail?" prompt after Open in Gmail, a stage picker, follow-up date, history with notes, editable contact (email and profile link), and a Signature and portfolio card in Settings.
+- Migration `k2f3a4b5c6d7`; `app/main.py` also adds the new columns to existing databases at startup.
+
+**Found on the way, fixed:** on phones every screen but the lead page was 32px wider than the display (the hidden lead page waits 32px to the right to slide in). `.main` now clips. Also `.stack` columns could grow to their widest child (the 5 Outreach tabs).
+
+**Checked:** run on a throwaway database with every mail and AI key blanked; screenshots of the lead page, Outreach, Settings and the log dialog at 1440px and 390px (Chrome DevTools phone emulation; plain `--window-size` can't go below ~500px and gave false overflows), light and dark.
+
+**Tests:** new `tests/test_outreach_tracking.py` (44 tests). Mutation check: dropping the email-only filter in the repeat-send guard, or the platform filter in the cap, each fails a test. Changed on purpose: the cap test (marking sent is no longer capped; the cap is shown on platform sends), the MX test (an unverified address is checked live), the pitch fallback tests (new wording, `(email, dm)` return). Full suite: 1124 passed, 2 skipped; the `repo/` failure remains.
+
+---
+
+## 2026-12-18, session 35: the dashboard rebuilt on the approved design
+
+**Asked:** A SaaS-grade dashboard for phones, tablets and desktops with smooth, iOS-like interaction.
+
+**Done (commits `f2be324`, `c3e8fe7`):** after two rejected directions, v3 was approved (`docs/design/direction.html`, black "ink" accent). `frontend/index.html`, `styles.css`, `app.js` rewritten; `theme.js` new; fonts self-hosted (Bricolage Grotesque, Instrument Sans, OFL licences included); Tailwind and `package.json` removed. Hash-routed screens (`#leads`, `#lead/<id>`, `#outreach`, `#sources`, `#stats`, `#settings`, `#plans`), a quick-look panel (drag-to-close sheet on phones), account and reply menus, Ctrl/Cmd+K palette, toasts. Light and graphite dark themes; the theme follows the device until the button is used. Saved pitches that reveal the source are replaced by the safe default; a typed pitch that reveals it gets a warning.
+
+**Rules kept:** press `scale(.97)`; hover only under `(hover: hover) and (pointer: fine)`; panels open ~380 ms, close ~220 ms; no animation on the palette; reduced motion turns movement into fades; CSS variables set from JS (the CSP forbids inline styles). `tests/test_dashboard.py` was rewritten as behaviour and security tests; `SOURCE_TERMS` in the dashboard must equal `_SOURCE_TERMS` in `pitch_rules.py`.
+
+**Open:** API key in `localStorage` vs P0.4's sessionStorage; research progress isn't live (one request); sign-in, workspaces, billing and the installable app not built; README out of date.
+
+---
+
 ## 2026-12-18, session 34 continued: pitches never reveal the source; trademark filings deferred
 
 **Asked:** Look through the owner's saved Instagram posts for ideas (the owner signed in themselves in the browser pane; nothing was liked, followed or changed), then build the two picks: a rule that pitches never say where a lead was found, and trademark filings as a source. Security first.

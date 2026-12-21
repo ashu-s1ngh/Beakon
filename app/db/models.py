@@ -80,6 +80,8 @@ class Lead(Base):
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # The full 0-100 score; `comfort_score` (1-5) and `confidence_tier` are derived from it.
     radar_score: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # When to reach out again. Set when a message goes out (by LeadSense or logged by hand), cleared by a reply.
+    next_follow_up_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime | None] = mapped_column(
         UTCDateTime(),
@@ -109,6 +111,10 @@ class OutreachLog(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     replied_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # For contact made outside LeadSense (provider "manual"): where it went (an address, a profile, a number)
+    # and what the user wants to remember about it.
+    contact_detail: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
 
     lead: Mapped[Lead] = relationship(back_populates="outreach_logs")
@@ -163,3 +169,25 @@ class SuppressedEmail(Base):
     reason: Mapped[str] = mapped_column(String(64), default="unsubscribe", server_default="unsubscribe")
     source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
+
+
+class OutreachProfile(Base):
+    """Who is writing, and the work shown with every email: one row per workspace."""
+
+    __tablename__ = "outreach_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sender_name: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    sender_title: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    portfolio_url: Mapped[str] = mapped_column(String(512), default="", server_default="")
+    booking_url: Mapped[str] = mapped_column(String(512), default="", server_default="")
+    # Up to three pieces of work: [{"title": ..., "url": ...}].
+    work_samples: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    closing_line: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    include_in_emails: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    pitch_length: Mapped[str] = mapped_column(String(16), default="standard", server_default="standard")
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )

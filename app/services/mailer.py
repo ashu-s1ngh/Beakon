@@ -34,6 +34,15 @@ def _append_unsubscribe_footer(body: str) -> str:
     return f"{clean_body}\n\n--\n{footer}"
 
 
+def _append_signature(body: str, signature: str) -> str:
+    """The sender's block (name, work, links) under the message, once: not again if the user pasted it in."""
+    clean_body = (body or "").strip()
+    block = (signature or "").strip()
+    if not block or block in clean_body:
+        return clean_body
+    return f"{clean_body}\n\n{block}"
+
+
 def _build_from_header(from_email: str) -> str:
     if not from_email or "@" not in from_email:
         raise MailerConfigError("A valid sender email must be configured before sending.")
@@ -138,12 +147,13 @@ async def send_outreach_email(
     subject: str,
     body: str,
     provider: str | None = None,
+    signature: str = "",
 ) -> SendResult:
-    """Send a single plain-text outreach email via Resend or SMTP."""
+    """Send a single plain-text outreach email via Resend or SMTP, with the sender's signature and the opt-out line."""
     mode = provider or settings.OUTREACH_PROVIDER
     has_resend = bool(settings.RESEND_API_KEY.get_secret_value().strip())
     has_smtp = bool(settings.SMTP_HOST.strip())
-    full_body = _append_unsubscribe_footer(body)
+    full_body = _append_unsubscribe_footer(_append_signature(body, signature))
 
     use_resend = mode == "resend" or (mode == "auto" and has_resend)
     use_smtp = mode == "smtp" or (mode == "auto" and not has_resend and has_smtp)

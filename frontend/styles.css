@@ -85,7 +85,7 @@ svg { flex: none; }
 .health i { width: 7px; height: 7px; border-radius: 50%; background: var(--slate); transition: background-color 300ms ease; }
 .health i.ok { background: var(--ok); } .health i.bad { background: var(--bad); }
 
-.main { flex: 1; min-width: 0; position: relative; }
+.main { flex: 1; min-width: 0; position: relative; overflow: clip; }
 .screen { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; padding: 26px 28px 40px 10px; opacity: 0; visibility: hidden; transition: opacity 140ms ease, visibility 0s linear 140ms; }
 .screen.on { opacity: 1; visibility: visible; transition: opacity 160ms ease, visibility 0s; }
 .screen > * { max-width: 1180px; }
@@ -114,7 +114,7 @@ a.btn { text-decoration: none; }
 .card.soon { background: transparent; box-shadow: inset 0 0 0 1px var(--rule); }
 .hint { margin: 2px 0 0; color: var(--slate); font-size: 13.5px; }
 .grid2 { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); margin-top: 18px; align-items: start; }
-.stack { display: grid; gap: 16px; min-width: 0; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips span { font-size: 12.5px; padding: 2px 9px; border-radius: 999px; background: var(--paper); color: var(--ink); }
 .chips span.hot { background: var(--hot-soft); color: var(--hot-ink); }
@@ -134,6 +134,7 @@ button.pill[aria-pressed="true"] { background: var(--ok-soft); color: var(--ok);
 .field input, .field select, .field textarea, .select select { font-weight: 400; font-size: 15px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); min-width: 0; width: 100%; transition: border-color 150ms ease, background-color 150ms ease; }
 .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--accent); background: var(--surface); outline: none; }
 .field textarea { resize: vertical; line-height: 1.55; }
+.field select { appearance: none; -webkit-appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, var(--slate) 50%), linear-gradient(135deg, var(--slate) 50%, transparent 50%); background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat; cursor: pointer; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .inline-form { display: flex; gap: 8px; align-items: end; margin-top: 12px; flex-wrap: wrap; }
 .inline-form .grow { flex: 1 1 160px; }
@@ -384,6 +385,22 @@ button.row:active, .row[aria-current="true"] { background: var(--accent-soft); }
 .dialog p { margin: 0; color: var(--slate); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dialog .acts { justify-content: flex-end; margin-top: 4px; }
 .dialog[open] { animation: pop 220ms var(--ease-out); }
+.dialog.wide { width: min(560px, calc(100% - 32px)); }
+.dialog .fields { margin-top: 0; }
+.dialog small.hint, .card h3 small.hint { font-weight: 400; margin-left: 4px; }
+.samples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 8px; }
+pre.sig { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--paper); color: var(--slate); font: inherit; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.sig:empty::before { content: "Nothing yet. Add your name or a link above."; }
+.composer pre.sig { margin-top: 10px; }
+.history { list-style: none; margin: 12px 0 0; padding: 0; }
+.history li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 0; border-top: 1px solid var(--rule); font-size: 14px; }
+.history li:first-child { border-top: 0; padding-top: 0; }
+.history small { display: block; color: var(--slate); font-size: 12.5px; overflow-wrap: anywhere; }
+.history .h-note { grid-column: 1 / -1; margin: 4px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--paper); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.track { display: grid; gap: 6px; margin-top: 12px; }
+.track .field { max-width: 260px; }
+.track .acts { margin-top: 6px; }
+.contact-edit { display: grid; gap: 8px; margin-top: 10px; }
 @keyframes pop { from { opacity: 0; transform: scale(.96); } }
 .toast { position: fixed; left: 50%; bottom: calc(20px + var(--safe-b)); z-index: 60; max-width: calc(100% - 32px); transform: translate(-50%, calc(100% + 40px)); visibility: hidden; padding: 10px 16px; border-radius: 12px; background: var(--ink); color: var(--paper); font-size: 14px; font-weight: 550; box-shadow: 0 12px 30px -10px rgb(0 0 0 / .4); transition: transform 400ms ease, visibility 0s linear 400ms; pointer-events: none; text-align: center; }
 .toast.toast-shown { transform: translate(-50%, 0); visibility: visible; transition: transform 400ms ease, visibility 0s; }
@@ -407,6 +424,8 @@ button.row:active, .row[aria-current="true"] { background: var(--accent-soft); }
 
 /* ---------- phone ---------- */
 @media (max-width: 760px) {
+  .samples, .dialog .fields { grid-template-columns: minmax(0, 1fr); }
+  .track .field { max-width: none; }
   .rail { display: none; }
   .app { flex-direction: column; }
   .phone-top { display: flex; align-items: center; gap: 10px; padding: calc(10px + var(--safe-t)) 16px 6px; background: var(--paper); position: relative; z-index: 2; }
@@ -439,7 +458,7 @@ button.row:active, .row[aria-current="true"] { background: var(--accent-soft); }
   .grid2, .fields { grid-template-columns: minmax(0, 1fr); }
   .kpis, .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plans { grid-template-columns: minmax(0, 1fr); }
-  .d-head .right { width: 100%; } .d-head .right .btn { flex: 1; }
+  .d-head .right { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .d-head .right .btn { width: 100%; }
   .o-row { grid-template-columns: 40px minmax(0, 1fr); }
   .o-row .acts { grid-column: 2; flex-wrap: wrap; }
   .peek { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 90%; border-radius: 24px 24px 0 0; padding: 10px 18px calc(22px + var(--safe-b)); transform: translateY(100%); }
