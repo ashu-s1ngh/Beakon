@@ -424,6 +424,8 @@
         loadFailed: false,
         due: [],
         team: [],
+        conversion: null,
+        conversionAt: 0,
         runs: [],
         suppressions: [],
         outreachTab: 'due',
@@ -489,7 +491,10 @@
         if (state.route === 'leads') renderLeads();
         if (state.route === 'dossier') renderDossier();
         if (state.route === 'outreach') renderOutreach();
-        if (state.route === 'stats') renderStats();
+        if (state.route === 'stats') {
+            renderStats();
+            if (Date.now() - state.conversionAt > 30000) { state.conversionAt = Date.now(); loadConversion(); }
+        }
         if (state.route === 'settings') renderTeam();
         if (state.route === 'plans') renderPlans();
     }
@@ -1492,6 +1497,20 @@
             ['Under 40', all.filter((l) => l.score < 40).length],
         ], all.length);
 
+        const pct = (rate) => (typeof rate === 'number' && Number.isFinite(rate) ? `${Math.round(rate * 100)}%` : '–');
+        const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+        const conv = state.conversion;
+        if (conv && Array.isArray(conv.sources)) {
+            // Counted on the server over every lead, not only those loaded on this page.
+            $('source-table').innerHTML = conv.sources.length
+                ? `<thead><tr><th>Source</th><th class="n">Leads</th><th class="n">Contacted</th><th class="n">Reply rate</th><th class="n">Booked</th></tr></thead><tbody>${conv.sources.map((r) => `<tr><td>${escapeHtml(String(r.source || ''))}</td><td class="n">${num(r.leads)}</td><td class="n">${num(r.contacted)}</td><td class="n" title="${num(r.replied)} of ${num(r.contacted)} contacted">${pct(r.reply_rate)}</td><td class="n">${num(r.booked)}</td></tr>`).join('')}</tbody>`
+                : '<tbody><tr><td>No leads yet.</td></tr></tbody>';
+        }
+        const channels = conv && Array.isArray(conv.channels) ? conv.channels : [];
+        $('channel-table').innerHTML = channels.length
+            ? `<thead><tr><th>Channel</th><th class="n">Reached</th><th class="n">Replied</th><th class="n">Reply rate</th></tr></thead><tbody>${channels.map((r) => `<tr><td>${escapeHtml(CHANNEL_LABELS[r.channel] || String(r.channel || ''))}</td><td class="n">${num(r.leads_contacted)}</td><td class="n">${num(r.replied)}</td><td class="n">${pct(r.reply_rate)}</td></tr>`).join('')}</tbody>`
+            : '<tbody><tr><td>Nothing sent or logged yet.</td></tr></tbody>';
+
         const bySource = new Map();
         all.forEach((l) => {
             const row = bySource.get(l.source) || { n: 0, c: 0, r: 0, b: 0 };
@@ -1502,7 +1521,7 @@
             bySource.set(l.source, row);
         });
         const srcRows = Array.from(bySource.entries()).sort((a, b) => b[1].n - a[1].n);
-        $('source-table').innerHTML = srcRows.length
+        if (!(conv && Array.isArray(conv.sources))) $('source-table').innerHTML = srcRows.length
             ? `<thead><tr><th>Source</th><th class="n">Leads</th><th class="n">Reply rate</th><th class="n">Booked</th></tr></thead><tbody>${srcRows.map(([src, r]) => `<tr><td>${escapeHtml(src)}</td><td class="n">${r.n}</td><td class="n">${r.c ? `${Math.round((r.r / r.c) * 100)}%` : '–'}</td><td class="n">${r.b}</td></tr>`).join('')}</tbody>`
             : '<tbody><tr><td>No leads yet.</td></tr></tbody>';
         $('team-table').innerHTML = state.team.length
@@ -1639,6 +1658,17 @@
     }
     const loadDue = () => loadList('/outreach/due?limit=100', 'due', () => { renderCounts(); if (state.route === 'outreach') renderOutreach(); });
     const loadTeam = () => loadList('/team', 'team', () => { if (state.route === 'settings') renderTeam(); if (state.route === 'stats') renderStats(); });
+    async function loadConversion() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/outreach/conversion`, { signal: AbortSignal.timeout(8000) });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            if (data && typeof data === 'object' && Array.isArray(data.sources)) state.conversion = data;
+            if (state.route === 'stats') renderStats();
+        } catch {
+            // the page keeps its own count
+        }
+    }
     const loadSuppressions = () => loadList('/outreach/suppressions?limit=200', 'suppressions', renderSuppressions);
 
     async function exportCsv() {

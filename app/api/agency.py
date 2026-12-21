@@ -4,7 +4,7 @@ import re
 
 import aiohttp
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -756,6 +756,75 @@ async def delete_outreach_entry(
             lead.next_follow_up_at = None
     await db.commit()
     return Response(status_code=204)
+
+
+CONTACTED_STATUSES = ("contacted", "replied", "booked", "proposal", "won", "lost")
+BOOKED_STATUSES = ("booked", "proposal", "won")
+REACHED_LOG_STATUSES = ("sent", "replied")
+
+
+def _rate(part: int, whole: int) -> float | None:
+    return round(part / whole, 4) if whole else None
+
+
+@router.get("/outreach/conversion")
+async def outreach_conversion(db: AsyncSession = Depends(get_db)):
+    """Which sources and which channels turn into replies and calls, counted over every lead in the database, with
+    the denominators shown. A lead counts as contacted once anything was sent or logged to it, or its stage says so."""
+    reached = select(OutreachLog.lead_id).where(OutreachLog.status.in_(REACHED_LOG_STATUSES)).distinct()
+    contacted = (Lead.status.in_(CONTACTED_STATUSES)) | (Lead.id.in_(reached))
+    replied = Lead.status.in_(tuple(PROGRESSED_STATUSES))
+    as_int = lambda cond: func.sum(case((cond, 1), else_=0))  # noqa: E731
+    rows = (
+        await db.execute(
+            select(
+                Lead.source,
+                func.count(Lead.id),
+                as_int(contacted),
+                as_int(contacted & replied),
+                as_int(contacted & Lead.status.in_(BOOKED_STATUSES)),
+                as_int(Lead.status == "won"),
+            ).group_by(Lead.source)
+        )
+    ).all()
+    sources = [
+        {
+            "source": source or "Unknown",
+            "leads": int(total or 0),
+            "contacted": int(reached_n or 0),
+            "replied": int(replied_n or 0),
+            "booked": int(booked_n or 0),
+            "won": int(won_n or 0),
+            "reply_rate": _rate(int(replied_n or 0), int(reached_n or 0)),
+            "booked_rate": _rate(int(booked_n or 0), int(reached_n or 0)),
+        }
+        for source, total, reached_n, replied_n, booked_n, won_n in rows
+    ]
+    sources.sort(key=lambda row: (-row["contacted"], -row["leads"], row["source"]))
+
+    channel_rows = (
+        await db.execute(
+            select(
+                OutreachLog.channel,
+                func.count(func.distinct(OutreachLog.lead_id)),
+                func.count(func.distinct(case((Lead.status.in_(tuple(PROGRESSED_STATUSES)), OutreachLog.lead_id)))),
+            )
+            .join(Lead, Lead.id == OutreachLog.lead_id)
+            .where(OutreachLog.status.in_(REACHED_LOG_STATUSES))
+            .group_by(OutreachLog.channel)
+        )
+    ).all()
+    channels = sorted(
+        (
+            {"channel": channel, "leads_contacted": int(n or 0), "replied": int(r or 0), "reply_rate": _rate(int(r or 0), int(n or 0))}
+            for channel, n, r in channel_rows
+        ),
+        key=lambda row: -row["leads_contacted"],
+    )
+    totals = {key: sum(row[key] for row in sources) for key in ("leads", "contacted", "replied", "booked", "won")}
+    totals["reply_rate"] = _rate(totals["replied"], totals["contacted"])
+    totals["booked_rate"] = _rate(totals["booked"], totals["contacted"])
+    return {"sources": sources, "channels": channels, "totals": totals}
 
 
 @router.get("/outreach/providers")

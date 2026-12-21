@@ -405,3 +405,35 @@ def test_a_bad_address_already_stored_is_not_sent_to(client, session_factory, se
     draft = client.post(f"/leads/{lead_id}/outreach", json={"body": "Hi"}).json()
     assert client.post(f"/outreach/{draft['id']}/send").status_code == 400
     assert sent_mail == []
+
+
+def test_conversion_counts_every_lead_by_source_and_channel(client, session_factory, sent_mail):
+    a = insert_lead(session_factory, url="https://a.io/1", source="Show HN", contact_email="a@a.io", mx_verified=True)
+    b = insert_lead(session_factory, url="https://b.io/1", source="Show HN")
+    c = insert_lead(session_factory, url="https://c.io/1", source="VC Funding")
+    insert_lead(session_factory, url="https://d.io/1", source="VC Funding")   # never contacted
+    insert_lead(session_factory, url="https://e.io/1", source="GitHub", status="won")  # stage says so, nothing logged
+
+    draft = client.post(f"/leads/{a}/outreach", json={"body": "Hi"}).json()
+    assert client.post(f"/outreach/{draft['id']}/send").status_code == 200
+    client.post(f"/leads/{b}/touches", json={"channel": "linkedin"})
+    client.post(f"/leads/{c}/touches", json={"channel": "linkedin"})
+    client.patch(f"/leads/{b}", json={"status": "booked"})
+    client.patch(f"/leads/{a}", json={"status": "replied"})
+
+    data = client.get("/outreach/conversion").json()
+    by = {row["source"]: row for row in data["sources"]}
+    assert by["Show HN"] == {"source": "Show HN", "leads": 2, "contacted": 2, "replied": 2, "booked": 1, "won": 0,
+                             "reply_rate": 1.0, "booked_rate": 0.5}
+    assert by["VC Funding"]["contacted"] == 1 and by["VC Funding"]["reply_rate"] == 0.0
+    assert by["GitHub"]["won"] == 1 and by["GitHub"]["contacted"] == 1
+    ch = {row["channel"]: row for row in data["channels"]}
+    assert ch["email"] == {"channel": "email", "leads_contacted": 1, "replied": 1, "reply_rate": 1.0}
+    assert ch["linkedin"]["leads_contacted"] == 2 and ch["linkedin"]["replied"] == 1
+    assert data["totals"]["contacted"] == 4 and data["totals"]["leads"] == 5
+
+
+def test_conversion_with_nothing_contacted_has_no_rates(client, session_factory):
+    insert_lead(session_factory, url="https://z.io/1", source="Reddit")
+    data = client.get("/outreach/conversion").json()
+    assert data["sources"][0]["reply_rate"] is None and data["channels"] == [] and data["totals"]["reply_rate"] is None
