@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from app.db.models import Lead, RadarConfig
@@ -116,3 +117,31 @@ def test_apply_radar_scoring_sets_comfort_score_and_confidence_tier():
     assert len(strong.score_rationale) <= 8
     assert weak.confidence_tier == "low_fit"
     assert weak.comfort_score <= 2
+
+@pytest.mark.parametrize("title,expected", [
+    ("Show HN: My coding agents launch from tasks", ["agents"]),
+    ("An AI agent for Shopify stores", ["agents", "ai", "ecommerce"]),
+    ("Open-source router for LLM traces, in Rust", ["ai", "open_source"]),
+    ("Automate your Zapier workflows with an SDK", ["automation", "devtools"]),
+    ("A good gopher tool, maintained and caring", []),               # no "go", "ai" or "api" inside words
+    ("Rapid prototyping, paid upfront", []),                         # "api" inside "rapid", "ai" inside "paid"
+    ("MCP server for video editing", ["mcp", "video"]),
+])
+def test_title_tags_are_whole_words_only(title, expected):
+    from app.services.scorer import extract_skill_tags
+
+    assert extract_skill_tags(title, []) == expected
+
+
+def test_title_tags_keep_the_existing_ones_first_and_cap_the_total():
+    from app.services.scorer import extract_skill_tags
+
+    assert extract_skill_tags("AI agent SaaS", ["saas", "show_hn"]) == ["saas", "show_hn", "agents", "ai"]
+    assert len(extract_skill_tags("AI agent automation MCP SDK video", [f"t{i}" for i in range(19)])) == 20
+
+
+def test_a_stored_lead_carries_its_title_tags(client):
+    resp = client.post("/leads/", json={"title": "Show HN: AI agents that automate onboarding", "url": "https://agentco.io/x",
+                                        "source": "manual", "tech_stack": ["show_hn"]})
+    assert resp.status_code == 200
+    assert resp.json()["tech_stack"][:1] == ["show_hn"] and {"agents", "ai", "automation"} <= set(resp.json()["tech_stack"])

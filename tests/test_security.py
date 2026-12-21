@@ -957,7 +957,8 @@ def test_unknown_lead_fields_are_refused_and_nothing_is_stored(client, field, va
 def test_known_lead_fields_are_all_still_accepted(client):
     created = client.post("/leads/", json={**LEAD, "author": "octocat", "tech_stack": ["python"]})
     assert created.status_code == 200
-    assert (created.json()["author"], created.json()["tech_stack"]) == ("octocat", ["python"])
+    # Session 37 (TODO P1.2): tags named by the title are added after the ones sent, so only the first is fixed here.
+    assert (created.json()["author"], created.json()["tech_stack"][0]) == ("octocat", "python")
 
 
 # S7e: a lead URL must use https

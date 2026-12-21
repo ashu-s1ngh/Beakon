@@ -5,17 +5,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Lead
-from app.schemas.lead import LeadCreate
-from app.services.scorer import ProgressionEngine
+from app.schemas.lead import TAGS_MAX_COUNT, LeadCreate
+from app.services.scorer import ProgressionEngine, extract_skill_tags
 
 logger = logging.getLogger(__name__)
 
 
 def build_lead(lead_in: LeadCreate, engine: ProgressionEngine) -> Lead:
+    fields = lead_in.model_dump(exclude={"url"})
+    fields["tech_stack"] = extract_skill_tags(lead_in.title, list(lead_in.tech_stack or []), TAGS_MAX_COUNT)
     return Lead(
-        **lead_in.model_dump(exclude={"url"}),
+        **fields,
         url=str(lead_in.url),
-        comfort_score=engine.calculate_score(lead_in.tech_stack),
+        comfort_score=engine.calculate_score(fields["tech_stack"]),
     )
 
 

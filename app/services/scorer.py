@@ -99,6 +99,43 @@ def detect_intent_cues(title: str, source: str, tech_stack: list[str]) -> list[s
     return cues
 
 
+# Words in a lead's title that say what it builds, as the tag the scorer knows. Providers tag a lead mostly with the
+# search keyword, so before research an AI-agent startup and a generic SaaS looked the same. Whole words only.
+TITLE_TAG_ALIASES: dict[str, tuple[str, ...]] = {
+    "agents": ("ai agent", "ai agents", "agentic", "agents", "agent"),
+    "ai": ("ai", "llm", "llms", "gpt", "genai", "machine learning"),
+    "automation": ("automation", "automations", "automate", "automates", "automating", "workflow", "workflows",
+                   "zapier", "n8n", "no-code", "nocode"),
+    "mcp": ("mcp",),
+    "devtools": ("sdk", "cli", "api", "apis", "developer", "developers", "devtool", "devtools", "ide"),
+    "open_source": ("open-source", "open source"),
+    "saas": ("saas",),
+    "b2b": ("b2b",),
+    "video": ("video", "videos", "video editor", "video editing"),
+    "ecommerce": ("shopify", "ecommerce", "e-commerce", "online store"),
+    "python": ("python",),
+    "django": ("django",),
+    "fastapi": ("fastapi",),
+    "flask": ("flask",),
+}
+_TITLE_TAG_RES = {
+    tag: re.compile("|".join(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])" for alias in aliases))
+    for tag, aliases in TITLE_TAG_ALIASES.items()
+}
+
+
+def extract_skill_tags(title: str, existing_tags: list[str], max_tags: int = 20) -> list[str]:
+    """`existing_tags` with the tags the title names added after them, once each, at most `max_tags` in all."""
+    text = (title or "").lower()
+    tags = list(existing_tags)  # kept as sent, repeats included: only new tags are added
+    for tag, pattern in _TITLE_TAG_RES.items():
+        if len(tags) >= max_tags:
+            break
+        if tag not in tags and pattern.search(text):
+            tags.append(tag)
+    return tags[:max_tags]
+
+
 class ProgressionEngine:
     def __init__(self):
         self.my_skills = {
@@ -128,6 +165,15 @@ class ProgressionEngine:
             "b2b": 4,
             "youtube": 4,
             "reddit": 3,
+            # What Kora Studios sells: launch videos, AI automations and agents, micro-SaaS for builders.
+            "agents": 5,
+            "automation": 5,
+            "ai": 4,
+            "mcp": 4,
+            "devtools": 4,
+            "open_source": 3,
+            "video": 3,
+            "ecommerce": 3,
         }
 
     def calculate_score(self, lead_tech_stack: list[str]) -> int:
