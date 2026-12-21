@@ -179,3 +179,52 @@ def test_draft_keeps_what_the_user_wrote(client, session_factory):
         json={"step_number": 1, "channel": "email", "subject": "Hello", "body": "Saw your Show HN, nice work"},
     ).json()
     assert (draft["subject"], draft["body"]) == ("Hello", "Saw your Show HN, nice work")
+
+
+# What a model adds that the owner never said (seen live on 2026-12-21).
+LIVE_PITCH = (
+    "Hi Saad,\n\nManaging ad campaigns directly from developer environments like Claude Code is a brilliant way to "
+    "bridge engineering and marketing.\n\nWe would love to put together a snappy, 60-second product walkthrough "
+    "showing how developers can spin up and manage ad campaigns without leaving their terminal. It makes the "
+    "workflow instantly clear to new users.\n\nWe recently created a similar motion-led breakdown for a developer "
+    "tooling team, which you can check out on our site below. Would you be open to seeing a quick storyboard "
+    "sample for Telos?\n\nBest,\nTeam"
+)
+
+
+def test_live_pitch_loses_its_invented_project_and_its_sign_off():
+    from app.services.pitch_rules import tidy_pitch
+
+    cleaned = tidy_pitch(LIVE_PITCH, has_samples=False)
+    assert "recently created" not in cleaned and "our site" not in cleaned
+    assert "Would you be open to seeing a quick storyboard sample for Telos?" in cleaned
+    assert not cleaned.rstrip().endswith("Team") and "Best," not in cleaned
+    assert cleaned.startswith("Hi Saad,\n\n")
+
+
+def test_past_work_is_kept_when_the_owner_listed_samples_but_a_website_never_is():
+    from app.services.pitch_rules import drop_unbacked_claims
+
+    text = "We recently made a launch film for a fintech app. Our website has more. Want a sample?"
+    assert drop_unbacked_claims(text, has_samples=True) == "We recently made a launch film for a fintech app. Want a sample?"
+    assert drop_unbacked_claims(text, has_samples=False) == "Want a sample?"
+
+
+@pytest.mark.parametrize("ending", ["Best,\nTeam", "Cheers,\nAshu", "Thanks!", "Best regards,\nAshu Singh\nKora Studios"])
+def test_model_sign_offs_are_removed(ending):
+    from app.services.pitch_rules import strip_sign_off
+
+    assert strip_sign_off(f"Hi Maya,\n\nWould a sample help?\n\n{ending}") == "Hi Maya,\n\nWould a sample help?"
+
+
+def test_a_sentence_that_starts_with_thanks_is_not_a_sign_off():
+    from app.services.pitch_rules import strip_sign_off
+
+    text = "Hi Maya,\n\nThanks for building this; it is useful.\n\nWould a sample help?"
+    assert strip_sign_off(text) == text
+
+
+def test_too_little_left_means_the_safe_fallback():
+    from app.services.pitch_rules import tidy_pitch
+
+    assert tidy_pitch("We recently built a video for a SaaS team. Best,\nTeam", has_samples=False) == ""

@@ -32,8 +32,14 @@ from app.services.contacts import (
     seniority,
 )
 from app.services.llm import generate_structured_json
-from app.services.outreach_profile import pitch_instructions
-from app.services.pitch_rules import SOURCE_PRIVACY_RULE, reveals_source, safe_fallback_dm, safe_fallback_pitch
+from app.services.outreach_profile import has_work_samples, pitch_instructions
+from app.services.pitch_rules import (
+    SOURCE_PRIVACY_RULE,
+    reveals_source,
+    safe_fallback_dm,
+    safe_fallback_pitch,
+    tidy_pitch,
+)
 from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirects, public_session, strip_html
 
 logger = logging.getLogger(__name__)
@@ -683,11 +689,12 @@ async def research_lead_website(
     fallback_hint = "sharpening how your product comes across in its first few seconds"
     fallback_pitch = safe_fallback_pitch(founder_name, lead.company_name, fallback_hint)
     # The model's pitch is used only if it keeps the source private; otherwise the safe one.
-    ai_pitch = audit.outreach_pitch.strip() if audit and audit.outreach_pitch else ""
+    samples = has_work_samples(profile)
+    ai_pitch = tidy_pitch(audit.outreach_pitch, samples) if audit and audit.outreach_pitch else ""
     if ai_pitch and reveals_source(ai_pitch):
         logger.info("Research pitch for lead %s named its source; using the fallback", lead.id)
         ai_pitch = ""
-    ai_dm = audit.dm_pitch.strip() if audit and audit.dm_pitch else ""
+    ai_dm = tidy_pitch(audit.dm_pitch, samples, min_words=8) if audit and audit.dm_pitch else ""
     if not ai_pitch or (ai_dm and reveals_source(ai_dm)):
         ai_dm = ""
 
@@ -758,11 +765,13 @@ async def regenerate_outreach_pitch(
         ),
         use_research_model=True,
     )
-    if draft and draft.outreach_pitch.strip() and not reveals_source(draft.outreach_pitch):
-        dm = (draft.dm_pitch or "").strip()
+    samples = has_work_samples(profile)
+    pitch = tidy_pitch(draft.outreach_pitch, samples) if draft else ""
+    if pitch and not reveals_source(pitch):
+        dm = tidy_pitch(draft.dm_pitch, samples, min_words=8)
         if not dm or reveals_source(dm):
             dm = safe_fallback_dm(cached.get("founder_name"), lead.company_name, "your product")
-        return draft.outreach_pitch.strip(), dm
+        return pitch, dm
 
     raw_gap = str(gaps[0]).lower() if isinstance(gaps, list) and gaps else ""
     if "video" in raw_gap:

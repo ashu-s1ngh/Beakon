@@ -66,6 +66,10 @@ def build_signature(profile: OutreachProfile | None) -> str:
     return "\n\n".join(blocks)
 
 
+def has_work_samples(profile: OutreachProfile | None) -> bool:
+    return bool(profile and profile.include_in_emails and _samples(profile))
+
+
 def has_proof(profile: OutreachProfile | None) -> bool:
     return bool(profile and profile.include_in_emails and (_samples(profile) or (profile.portfolio_url or "").strip()))
 
@@ -87,13 +91,18 @@ def pitch_instructions(profile: OutreachProfile | None) -> str:
         "2) one concrete idea of what we would make for them, why it fits their product right now, and the result "
         "it would bring (clearer demos, more sign-ups, less time explaining), in plain words, no jargon;",
     ]
-    if has_proof(profile):
+    if has_work_samples(profile):
         samples = _samples(profile)
         names = ", ".join(s["title"] for s in samples)
         parts.append(
             "3) one sentence pointing to our recent work, which is linked under the message"
             + (f" (only these exist, do not invent others: {names})" if names else "")
             + "; do not paste links;"
+        )
+    elif has_proof(profile):
+        parts.append(
+            "3) one sentence inviting them to see our work on the portfolio linked under the message; do not "
+            "describe any particular project, client or result, because none is given here; do not paste links;"
         )
     else:
         parts.append("3) one sentence on how we would approach it, without claiming past clients or results;")
@@ -102,6 +111,7 @@ def pitch_instructions(profile: OutreachProfile | None) -> str:
         "15-minute call)."
     )
     parts.append(
+        "Never invent past clients, projects, results, numbers or a website: say only what is given here. "
         "Do not write a subject line."
         + (" Do not sign off or write a name: the signature is added automatically." if signed else
            " Do not sign with a name.")
