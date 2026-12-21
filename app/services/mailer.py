@@ -3,6 +3,7 @@ import base64
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
+import re
 import smtplib
 import ssl
 
@@ -23,6 +24,29 @@ class MailerSendError(RuntimeError):
 class SendResult:
     provider: str
     message_id: str | None = None
+    # The Message-ID header we set, and Gmail's thread id: what a follow-up needs to land in the same thread.
+    rfc_message_id: str | None = None
+    thread_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ThreadRef:
+    """The first email of a conversation, for a follow-up sent as a reply to it."""
+    rfc_message_id: str | None = None
+    thread_id: str | None = None
+
+
+# Stored ids go back into headers and API calls, so only their plain shapes are used.
+RFC_MESSAGE_ID_RE = re.compile(r"^<[^<>\s]{3,250}>$")
+GMAIL_THREAD_ID_RE = re.compile(r"^[0-9a-f]{6,32}$")
+
+
+def _clean_thread(ref: ThreadRef | None) -> ThreadRef | None:
+    if ref is None:
+        return None
+    rfc = ref.rfc_message_id if ref.rfc_message_id and RFC_MESSAGE_ID_RE.match(ref.rfc_message_id) else None
+    thread = ref.thread_id if ref.thread_id and GMAIL_THREAD_ID_RE.match(ref.thread_id) else None
+    return ThreadRef(rfc, thread) if (rfc or thread) else None
 
 
 DEFAULT_UNSUBSCRIBE_TEXT = "Reply 'unsubscribe' if you'd prefer not to hear from me."
@@ -62,12 +86,18 @@ def _build_from_header(from_email: str, from_name: str = "") -> str:
     return formataddr((name, from_email)) if name else from_email
 
 
-def _build_message(*, to_email: str, subject: str, body: str, from_header: str, domain: str) -> EmailMessage:
+def _build_message(
+    *, to_email: str, subject: str, body: str, from_header: str, domain: str, reply_to: ThreadRef | None = None
+) -> EmailMessage:
     msg = EmailMessage()
     msg["From"] = from_header
     msg["To"] = to_email
     msg["Subject"] = subject
     msg["Message-ID"] = make_msgid(domain=domain or None)
+    if reply_to and reply_to.rfc_message_id:
+        # What mail apps use to show a follow-up under the first email.
+        msg["In-Reply-To"] = reply_to.rfc_message_id
+        msg["References"] = reply_to.rfc_message_id
     if settings.OUTREACH_REPLY_TO.strip():
         msg["Reply-To"] = settings.OUTREACH_REPLY_TO.strip()
     msg.set_content(body)
@@ -83,12 +113,17 @@ def gmail_configured() -> bool:
     ))
 
 
-async def _send_via_gmail(*, to_email: str, subject: str, body: str, from_header: str) -> SendResult:
+async def _send_via_gmail(
+    *, to_email: str, subject: str, body: str, from_header: str, reply_to: ThreadRef | None = None
+) -> SendResult:
     """Two HTTPS calls to Google: a short-lived access token from the refresh token, then the message itself.
     Neither the tokens nor Google's own error text are put in what is raised or logged: only the status."""
     sender = settings.GMAIL_SENDER.strip()
     msg = _build_message(to_email=to_email, subject=subject, body=body, from_header=from_header,
-                         domain=sender.rsplit("@", 1)[-1])
+                         domain=sender.rsplit("@", 1)[-1], reply_to=reply_to)
+    payload: dict[str, str] = {}
+    if reply_to and reply_to.thread_id:
+        payload["threadId"] = reply_to.thread_id
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
     timeout = aiohttp.ClientTimeout(total=15)
     try:
@@ -112,13 +147,19 @@ async def _send_via_gmail(*, to_email: str, subject: str, body: str, from_header
             async with session.post(
                 GMAIL_SEND_URL,
                 headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json"},
-                json={"raw": raw},
+                json={"raw": raw, **payload},
             ) as resp:
                 data = await resp.json(content_type=None)
                 if resp.status >= 400:
                     raise MailerSendError(f"Gmail refused the message ({resp.status}).")
                 msg_id = data.get("id") if isinstance(data, dict) else None
-                return SendResult(provider="gmail", message_id=str(msg_id) if msg_id else msg.get("Message-ID"))
+                thread = data.get("threadId") if isinstance(data, dict) else None
+                return SendResult(
+                    provider="gmail",
+                    message_id=str(msg_id) if msg_id else msg.get("Message-ID"),
+                    rfc_message_id=msg.get("Message-ID"),
+                    thread_id=str(thread) if thread and GMAIL_THREAD_ID_RE.match(str(thread)) else None,
+                )
     except MailerSendError:
         raise
     except Exception as exc:
@@ -132,9 +173,10 @@ def _send_via_smtp(
     body: str,
     from_header: str,
     from_email: str,
+    reply_to: ThreadRef | None = None,
 ) -> SendResult:
     msg = _build_message(to_email=to_email, subject=subject, body=body, from_header=from_header,
-                         domain=from_email.rsplit("@", 1)[-1])
+                         domain=from_email.rsplit("@", 1)[-1], reply_to=reply_to)
 
     host = settings.SMTP_HOST.strip()
     port = settings.SMTP_PORT
@@ -166,7 +208,7 @@ def _send_via_smtp(
     except Exception as exc:
         raise MailerSendError(f"SMTP delivery failed: {type(exc).__name__}: {exc}") from None
 
-    return SendResult(provider="smtp", message_id=msg.get("Message-ID"))
+    return SendResult(provider="smtp", message_id=msg.get("Message-ID"), rfc_message_id=msg.get("Message-ID"))
 
 
 async def _send_via_resend(
@@ -175,6 +217,7 @@ async def _send_via_resend(
     subject: str,
     body: str,
     from_header: str,
+    reply_to: ThreadRef | None = None,
 ) -> SendResult:
     api_key = settings.RESEND_API_KEY.get_secret_value().strip()
     payload: dict[str, object] = {
@@ -185,6 +228,8 @@ async def _send_via_resend(
     }
     if settings.OUTREACH_REPLY_TO.strip():
         payload["reply_to"] = settings.OUTREACH_REPLY_TO.strip()
+    if reply_to and reply_to.rfc_message_id:
+        payload["headers"] = {"In-Reply-To": reply_to.rfc_message_id, "References": reply_to.rfc_message_id}
 
     timeout = aiohttp.ClientTimeout(total=15)
     try:
@@ -232,6 +277,7 @@ async def send_outreach_email(
     provider: str | None = None,
     signature: str = "",
     from_name: str = "",
+    reply_to: ThreadRef | None = None,
 ) -> SendResult:
     """Send a single plain-text outreach email via Resend or SMTP, with the sender's signature and the opt-out line."""
     mode = provider or settings.OUTREACH_PROVIDER
@@ -240,6 +286,7 @@ async def send_outreach_email(
     full_body = _append_unsubscribe_footer(_append_signature(body, signature))
 
     has_gmail = gmail_configured()
+    reply_to = _clean_thread(reply_to)
 
     # "auto" prefers the owner's own Gmail (best delivery for one-to-one email), then Resend, then SMTP.
     use_gmail = mode == "gmail" or (mode == "auto" and has_gmail)
@@ -256,6 +303,7 @@ async def send_outreach_email(
             subject=subject,
             body=full_body,
             from_header=_build_from_header(settings.GMAIL_SENDER.strip(), from_name),
+            reply_to=reply_to,
         )
 
     if use_resend:
@@ -267,6 +315,7 @@ async def send_outreach_email(
             subject=subject,
             body=full_body,
             from_header=_build_from_header(from_email, from_name),
+            reply_to=reply_to,
         )
 
     if use_smtp:
@@ -280,6 +329,7 @@ async def send_outreach_email(
             body=full_body,
             from_header=_build_from_header(from_email, from_name),
             from_email=from_email,
+            reply_to=reply_to,
         )
 
     raise MailerConfigError("No email provider configured. Set up Gmail (GMAIL_*), RESEND_API_KEY or SMTP_HOST.")

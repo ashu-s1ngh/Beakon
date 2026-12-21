@@ -213,3 +213,94 @@ def test_readiness_without_anything_set_up(monkeypatch, client):
     monkeypatch.setattr(s, "SMTP_HOST", "")
     monkeypatch.setattr(s, "OUTREACH_PROVIDER", "auto")
     assert client.get("/outreach/providers").json()["sends_with"] is None
+
+
+def test_a_follow_up_is_sent_as_a_reply_in_the_same_gmail_thread(gmail_env):
+    fake = gmail_env(send_data={"id": "18c0ffee", "threadId": "18cabc123"})
+    first = send()
+    assert first.thread_id == "18cabc123" and first.rfc_message_id.startswith("<")
+
+    fake2 = gmail_env()
+    send(subject="Re: quick idea for Nimbus", reply_to=mailer.ThreadRef(first.rfc_message_id, first.thread_id))
+    msg, kwargs = sent_message(fake2)
+    assert kwargs["json"]["threadId"] == "18cabc123"
+    assert msg["In-Reply-To"] == first.rfc_message_id == msg["References"]
+
+
+@pytest.mark.parametrize("ref", [
+    mailer.ThreadRef("<x>\r\nBcc: all@evil.io", "18cabc123; drop"),
+    mailer.ThreadRef("no-brackets@x", "../../users"),
+])
+def test_stored_thread_ids_of_odd_shape_are_not_used(gmail_env, ref):
+    fake = gmail_env()
+    send(reply_to=ref)
+    msg, kwargs = sent_message(fake)
+    assert "threadId" not in kwargs["json"] and msg["In-Reply-To"] is None and msg["Bcc"] is None
+
+
+def backdate_sends(session_factory, days: int = 5):
+    """Moves every sent email back in time: a follow-up waits some days after the previous one."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import update
+    from app.db.models import OutreachLog
+
+    async def go():
+        async with session_factory() as session:
+            await session.execute(update(OutreachLog).where(OutreachLog.status == "sent").values(
+                sent_at=datetime.now(timezone.utc) - timedelta(days=days)))
+            await session.commit()
+
+    asyncio.run(go())
+
+
+def test_follow_ups_reuse_the_first_emails_thread_and_subject(client, session_factory, monkeypatch):
+    from tests.test_outreach_tracking import insert_lead
+
+    calls = []
+
+    async def fake_send(**kwargs):
+        calls.append(kwargs)
+        n = len(calls)
+        return mailer.SendResult(provider="gmail", message_id=f"g{n}", rfc_message_id=f"<m{n}@gmail.com>",
+                                 thread_id="18cabc123" if n == 1 else "18cabc123")
+
+    async def mx_ok(session, domain):
+        return True
+
+    monkeypatch.setattr("app.api.agency.send_outreach_email", fake_send)
+    monkeypatch.setattr("app.api.agency.check_domain_mx", mx_ok)
+    lead_id = insert_lead(session_factory, url="https://nimbus.io/t", contact_email="maya@nimbus.io")
+    first = client.post(f"/leads/{lead_id}/outreach", json={"subject": "nimbus demo", "body": "Hi"}).json()
+    assert client.post(f"/outreach/{first['id']}/send").status_code == 200
+    assert calls[0]["reply_to"] is None and calls[0]["subject"] == "nimbus demo"
+
+    bump = client.post(f"/leads/{lead_id}/outreach", json={"step_number": 2, "subject": "following up", "body": "Bump"}).json()
+    backdate_sends(session_factory)
+    sent = client.post(f"/outreach/{bump['id']}/send").json()
+    assert calls[1]["subject"] == "Re: nimbus demo" and sent["subject"] == "Re: nimbus demo"
+    assert calls[1]["reply_to"] == mailer.ThreadRef("<m1@gmail.com>", "18cabc123")
+
+    backdate_sends(session_factory)
+    third = client.post(f"/leads/{lead_id}/outreach", json={"step_number": 3, "body": "Last one"}).json()
+    client.post(f"/outreach/{third['id']}/send")
+    assert calls[2]["subject"] == "Re: nimbus demo" and calls[2]["reply_to"].rfc_message_id == "<m1@gmail.com>"
+
+
+def test_a_follow_up_with_no_earlier_email_keeps_its_own_subject(client, session_factory, monkeypatch):
+    from tests.test_outreach_tracking import insert_lead
+
+    calls = []
+
+    async def fake_send(**kwargs):
+        calls.append(kwargs)
+        return mailer.SendResult(provider="gmail", message_id="g1")
+
+    async def mx_ok(session, domain):
+        return True
+
+    monkeypatch.setattr("app.api.agency.send_outreach_email", fake_send)
+    monkeypatch.setattr("app.api.agency.check_domain_mx", mx_ok)
+    lead_id = insert_lead(session_factory, url="https://solo.io/t", contact_email="sam@solo.io")
+    bump = client.post(f"/leads/{lead_id}/outreach", json={"step_number": 2, "subject": "checking in", "body": "Hi"}).json()
+    client.post(f"/outreach/{bump['id']}/send")
+    assert calls[0]["subject"] == "checking in" and calls[0]["reply_to"] is None

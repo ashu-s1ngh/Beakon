@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
+import re
 
 import aiohttp
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
@@ -29,7 +30,7 @@ from app.schemas.lead import (
 )
 from app.services.pitch_rules import reveals_source, safe_fallback_pitch
 from app.services.enrichment import check_domain_mx
-from app.services.mailer import MailerConfigError, MailerSendError, mail_readiness, send_outreach_email
+from app.services.mailer import MailerConfigError, MailerSendError, ThreadRef, mail_readiness, send_outreach_email
 from app.services.outreach_profile import build_signature, load_profile, profile_payload
 from app.services.providers.base import public_session
 
@@ -497,10 +498,12 @@ async def send_outreach_entry(
 
     profile = await load_profile(db)
     signature = build_signature(profile)
+    subject, thread = await _follow_up_thread(db, log, lead.id, recipient)
     try:
         result = await send_outreach_email(
             to_email=recipient,
-            subject=log.subject,
+            subject=subject,
+            reply_to=thread,
             body=log.body,
             provider=payload.provider if payload else None,
             signature=signature,
@@ -541,6 +544,9 @@ async def send_outreach_entry(
             recipient_email=recipient,
             provider=result.provider,
             provider_message_id=result.message_id,
+            rfc_message_id=result.rfc_message_id,
+            thread_id=result.thread_id,
+            subject=subject,
             error_message=None,
         )
     )
@@ -552,6 +558,35 @@ async def send_outreach_entry(
     await db.commit()
     refreshed = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id))).scalar_one()
     return refreshed
+
+
+async def _follow_up_thread(
+    db: AsyncSession, log: OutreachLog, lead_id: int, recipient: str
+) -> tuple[str, ThreadRef | None]:
+    """A follow-up (step 2 to 4) goes out as a reply to the first email this person got: "Re:" and its subject, and
+    the ids that put it in the same thread. An email sent before the ids were kept still gets the "Re:" subject,
+    which most inboxes thread on. A first email, or one with no earlier email to this address, is left as it is."""
+    if log.step_number <= 1:
+        return log.subject, None
+    first = (
+        await db.execute(
+            select(OutreachLog)
+            .where(
+                OutreachLog.lead_id == lead_id,
+                OutreachLog.channel == "email",
+                OutreachLog.status.in_(("sent", "replied")),
+                func.lower(OutreachLog.recipient_email) == recipient,
+                OutreachLog.id != log.id,
+            )
+            .order_by(OutreachLog.sent_at.asc(), OutreachLog.id.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if first is None:
+        return log.subject, None
+    original = re.sub(r"^(?:re:\s*)+", "", (first.subject or "").strip(), flags=re.IGNORECASE)
+    subject = f"Re: {original}"[:255] if original else log.subject
+    return subject, ThreadRef(rfc_message_id=first.rfc_message_id, thread_id=first.thread_id)
 
 
 def _after_contact(lead: Lead, when: datetime, follow_up_days: int) -> None:
