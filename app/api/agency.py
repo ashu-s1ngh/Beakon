@@ -29,6 +29,7 @@ from app.schemas.lead import (
     TeamMemberResponse,
 )
 from app.services.pitch_rules import reveals_source, safe_fallback_pitch
+from app.services.email_check import EmailVerdict, check_email, verify_enabled
 from app.services.enrichment import check_domain_mx
 from app.services.mailer import MailerConfigError, MailerSendError, ThreadRef, mail_readiness, send_outreach_email
 from app.services.outreach_profile import build_signature, load_profile, profile_payload
@@ -74,6 +75,29 @@ async def _verify_recipient_mx(domain: str) -> bool:
     timeout = aiohttp.ClientTimeout(total=10)
     async with public_session(timeout=timeout) as session:
         return await check_domain_mx(session, domain)
+
+
+EMAIL_CHECK_TTL = timedelta(days=30)
+
+
+async def _mailbox_verdict(lead: Lead, recipient: str, now: datetime, timeout_seconds: float = 12.0) -> EmailVerdict:
+    """The mailbox check for `recipient`, reused for 30 days when it was a real answer for this same address."""
+    checked_at = lead.email_checked_at
+    if checked_at is not None and checked_at.tzinfo is None:
+        checked_at = checked_at.replace(tzinfo=timezone.utc)
+    if (
+        verify_enabled()
+        and lead.email_status
+        and lead.email_checked_for == recipient
+        and checked_at is not None
+        and now - checked_at < EMAIL_CHECK_TTL
+    ):
+        return EmailVerdict(lead.email_status, "reoon")
+    verdict = await check_email(recipient, timeout_seconds=timeout_seconds)
+    lead.email_status = verdict.status
+    lead.email_checked_for = recipient
+    lead.email_checked_at = now if verdict.definite else None
+    return verdict
 
 
 async def _enforce_daily_send_cap(db: AsyncSession, now: datetime) -> None:
@@ -486,6 +510,11 @@ async def send_outreach_entry(
         await db.commit()
         raise HTTPException(status_code=400, detail="Recipient domain MX record is not verified.")
 
+    verdict = await _mailbox_verdict(lead, recipient, now)
+    if verdict.blocked:
+        await db.commit()
+        raise HTTPException(status_code=400, detail=f"Not sent to {recipient}: {verdict.note} Find another address for this lead.")
+
     claim = await db.execute(
         update(OutreachLog)
         .where(OutreachLog.id == outreach_id, OutreachLog.status == "draft")
@@ -830,7 +859,25 @@ async def outreach_conversion(db: AsyncSession = Depends(get_db)):
 @router.get("/outreach/providers")
 async def outreach_providers():
     """Whether sending is set up, so the owner (and the dashboard) can tell before pressing Send."""
-    return mail_readiness()
+    return {**mail_readiness(), "email_check": "reoon" if verify_enabled() else "basic"}
+
+
+@router.post("/outreach/email-check/{lead_id}")
+async def check_lead_email(
+    lead_id: int,
+    db: AsyncSession = Depends(get_db),
+    actor: Actor = Depends(require_write_access),
+):
+    """Checks the lead's address now (or reuses a check under 30 days old) and says what it means."""
+    lead = (await db.execute(select(Lead).where(Lead.id == lead_id))).scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    if not lead.contact_email or not is_sendable_email(lead.contact_email):
+        raise HTTPException(status_code=400, detail="This lead has no address to check.")
+    recipient = lead.contact_email.strip().lower()
+    verdict = await _mailbox_verdict(lead, recipient, datetime.now(timezone.utc), timeout_seconds=40.0)
+    await db.commit()
+    return {"address": recipient, "status": verdict.status, "blocked": verdict.blocked, "note": verdict.note, "by": verdict.by}
 
 
 @router.get("/outreach/profile", response_model=OutreachProfileResponse)

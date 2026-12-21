@@ -219,6 +219,9 @@ class LeadResponse(BaseModel):
     email_source: Optional[str] = None
     mx_verified: bool = False
     mx_checked_at: Optional[datetime] = None
+    email_status: Optional[str] = None
+    email_checked_for: Optional[str] = None
+    email_checked_at: Optional[datetime] = None
     enrichment_json: Optional[str] = None
     ai_score: Optional[int] = None
     icp_fit: Optional[int] = None

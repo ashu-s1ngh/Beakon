@@ -375,6 +375,8 @@
             founderRole: enr?.founder_role || prev?.founderRole || null,
             emailSource: row.email_source || null,
             mxVerified: Boolean(row.mx_verified),
+            emailStatus: typeof row.email_status === 'string' ? row.email_status : null,
+            emailCheckedFor: typeof row.email_checked_for === 'string' ? row.email_checked_for : null,
             techStack: stack,
             reasons: rationale.filter((r) => r !== radarEntry && !isCaution(r)),
             cautions: rationale.filter((r) => isCaution(r)),
@@ -523,6 +525,19 @@
         placeInd(seg);
     }
     new ResizeObserver(() => qsa('.screen.on .seg').forEach(placeInd)).observe($('main'));
+
+    // What the last mailbox check said about the address shown, if it was for that address.
+    const INBOX_LABELS = {
+        safe: ['ok', 'Inbox exists'], valid: ['ok', 'Domain takes mail'], role_account: ['warn', 'Shared inbox'],
+        catch_all: ['warn', 'Can\'t confirm inbox'], inbox_full: ['warn', 'Inbox full'], unknown: ['warn', 'No clear answer'],
+        invalid: ['warn', 'Would bounce'], disabled: ['warn', 'Would bounce'], disposable: ['warn', 'Throwaway inbox'],
+        spamtrap: ['warn', 'Spam trap'],
+    };
+    function inboxPill(l) {
+        if (!l.emailStatus || !l.contactEmail || l.emailCheckedFor !== l.contactEmail.trim().toLowerCase()) return '';
+        const hit = INBOX_LABELS[l.emailStatus];
+        return hit ? ` <span class="pill ${hit[0]}">${escapeHtml(hit[1])}</span>` : '';
+    }
 
     // ---------- counts in the chrome ----------
     function renderCounts() {
@@ -828,7 +843,7 @@
                         <div class="blk"><h3>Send to <button class="btn quiet sm" type="button" data-edit-contact aria-expanded="${state.editContact}">${state.editContact ? 'Close' : 'Edit'}</button></h3>
                             ${state.editContact ? `<form class="contact-edit" id="contact-form"><label class="field">Email you found<input type="email" id="ct-email" maxlength="255" autocomplete="off" value="${escapeHtml(l.contactEmail || '')}" placeholder="name@company.com"></label><label class="field">Profile link<input type="url" id="ct-social" maxlength="512" autocomplete="off" value="${escapeHtml(l.contactSocialUrl && l.contactSocialUrl !== '#' ? l.contactSocialUrl : '')}" placeholder="https://www.linkedin.com/in/…"></label><div class="acts"><button class="btn sm" type="submit">Save contact</button></div></form>` : ''}
                             ${l.contactEmail
-                            ? `<p class="mt-s"><b>${escapeHtml(l.contactEmail)}</b> <span class="pill ${l.mxVerified ? 'ok' : ''}">${l.mxVerified ? 'Receives mail' : 'Not checked'}</span></p>`
+                            ? `<p class="mt-s"><b>${escapeHtml(l.contactEmail)}</b> <span class="pill ${l.mxVerified ? 'ok' : ''}">${l.mxVerified ? 'Receives mail' : 'Not checked'}</span>${inboxPill(l)} <button class="btn quiet sm" type="button" data-check-email>Check inbox</button></p>`
                             : `<p class="hint">${l.mxVerified ? 'Their domain receives mail, but no public address was found.' : 'No email found yet.'}</p>`}
                             ${altEmails.length > 1 ? `<div class="chips mt-s">${altEmails.map((e) => `<button type="button" class="pill" data-pick-email="${escapeHtml(e)}" aria-pressed="${e === l.contactEmail}">${escapeHtml(e)}</button>`).join('')}</div>` : ''}
                         </div>
@@ -1168,7 +1183,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ provider: answer.provider }),
-                signal: AbortSignal.timeout(20000),
+                signal: AbortSignal.timeout(35000),
             });
             if (!sent.ok) { showToast(await readError(sent, `Couldn't send (${sent.status})`)); return; }
             showToast(`Sent to ${l.contactEmail}. Follow-up reminder set.`);
@@ -1861,6 +1876,23 @@
             if (l && await setStatus(l.id, 'archived', '{name} moved to Archive')) go('leads');
             return;
         }
+        if (t.closest('[data-check-email]')) {
+            const l = leadById(state.currentLeadId);
+            if (!l || !l.contactEmail) return;
+            showToast(`Checking ${l.contactEmail}…`);
+            try {
+                const resp = await postJson(`/outreach/email-check/${encodeURIComponent(l.id)}`, {}, 45000);
+                if (!resp.ok) { showToast(await readError(resp, `Couldn't check (${resp.status})`)); return; }
+                const data = await resp.json();
+                l.emailStatus = typeof data.status === 'string' ? data.status : null;
+                l.emailCheckedFor = typeof data.address === 'string' ? data.address : null;
+                showToast(String(data.note || 'Checked'));
+                renderDossier();
+            } catch {
+                showToast('Couldn\'t reach the server.');
+            }
+            return;
+        }
         const pick = t.closest('[data-pick-email]');
         if (pick) {
             const l = leadById(state.currentLeadId);
@@ -1955,7 +1987,7 @@
             if (!answer) return;
             busy(sendDue, true, 'Sending…');
             try {
-                const resp = await postJson(`/outreach/${encodeURIComponent(item.id)}/send`, { provider: answer.provider }, 20000);
+                const resp = await postJson(`/outreach/${encodeURIComponent(item.id)}/send`, { provider: answer.provider }, 35000);
                 if (!resp.ok) { showToast(await readError(resp, `Couldn't send (${resp.status})`)); return; }
                 showToast(`Sent to ${to}`);
                 await Promise.all([loadDue(), loadLeads(true)]);

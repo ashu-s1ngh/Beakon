@@ -137,6 +137,9 @@ class Settings(BaseSettings):
     ALERT_WEBHOOK_URL: Annotated[SecretStr, AfterValidator(webhook_url), BeforeValidator(hide_token)] = SecretStr("")
     ALERT_MIN_SCORE: int = Field(default=80, ge=1, le=100)
 
+    # Reoon (reoon.com) checks that the inbox itself exists before an email goes out. Empty: only the free checks.
+    EMAIL_VERIFY_API_KEY: Annotated[SecretStr, AfterValidator(plain_token), BeforeValidator(hide_token)] = SecretStr("")
+
     # SQLAlchemy's own error for an address it cannot read repeats the piece it stopped at, and with the `@host` left
     # out that piece is the password; the engine is built when the app is imported, so it would be printed at start-up.
     # Here the address is refused in fixed words, `from None` keeps SQLAlchemy's error from being chained behind

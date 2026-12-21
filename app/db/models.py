@@ -70,6 +70,10 @@ class Lead(Base):
     email_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mx_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     mx_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # The last mailbox check (app/services/email_check.py), and the address it was for.
+    email_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    email_checked_for: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    email_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     enrichment_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     icp_fit: Mapped[int | None] = mapped_column(Integer, nullable=True)
