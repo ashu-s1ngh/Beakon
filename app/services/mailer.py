@@ -209,6 +209,21 @@ async def _send_via_resend(
         raise MailerSendError(f"Resend request failed: {type(exc).__name__}") from None
 
 
+def mail_readiness() -> dict:
+    """Which ways of sending are set up, and which one "auto" would use. Yes or no only: never a value."""
+    ready = {
+        "gmail": gmail_configured(),
+        "resend": bool(settings.RESEND_API_KEY.get_secret_value().strip()),
+        "smtp": bool(settings.SMTP_HOST.strip()),
+    }
+    mode = settings.OUTREACH_PROVIDER
+    if mode == "auto":
+        auto_uses = next((name for name in ("gmail", "resend", "smtp") if ready[name]), None)
+    else:
+        auto_uses = mode if ready[mode] else None
+    return {**ready, "default_provider": mode, "sends_with": auto_uses, "daily_cap": settings.OUTREACH_DAILY_CAP}
+
+
 async def send_outreach_email(
     *,
     to_email: str,

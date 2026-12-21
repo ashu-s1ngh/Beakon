@@ -107,8 +107,17 @@ def pitch_instructions(profile: OutreachProfile | None) -> str:
     else:
         parts.append("3) one sentence on how we would approach it, without claiming past clients or results;")
     parts.append(
-        "then end with a low-pressure question as the call to action (for example, offering a short sample or a "
-        "15-minute call)."
+        "then end with one easy yes-or-no question that offers something small and free first (for example a "
+        "short rough sample made for their product), rather than asking for a call."
+    )
+    parts.append(
+        "Write it the way a founder types a quick note to another founder, not like marketing copy: plain words, "
+        "contractions, short sentences, varied paragraph lengths, at most one compliment and only if it is specific. "
+        "One detail that shows a person really looked at their product. Never use these phrases or anything like "
+        "them: 'I came across', 'I hope this finds you well', 'I would love to', 'we would love to', 'brilliant', "
+        "'fantastic', 'amazing', 'game-changer', 'seamless', 'elevate', 'take it to the next level', 'in today's', "
+        "'I'll keep this brief', 'quick question', 'touch base', 'synergy', 'leverage'. No em dashes, no "
+        "exclamation marks, no emoji, no bullet points, no bold."
     )
     parts.append(
         "Never invent past clients, projects, results, numbers or a website: say only what is given here. "

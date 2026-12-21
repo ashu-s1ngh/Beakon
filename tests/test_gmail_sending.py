@@ -197,3 +197,19 @@ def test_the_dashboard_can_ask_for_gmail(client, session_factory, monkeypatch):
     resp = client.post(f"/outreach/{draft['id']}/send", json={"provider": "gmail"})
     assert resp.status_code == 200 and resp.json()["provider"] == "gmail"
     assert seen["provider"] == "gmail" and seen["from_name"] == "Ashu from Kora Studios"
+
+
+def test_readiness_says_which_way_sends_and_never_a_value(gmail_env, client):
+    gmail_env()
+    body = client.get("/outreach/providers").json()
+    assert body["gmail"] is True and body["sends_with"] == "gmail"
+    assert "ashu@gmail.com" not in str(body) and "secret" not in str(body).lower()
+
+
+def test_readiness_without_anything_set_up(monkeypatch, client):
+    s = mailer.settings
+    for name in ("GMAIL_REFRESH_TOKEN", "RESEND_API_KEY"):
+        monkeypatch.setattr(s, name, SecretStr(""))
+    monkeypatch.setattr(s, "SMTP_HOST", "")
+    monkeypatch.setattr(s, "OUTREACH_PROVIDER", "auto")
+    assert client.get("/outreach/providers").json()["sends_with"] is None

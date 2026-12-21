@@ -228,3 +228,17 @@ def test_too_little_left_means_the_safe_fallback():
     from app.services.pitch_rules import tidy_pitch
 
     assert tidy_pitch("We recently built a video for a SaaS team. Best,\nTeam", has_samples=False) == ""
+
+
+def test_model_typography_becomes_keyboard_typing():
+    from app.services.pitch_rules import tidy_pitch
+
+    text = "Hi Topaz,\n\nVespper\u2019s MCP turns .docx into HTML \u2014 with tracked changes \u2013 a 60\u2011second demo\u2026"
+    assert tidy_pitch(text, has_samples=False) == "Hi Topaz,\n\nVespper's MCP turns .docx into HTML, with tracked changes, a 60-second demo..."
+
+
+def test_prompt_asks_for_a_human_note_and_a_small_free_first_step():
+    from app.services.outreach_profile import pitch_instructions
+
+    text = pitch_instructions(None)
+    assert "'I came across'" in text and "No em dashes" in text and "free" in text

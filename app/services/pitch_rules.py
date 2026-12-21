@@ -85,9 +85,24 @@ def strip_sign_off(text: str) -> str:
     return text.rstrip()
 
 
+# Typography a person does not type in a quick email: models write non-breaking hyphens (U+2011), em dashes and
+# curly quotes, and they mark a text as generated. Spam filters also score odd characters in a plain-text mail.
+_TYPOGRAPHY = str.maketrans({
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2212": "-",
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u00a0": " ", "\u202f": " ", "\u2009": " ",
+})
+_EM_DASH_RE = re.compile(r"\s*\u2014\s*")
+
+
+def plain_typing(text: str) -> str:
+    """The text with the punctuation a keyboard gives: straight quotes, plain hyphens, commas for em dashes."""
+    text = _EM_DASH_RE.sub(", ", text.translate(_TYPOGRAPHY)).replace("\u2026", "...")
+    return text.replace(" - ", ", ")
+
+
 def tidy_pitch(text: str | None, has_samples: bool, *, min_words: int = 30) -> str:
     """The model's pitch, cleaned. Empty when the cleaning left too little of it, so the caller uses the fallback."""
-    original = (text or "").strip()
+    original = plain_typing((text or "").strip())
     cleaned = strip_sign_off(drop_unbacked_claims(original, has_samples))
     if cleaned == strip_sign_off(original):
         return cleaned

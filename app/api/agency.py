@@ -28,7 +28,7 @@ from app.schemas.lead import (
 )
 from app.services.pitch_rules import reveals_source, safe_fallback_pitch
 from app.services.enrichment import check_domain_mx
-from app.services.mailer import MailerConfigError, MailerSendError, send_outreach_email
+from app.services.mailer import MailerConfigError, MailerSendError, mail_readiness, send_outreach_email
 from app.services.outreach_profile import build_signature, load_profile, profile_payload
 from app.services.providers.base import public_session
 
@@ -718,6 +718,12 @@ async def delete_outreach_entry(
             lead.next_follow_up_at = None
     await db.commit()
     return Response(status_code=204)
+
+
+@router.get("/outreach/providers")
+async def outreach_providers():
+    """Whether sending is set up, so the owner (and the dashboard) can tell before pressing Send."""
+    return mail_readiness()
 
 
 @router.get("/outreach/profile", response_model=OutreachProfileResponse)
