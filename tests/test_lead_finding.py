@@ -18,7 +18,7 @@ from app.core.filters import host_matches_company, is_excluded_host, is_large_co
 from app.db.models import Lead, ScanRun
 from app.db.session import pool_options
 from app.schemas.lead import LeadCreate
-from app.services import automation, enrichment, keep_awake, pitch_rules
+from app.services import automation, enrichment, pitch_rules
 from app.services.contacts import works_elsewhere
 from app.services.enrichment import _company_names, _extract_first_search_candidate
 from app.services.leads import save_new_leads
@@ -278,15 +278,7 @@ def test_hosted_jobs_are_added_only_on_a_host(monkeypatch):
     assert scheduler.get_jobs() == []
     monkeypatch.setattr(settings, "RENDER_EXTERNAL_URL", "https://leads.example.com")
     main.add_hosted_jobs(scheduler)
-    assert {job.id for job in scheduler.get_jobs()} == {"catch_up_scan", "keep_awake"}
-    monkeypatch.setattr(settings, "KEEP_AWAKE", False)
-    other = AsyncIOScheduler(timezone="UTC")
-    main.add_hosted_jobs(other)
-    assert {job.id for job in other.get_jobs()} == {"catch_up_scan"}
-
-
-def test_ping_refuses_a_private_address():
-    assert asyncio.run(keep_awake.ping_self("http://127.0.0.1:8000")) is False
+    assert {job.id for job in scheduler.get_jobs()} == {"catch_up_scan"}  # nothing that keeps a free host awake
 
 
 @pytest.mark.parametrize(("minutes_ago", "scans"), [(None, 1), (180, 1), (10, 0)])

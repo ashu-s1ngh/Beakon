@@ -27,7 +27,6 @@ from app.db.base import Base
 from app.db.models import Lead
 from app.db.session import anchored_url, engine_options, get_db
 from app.services.automation import auto_sync_github_gigs, catch_up_scan
-from app.services.keep_awake import ping_self
 
 logger = logging.getLogger(__name__)
 
@@ -93,23 +92,18 @@ def build_scheduler() -> AsyncIOScheduler:
     return scheduler
 
 
-KEEP_AWAKE_MINUTES = 10
 CATCH_UP_AFTER = timedelta(minutes=2)
 
 
 def add_hosted_jobs(scheduler: AsyncIOScheduler) -> None:
-    """What only a hosted copy needs: a scan soon after a start, and a ping that keeps a free instance awake."""
+    """What only a hosted copy needs: a scan soon after a start. The app never keeps itself awake: free hours are limited,
+    so it sleeps when idle, and the request that wakes it also brings the scan."""
     if not settings.RENDER_EXTERNAL_URL:
         return
     if settings.SCHEDULER_ENABLED:
         scheduler.add_job(
             catch_up_scan, "date", run_date=datetime.now(timezone.utc) + CATCH_UP_AFTER,
             args=[timedelta(minutes=settings.SYNC_INTERVAL_MINUTES)], misfire_grace_time=600, id="catch_up_scan",
-        )
-    if settings.KEEP_AWAKE:
-        scheduler.add_job(
-            ping_self, "interval", minutes=KEEP_AWAKE_MINUTES, args=[settings.RENDER_EXTERNAL_URL],
-            id="keep_awake", max_instances=1, coalesce=True,
         )
 
 
