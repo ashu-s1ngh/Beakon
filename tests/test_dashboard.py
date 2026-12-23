@@ -249,3 +249,8 @@ def test_theme_js_applies_only_a_known_choice():
     assert theme("light") == "light"
     assert theme("<script>") == "undefined"
     assert theme(None) == "undefined"
+
+
+def test_a_toggles_highlight_follows_its_button_when_the_count_or_font_arrives():
+    # "Active" became "Active 512" after the first paint and the highlight kept the old width until a click.
+    assert "qsa('.seg button').forEach((button) => segSizes.observe(button))" in JS

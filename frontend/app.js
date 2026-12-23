@@ -558,6 +558,9 @@
         placeInd(seg);
     }
     new ResizeObserver(() => qsa('.screen.on .seg').forEach(placeInd)).observe($('main'));
+    // A button also grows after the first paint, when its count arrives or the font loads; its highlight follows.
+    const segSizes = new ResizeObserver((entries) => new Set(entries.map((e) => e.target.closest('.seg'))).forEach((seg) => seg && placeInd(seg)));
+    qsa('.seg button').forEach((button) => segSizes.observe(button));
 
     // What the last mailbox check said about the address shown, if it was for that address.
     const INBOX_LABELS = {
