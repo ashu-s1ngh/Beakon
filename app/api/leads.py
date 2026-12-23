@@ -42,13 +42,14 @@ from app.services.providers import (
 from app.services.radar import (
     AGENCY_MODE_PRESETS,
     apply_radar_scoring,
+    LOW_INTENT_NOTES,
     blend_with_ai,
     build_radar_search_keywords,
     calculate_radar_score,
     search_plan,
     set_lead_score,
 )
-from app.services.scorer import ProgressionEngine
+from app.services.scorer import PAID_REQUEST_TAG, ProgressionEngine
 from app.services.triage import auto_triage_new_leads, triage_backlog
 
 logger = logging.getLogger(__name__)
@@ -323,7 +324,7 @@ async def research_lead(
 
     prior_rationale = list(lead.score_rationale or [])
     ai_notes = [r for r in prior_rationale if r.startswith("AI fit:") or r.startswith("AI triage:")]
-    low_intent_flagged = any(r.startswith("AI triage: low buyer intent") for r in prior_rationale)
+    low_intent_flagged = any(r.startswith(LOW_INTENT_NOTES) for r in prior_rationale)
 
     existing_rationale = list(prior_rationale)
     for gap in result.get("detected_gaps", []):
@@ -349,7 +350,8 @@ async def research_lead(
             buyer = True
         else:
             buyer = None
-        final_100 = blend_with_ai(base_100, buyer=buyer, ai_score=lead.ai_score, icp_fit=lead.icp_fit)
+        final_100 = blend_with_ai(base_100, buyer=buyer, ai_score=lead.ai_score, icp_fit=lead.icp_fit,
+                                  paid_request=PAID_REQUEST_TAG in (lead.tech_stack or []))
         set_lead_score(lead, final_100, rationale, ai_notes[0] if ai_notes else None)
 
     cache_payload = dict(result)

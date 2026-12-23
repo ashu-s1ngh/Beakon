@@ -98,6 +98,14 @@ DEFAULT_EXCLUDED_DOMAINS: frozenset[str] = frozenset({
     "indeed.com",
     "amazon.com",
     "wikipedia.org",
+    # News sites the funding source reads: the article's address is not the company's.
+    "entrackr.com",
+    "inc42.com",
+    "eu-startups.com",
+    "yourstory.com",
+    "sifted.eu",
+    "tech.eu",
+    "venturebeat.com",
     "archive.org",
 })
 

@@ -18,7 +18,8 @@ from app.core.filters import host_matches_company, is_excluded_host, is_large_co
 from app.db.models import Lead, ScanRun
 from app.db.session import pool_options
 from app.schemas.lead import LeadCreate
-from app.services import automation, enrichment, keep_awake
+from app.services import automation, enrichment, keep_awake, pitch_rules
+from app.services.contacts import works_elsewhere
 from app.services.enrichment import _company_names, _extract_first_search_candidate
 from app.services.leads import save_new_leads
 from app.services.providers import RateLimitError, creative_jobs, get_provider, hackernews, list_sources
@@ -27,7 +28,7 @@ from app.services.providers.github_launches import GitHubLaunchesProvider
 from app.services.providers.launches import parse_funding_title
 from app.services.providers.links import first_company_url
 from app.services.providers.yc import YCDirectoryProvider, recent_batches
-from app.services.radar import AGENCY_MODE_PRESETS, search_plan
+from app.services.radar import AGENCY_MODE_PRESETS, blend_with_ai, search_plan
 from app.services.scorer import needed_services
 
 NOW = datetime.now(timezone.utc)
@@ -165,7 +166,35 @@ def test_paid_work_on_hn_is_told_from_jobs_and_closed_posts():
     assert hackernews._is_paid_request("SEEKING FREELANCER | Remote | Landing page")
     assert hackernews._is_paid_request("Acme | Webflow designer | REMOTE | Contract")
     assert not hackernews._is_paid_request("Acme | Webflow designer | REMOTE | Full-time")
+    assert not hackernews._is_paid_request("Acme | Webflow designer | Full-time (Contractor)")
     assert not hackernews._is_paid_request("APPLICATIONS CLOSED Acme | Webflow designer | Contract")
+
+
+def test_a_paid_request_is_not_buried_by_the_ai_check():
+    low = dict(buyer=False, ai_score=15, icp_fit=2)
+    assert blend_with_ai(90, **low) == 25
+    assert blend_with_ai(90, **low, paid_request=True) == 70
+    assert blend_with_ai(20, **low, paid_request=True) == 20  # a job seeker's post stays low
+
+
+def test_the_plain_paid_request_pitch_offers_the_work_and_keeps_the_source_private():
+    email, dm = pitch_rules.paid_request_pitch("Hugh", "garden3d", ["paid_request", "needs_film"])
+    assert "video and motion" in email and not pitch_rules.reveals_source(email) and not pitch_rules.reveals_source(dm)
+    assert pitch_rules.paid_request_pitch("Hugh", "garden3d", ["needs_film"]) is None
+
+
+@pytest.mark.parametrize("role,elsewhere", [
+    ("CEO, Rewardful", True), ("Co-founder, CEO \u00b7 Siftly", True), ("Founder at Visibly", True),
+    ("CEO", False), ("Co-founder, CTO", False), ("CEO, Petrichor", False), ("VP of Sales, Europe", False), (None, False),
+])
+def test_a_quoted_customer_is_not_the_companys_founder(role, elsewhere):
+    assert works_elsewhere(role, "Petrichor", "trypetrichor.com") is elsewhere
+
+
+def test_a_funding_article_is_not_the_companys_website():
+    lead = Lead(source="VC Funding", title="Nootie raises Rs 11 Cr", company_name="Nootie", raw_context="",
+                url="https://entrackr.com/snippets/nootie-raises", website_url="https://entrackr.com")
+    assert asyncio.run(enrichment._step_a_resolve_from_post(None, lead)) is None
 
 
 def test_services_asked_for():

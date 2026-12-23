@@ -306,7 +306,10 @@ FREELANCE_MAX_AGE_SECONDS = 70 * 24 * 3600
 def _is_paid_request(text: str) -> bool:
     if CLOSED_POST_RE.search(text[:400]):
         return False
-    return bool(SEEKING_FREELANCER_RE.match(text) or CONTRACT_POST_RE.search(text[:200]))
+    if SEEKING_FREELANCER_RE.match(text):
+        return True
+    # "Full-time (contractor)" is a job, however it is paid.
+    return bool(CONTRACT_POST_RE.search(text[:200])) and not re.search(r"\bfull[- ]?time\b", text[:200], re.IGNORECASE)
 
 
 class HNFreelanceProvider:

@@ -109,6 +109,30 @@ def tidy_pitch(text: str | None, has_samples: bool, *, min_words: int = 30) -> s
     return cleaned if len(cleaned.split()) >= min_words else ""
 
 
+PAID_WORK = {
+    "needs_film": "video and motion work", "needs_web": "website design and build", "needs_software": "software and automation work",
+}
+
+
+def paid_request_pitch(name: str | None, company: str | None, tags: list[str]) -> tuple[str, str] | None:
+    """(email, DM) for someone paying for this work now, when the model's own can't be used: offers that work, in plain
+    words, without saying where the need was seen. None when the lead isn't such a request."""
+    work = next((text for tag, text in PAID_WORK.items() if tag in tags), None)
+    if "paid_request" not in tags or work is None:
+        return None
+    greeting = (name or "").strip().split(" ")[0] or "there"
+    target = (company or "").strip() or "your team"
+    return (
+        f"Hi {greeting},\n\n"
+        f"We're a small studio that takes on {work}, project by project. If {target} could use extra hands for that "
+        "right now, we can start quickly and work to your brief.\n\n"
+        "Send over one small piece and we'll do a rough version first, for free, so you can judge the work before "
+        "agreeing to anything. Would that be useful?",
+        f"Hi {greeting}, we're a small studio that takes on {work}, project by project. "
+        f"Happy to do a small rough piece for {target} first, for free, if extra hands would help?",
+    )
+
+
 def safe_fallback_pitch(name: str | None, company: str | None, gap_hint: str) -> str:
     """The email used when the model gives none, or one that breaks the rule: names no source, no signal.
     Written as a real short email (greeting, the idea, why it matters, a soft ask), not a one-liner."""

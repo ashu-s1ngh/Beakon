@@ -34,11 +34,13 @@ from app.services.contacts import (
     people_from_page,
     people_from_post,
     seniority,
+    works_elsewhere,
 )
 from app.services.llm import generate_structured_json
 from app.services.outreach_profile import has_work_samples, pitch_instructions
 from app.services.pitch_rules import (
     SOURCE_PRIVACY_RULE,
+    paid_request_pitch,
     reveals_source,
     safe_fallback_dm,
     safe_fallback_pitch,
@@ -92,7 +94,7 @@ SOCIAL_RE = re.compile(
 )
 SOCIAL_SKIP_PATHS = frozenset({
     "share", "intent", "sharer", "sharer.php", "login", "signup", "home", "explore", "watch", "embed", "i",
-    "search", "hashtag", "tr", "plugins", "dialog", "privacy", "policies", "legal", "about", "settings", "githubstatus",
+    "search", "hashtag", "tr", "plugins", "dialog", "privacy", "policies", "legal", "about", "settings", "githubstatus", "profile.php", "ghost",
 })
 
 EXCLUDED_DOMAINS = DEFAULT_EXCLUDED_DOMAINS
@@ -749,6 +751,7 @@ async def research_lead_website(
             site_mx_verified = bool(site_mx_verified)
 
         ranked_emails = _rank_emails(email_candidates, site_host)
+        people_found = [p for p in people_found if not works_elsewhere(p.get("role"), lead.company_name, site_host)]
         people = build_people(people_found, [e["email"] for e in ranked_emails], profile_links, site_host)
         contact_email = ranked_emails[0]["email"] if ranked_emails else (lead.contact_email or prof_email)
         email_source = ranked_emails[0]["source"] if ranked_emails else lead.email_source
@@ -790,8 +793,8 @@ async def research_lead_website(
         mode_audit_focus = (
             "Active Mode: FILM, WEB AND SOFTWARE STUDIO. Pick the ONE service this company most plausibly needs now and "
             "pitch only that: film (launch or ad film, product shoot, UGC), web (website, landing page, store) or "
-            "software (internal tool, dashboard, CRM, WhatsApp automation). If they asked for paid work, answer exactly "
-            "what they asked for."
+            "software (internal tool, dashboard, CRM, WhatsApp automation). If the signal is a request for paid work, offer "
+            "exactly that work as an outside studio, without mentioning the post."
         )
     else:
         mode_audit_focus = (
@@ -857,7 +860,10 @@ async def research_lead_website(
                 merged_gaps.append(gap)
 
     fallback_hint = "sharpening how your product comes across in its first few seconds"
-    fallback_pitch = safe_fallback_pitch(founder_name, lead.company_name, fallback_hint)
+    fallback_pitch, fallback_dm = paid_request_pitch(founder_name, lead.company_name, list(lead.tech_stack or [])) or (
+        safe_fallback_pitch(founder_name, lead.company_name, fallback_hint),
+        safe_fallback_dm(founder_name, lead.company_name, fallback_hint),
+    )
     # The model's pitch is used only if it keeps the source private; otherwise the safe one.
     samples = has_work_samples(profile)
     ai_pitch = tidy_pitch(audit.outreach_pitch, samples) if audit and audit.outreach_pitch else ""
@@ -884,7 +890,7 @@ async def research_lead_website(
         "company_summary": audit.company_summary if audit else (fallback_summary or lead.title[:200]),
         "detected_gaps": merged_gaps,
         "outreach_pitch": ai_pitch or fallback_pitch,
-        "outreach_dm": ai_dm or safe_fallback_dm(founder_name, lead.company_name, fallback_hint),
+        "outreach_dm": ai_dm or fallback_dm,
         "pages_checked": pages_checked,
         "hero_video": hero_video,
         "cached": False,

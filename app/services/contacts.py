@@ -9,7 +9,7 @@ import json
 import re
 from urllib.parse import urljoin, urlsplit
 
-from app.core.filters import ASSET_EXTENSIONS
+from app.core.filters import ASSET_EXTENSIONS, host_matches_company
 from app.core.url_security import is_public_https_url
 
 MAX_HTML_CHARS = 1_000_000
@@ -211,7 +211,7 @@ NOT_NAME_WORDS = frozenset({
     "founder", "founders", "free", "get", "head", "home", "join", "learn", "log", "meet", "more", "news", "our",
     "platform", "pricing", "privacy", "product", "read", "see", "sign", "started", "team", "terms", "the", "trial",
     "view", "we", "with", "your", "us", "inc", "ltd", "llc", "gmbh", "ai", "labs", "studio", "agency", "director",
-    "managing", "chief", "officer", "president", "vp", "manager", "marketing", "growth", "sales", "engineering",
+    "engineers", "customer", "customers", "managing", "chief", "officer", "president", "vp", "manager", "marketing", "growth", "sales", "engineering",
 })
 SENIORITY: tuple[tuple[str, int], ...] = (
     ("founder", 6), ("ceo", 6), ("owner", 6), ("president", 5), ("managing director", 5), ("gesch", 5),
@@ -219,6 +219,27 @@ SENIORITY: tuple[tuple[str, int], ...] = (
     ("marketing", 4), ("growth", 4), ("brand", 4), ("content", 3), ("creative", 3), ("product", 3),
     ("head of", 2), ("vp", 2), ("vice president", 2), ("director", 2), ("general manager", 3),
 )
+
+
+# What may follow a role without naming an employer: "CEO, Product", "VP of Sales, Europe".
+ROLE_DETAIL_WORDS = frozenset(
+    "ai americas and apac brand business chairman chief commercial content creative customer data design development emea "
+    "engineer engineering europe finance founding global growth india interim marketing member of operations partner "
+    "partnerships people product research revenue sales science scientist security strategy success technology the uk us".split()
+)
+
+
+def works_elsewhere(role: str | None, company: str | None, site_host: str) -> bool:
+    """Whether a role names another employer: "CEO, Rewardful" on Petrichor's site is a customer giving a quote, and
+    must not be greeted, or shown, as Petrichor's founder."""
+    for part in re.split(r"\s*[,|@\u00b7\u2022]\s*|\s+at\s+|\s+[-\u2013\u2014]\s+", role or "")[1:]:
+        words = re.findall(r"[a-z0-9]+", part.lower())
+        if not words or not part[:1].isupper() or ROLE_RE.match(part) or all(w in ROLE_DETAIL_WORDS for w in words):
+            continue
+        own = set(re.findall(r"[a-z0-9]+", (company or "").lower()))
+        if not (own & set(words)) and not host_matches_company(site_host, part):
+            return True
+    return False
 
 
 def clean_name(raw: str) -> str | None:

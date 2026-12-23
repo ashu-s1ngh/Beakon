@@ -326,12 +326,20 @@ def apply_radar_scoring(
 
 
 AI_NOTE_PREFIXES = ("AI fit:", "AI triage:")
+# How a "not a buyer" verdict is written down; research reads it back. A paid request gets the second wording.
+LOW_INTENT_NOTES = ("AI triage: low buyer intent", "AI triage: paid work, check the fit")
+PAID_REQUEST_CAP = 70
 
 
-def blend_with_ai(base_100: int, *, buyer: bool | None, ai_score: int | None, icp_fit: int | None) -> int:
+def blend_with_ai(
+    base_100: int, *, buyer: bool | None, ai_score: int | None, icp_fit: int | None, paid_request: bool = False
+) -> int:
     """The final 0-100 score from the rule-based score and AI triage, the one formula triage and research share.
     `buyer` False (triage said low buyer intent) caps the score; True with both AI numbers blends them in;
     None (not triaged) keeps the rule-based score."""
+    if buyer is False and paid_request:
+        # Someone paying for this work now is not a cold lead, even when the AI reads the post as a job ad.
+        return min(PAID_REQUEST_CAP, base_100)
     if buyer is False:
         return min(25, max(5, int(base_100 * 0.35)))
     if buyer and ai_score is not None and icp_fit is not None:

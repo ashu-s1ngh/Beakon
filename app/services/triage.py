@@ -14,8 +14,8 @@ from app.core.url_security import is_public_https_url
 from app.db.models import Lead, RadarConfig
 from app.schemas.lead import TAGS_MAX_COUNT
 from app.services.llm import generate_structured_json
-from app.services.radar import blend_with_ai, calculate_radar_score, set_lead_score
-from app.services.scorer import ProgressionEngine
+from app.services.radar import LOW_INTENT_NOTES, blend_with_ai, calculate_radar_score, set_lead_score
+from app.services.scorer import PAID_REQUEST_TAG, ProgressionEngine
 
 URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
 _last_triage_at: float = 0.0
@@ -119,6 +119,7 @@ async def auto_triage_new_leads(
             "source": lead.source,
             "author": lead.author,
             "title": lead.title,
+            "paid_request": PAID_REQUEST_TAG in (lead.tech_stack or []),
             "website_url": lead.website_url,
             "candidate_urls": _candidate_urls(lead),
             "context": (lead.raw_context or "")[:450],
@@ -141,8 +142,12 @@ async def auto_triage_new_leads(
             "Active Mode: FILM, WEB AND SOFTWARE STUDIO. The studio sells three things: film (ad and launch films, "
             "product shoots, UGC, podcasts), web (websites, landing pages, stores) and software (internal tools, "
             "dashboards, CRMs, WhatsApp automations), for projects of roughly 450 to 2,400 US dollars. Best: someone "
-            "asking to pay for one of these now, freelance or contract. Next: a small company with its own product and "
-            "money to spend (funded, or selling) that just launched, raised or is growing. Score low: large companies "
+            "asking to pay for one of these now, freelance or contract (paid_request true): a studio can do that work, so it "
+            "is a buyer signal even when the post is worded for one person. Next: a small company with its own product and "
+            "money to spend (funded, or selling) that just launched, raised or is growing. Any industry counts, whatever the "
+            "Target Industry says: consumer brands (food, fashion, beauty, pet care, drinks) that raised or are "
+            "expanding are excellent, because they buy ad films, product shoots and online stores all year. A company "
+            "hiring in-house for video, design or web is a middling buyer signal (40-60). Score low: large companies "
             "with in-house studios, hobby and pure open-source projects with nothing to sell, funds and investors, "
             "news articles, job seekers and other freelancers or agencies offering the same services. "
             "Set best_offer to film, web or software: the one this lead most plausibly needs now."
@@ -235,11 +240,12 @@ async def auto_triage_new_leads(
             rationale = list(lead.score_rationale or [])
 
         evidence_note = f" - {item.evidence.strip()[:70]}" if item.evidence.strip() else ""
+        paid_request = PAID_REQUEST_TAG in (lead.tech_stack or [])
         final_100 = blend_with_ai(
-            base_100, buyer=item.is_buyer_signal, ai_score=item.ai_score, icp_fit=item.icp_fit
+            base_100, buyer=item.is_buyer_signal, ai_score=item.ai_score, icp_fit=item.icp_fit, paid_request=paid_request
         )
         if not item.is_buyer_signal:
-            ai_note = f"AI triage: low buyer intent{evidence_note}"
+            ai_note = f"{LOW_INTENT_NOTES[1 if paid_request else 0]}{evidence_note}"
         else:
             label = f" ({lead.company_name})" if lead.company_name else ""
             ai_note = f"AI fit: {item.icp_fit}/10{label}{evidence_note}"
