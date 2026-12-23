@@ -38,7 +38,7 @@ class RSSProvider:
         keep_all = not terms or any(term in ("all", "radar") for term in terms)
 
         leads: list[LeadCreate] = []
-        headers = {"Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml", "User-Agent": "LeadSense"}
+        headers = {"Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml", "User-Agent": "Beakon"}
         async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
             for feed_url in feeds[:10]:
                 if not is_public_https_url(feed_url):

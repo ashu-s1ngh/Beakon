@@ -34,7 +34,7 @@ def hot_leads(leads: Iterable[Lead], min_score: int) -> list[Lead]:
 
 def alert_text(leads: list[Lead]) -> str:
     shown = leads[:MAX_LEADS_PER_ALERT]
-    lines = [f"{len(leads)} new hot lead{'s' if len(leads) != 1 else ''} in LeadSense:"]
+    lines = [f"{len(leads)} new hot lead{'s' if len(leads) != 1 else ''} in Beakon:"]
     for lead in shown:
         link = lead.website_url or lead.url or ""
         lines.append(f"- {_score(lead)}/100 | {_one_line(lead.source, 30)} | {_one_line(lead.title, 120)} | {_one_line(link, 200)}")

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LeadSense design direction v3 (prototype)</title>
+<title>Beakon design direction v3 (prototype)</title>
 <style>
 @font-face { font-family: "Bricolage"; src: url("fonts/BricolageGrotesque.ttf") format("truetype"); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
 @font-face { font-family: "Instrument"; src: url("fonts/InstrumentSans.ttf") format("truetype"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; }
@@ -415,7 +415,7 @@ button.row:active, .row[aria-selected="true"] { background: var(--accent-soft); 
 <div class="doc">
   <div class="doc-head">
     <div>
-      <h1>LeadSense design direction, v3: full prototype (draft for approval)</h1>
+      <h1>Beakon design direction, v3: full prototype (draft for approval)</h1>
       <p>Every screen, current and planned, is clickable. Use the side navigation (bottom tabs on phone), open a lead, open its full dossier and run research, log a reply in Outreach, open the account menu, sign out and back in. On desktop, Ctrl+K (⌘K on Mac) opens quick navigation.</p>
     </div>
     <div class="picker" role="group" aria-label="Accent colour">Accent
@@ -469,7 +469,7 @@ button.row:active, .row[aria-selected="true"] { background: var(--accent-soft); 
 <template id="tpl">
   <div class="app">
     <nav class="rail" aria-label="Primary">
-      <div class="brand"><span class="mark"></span>LeadSense</div>
+      <div class="brand"><span class="mark"></span>Beakon</div>
       <button class="nav" type="button" data-go="leads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Leads <span class="count">24</span></button>
       <button class="nav" type="button" data-go="outreach"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l16-7-6 16-3-7-7-2z"/></svg>Outreach <span class="count">3 due</span></button>
       <button class="nav" type="button" data-go="sources"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Sources</button>
@@ -479,7 +479,7 @@ button.row:active, .row[aria-selected="true"] { background: var(--accent-soft); 
       <button class="me" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false"><span class="av" style="--c:#6D4AFF">AS</span><span>Ashu<small>Frame Studio</small></span></button>
       <div class="health"><i></i>All systems working</div>
     </nav>
-    <div class="phone-top"><div class="brand"><span class="mark"></span>LeadSense</div><button class="me" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false" aria-label="Account"><span class="av" style="--c:#6D4AFF">AS</span></button></div>
+    <div class="phone-top"><div class="brand"><span class="mark"></span>Beakon</div><button class="me" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false" aria-label="Account"><span class="av" style="--c:#6D4AFF">AS</span></button></div>
 
     <div class="main">
       <section class="screen" data-screen="leads" aria-label="Leads">
@@ -613,7 +613,7 @@ button.row:active, .row[aria-selected="true"] { background: var(--accent-soft); 
           <div class="stack">
             <div class="card"><h3>Profile</h3><div class="fields" style="grid-template-columns:1fr"><label class="field">Name<input value="Ashu"></label><label class="field">Email<input value="ashu@framestudio.co"></label></div><div class="acts"><button class="btn quiet sm" type="button" data-toast="Password reset email sent">Change password</button></div></div>
             <div class="card"><h3>Apps</h3>
-              <div class="setrow"><span>Install LeadSense<small>On your phone, Mac or Windows PC</small></span><button class="btn quiet sm" type="button" data-toast="Use your browser's Install or Add to Home Screen">Install</button></div>
+              <div class="setrow"><span>Install Beakon<small>On your phone, Mac or Windows PC</small></span><button class="btn quiet sm" type="button" data-toast="Use your browser's Install or Add to Home Screen">Install</button></div>
               <div class="setrow"><span>API key<small>For the self-hosted version</small></span><button class="btn quiet sm" type="button" data-toast="Key kept for this session only">Set key</button></div>
             </div>
             <div class="card"><h3>Your data</h3>

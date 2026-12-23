@@ -1,4 +1,4 @@
-# LeadSense threat model
+# Beakon threat model
 
 Written 2026-12-21 (TODO P4.1, S30). It covers the single-owner app running on Render. Revisit it before adding sign-in for more than one person (P4.2).
 
@@ -37,6 +37,6 @@ Written 2026-12-21 (TODO P4.1, S30). It covers the single-owner app running on R
 ## If something leaks
 
 1. Dashboard key: set a new `API_WRITE_KEY` on Render, then paste it in the dashboard.
-2. Gmail token: remove LeadSense at myaccount.google.com, Security, Third-party access, then run `docs/tools/gmail_auth.py` again.
+2. Gmail token: remove Beakon at myaccount.google.com, Security, Third-party access, then run `docs/tools/gmail_auth.py` again.
 3. Provider keys: revoke them in the Gemini, Groq or Resend console and set new ones on Render.
 4. Webhook: delete it in Discord or Slack and set a new `ALERT_WEBHOOK_URL`.

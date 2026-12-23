@@ -1,14 +1,14 @@
-# LeadSense v3 — Full Codebase Audit, Bug Report & Free-Tier AI Roadmap
+# Beakon v3 — Full Codebase Audit, Bug Report & Free-Tier AI Roadmap
 
 **Audit Date:** 2026-12-08  
 **Scope:** Complete review of `app/`, `frontend/`, `alembic/`, and `docs/`  
-**Goal:** Turn LeadSense from a local single-user prototype into a high-converting, `$0`-budget AI SaaS for agencies.
+**Goal:** Turn Beakon from a local single-user prototype into a high-converting, `$0`-budget AI SaaS for agencies.
 
 ---
 
 ## 1. Executive Summary & Reality Check
 
-LeadSense currently has a clean FastAPI security foundation, 8 signal source adapters (`github`, `show_hn`, `product_hunt`, `vc_funding`, `reddit`, `youtube`, `greenhouse`, `rss`), database tables for agency workflows (`TeamMember`, `OutreachLog`, `ScanRun`, `RadarConfig`), and a 6-view dashboard (`frontend/`).
+Beakon currently has a clean FastAPI security foundation, 8 signal source adapters (`github`, `show_hn`, `product_hunt`, `vc_funding`, `reddit`, `youtube`, `greenhouse`, `rss`), database tables for agency workflows (`TeamMember`, `OutreachLog`, `ScanRun`, `RadarConfig`), and a 6-view dashboard (`frontend/`).
 
 However, **three major gaps** currently block real-world use and conversions:
 1. **Frontend ↔ Backend Disconnects:** Key UI actions (Booking, Archiving, Restoring, Billing) don't save to the database, and CORS blocks `PUT`/`PATCH`/`DELETE` for cross-origin setups.

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: leadsense-v3
+    name: leadsense-v3  # stays after the rename to Beakon: a new name would make a second service at a new address
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
@@ -43,7 +43,7 @@ services:
       - key: OUTREACH_FROM_EMAIL
         sync: false
       - key: OUTREACH_FROM_NAME
-        value: LeadSense
+        value: Beakon
       - key: SCHEDULER_ENABLED
         value: "true"
       - key: API_DOCS_ENABLED

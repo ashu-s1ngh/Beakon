@@ -38,6 +38,7 @@ def insert_lead(session_factory, **fields) -> int:
         "Your website lacks a hero video",
         "Saw your thread on r/SaaS",
         "LeadSense flagged you",
+        "Beakon flagged you",
     ],
 )
 def test_reveals_source_catches_giveaways(text):

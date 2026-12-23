@@ -1,6 +1,8 @@
-# LeadSense
+# Beakon
 
-LeadSense is a FastAPI application that finds companies likely to pay a small studio for film, web or software work. It reads public launch, funding, job and community feeds, scores each lead against a saved ideal customer, researches the company, drafts outreach, and shows the pipeline in a browser dashboard and to Claude over MCP.
+Formerly LeadSense. The repository, the Render address, the `/mcp` address and the default database file keep the old name so nothing that points at them breaks.
+
+Beakon is a FastAPI application that finds companies likely to pay a small studio for film, web or software work. It reads public launch, funding, job and community feeds, scores each lead against a saved ideal customer, researches the company, drafts outreach, and shows the pipeline in a browser dashboard and to Claude over MCP.
 
 ## 🚀 Features
 
@@ -59,7 +61,7 @@ python -m pytest
 
 ### 2. Database Initialization
 
-LeadSense uses Alembic to manage the SQLite database schema. Construct the tables by running the latest migration:
+Beakon uses Alembic to manage the SQLite database schema. Construct the tables by running the latest migration:
 
 ```bash
 alembic upgrade head

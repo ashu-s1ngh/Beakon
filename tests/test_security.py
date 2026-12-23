@@ -305,7 +305,7 @@ def test_github_request_names_itself_and_follows_no_redirect(fake_github, monkey
     github = fake_github()
     asyncio.run(GitHubProvider().fetch_leads("fastapi"))
     assert github.session_kwargs["headers"] == {
-        "Accept": "application/vnd.github+json", "User-Agent": "LeadSense", "X-GitHub-Api-Version": "2026-03-10", **added,
+        "Accept": "application/vnd.github+json", "User-Agent": "Beakon", "X-GitHub-Api-Version": "2026-03-10", **added,
     }
     assert "Authorization" not in HEADERS  # what every request shares never holds the token
     ((_, kwargs),) = github.calls
@@ -504,7 +504,7 @@ def test_database_url_is_read_whole_and_left_out_of_the_printed_settings(monkeyp
     assert loaded.DATABASE_URL == url
     for shown in (repr(loaded), str(loaded)):
         assert "S3cr3tPw" not in shown and "db.example" not in shown and "DATABASE_URL" not in shown
-        assert "PROJECT_NAME='LeadSense'" in shown  # the other settings are still printed
+        assert "PROJECT_NAME='Beakon'" in shown  # the other settings are still printed
 
 
 def test_legacy_database_url_name_is_accepted_from_dotenv(tmp_path, monkeypatch):
@@ -2378,7 +2378,7 @@ def test_dashboard_files_need_their_folder_and_follow_no_link_out_of_it(tmp_path
 # read from the disk, not from Git, which is told to overlook just such files. The test guards at test time only: a
 # file dropped into a running deployment is not seen by it.
 PUBLISHED = [
-    "app.js", "fonts", "fonts/BricolageGrotesque.ttf", "fonts/InstrumentSans.ttf", "fonts/OFL-Bricolage.txt",
+    "app.js", "beakon.svg", "fonts", "fonts/BricolageGrotesque.ttf", "fonts/InstrumentSans.ttf", "fonts/OFL-Bricolage.txt",
     "fonts/OFL-Instrument.txt", "index.html", "styles.css", "theme.js",
 ]
 

@@ -76,7 +76,7 @@ async def _feed_items(session: aiohttp.ClientSession, feed_url: str, label: str)
 def _headers() -> dict[str, str]:
     return {
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
-        "User-Agent": "LeadSense/1.0",
+        "User-Agent": "Beakon/1.0",
     }
 
 

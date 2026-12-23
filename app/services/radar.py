@@ -247,7 +247,7 @@ def calculate_radar_score(
     else:
         gap_score = 0.15
 
-    # The signal's own date. `created_at` is when LeadSense stored it, which made every new lead "fresh".
+    # The signal's own date. `created_at` is when Beakon stored it, which made every new lead "fresh".
     recency_score, recency_reason = _recency_subscore(
         lead.published_at, current_time, lasting="Funding signal" in cues
     )

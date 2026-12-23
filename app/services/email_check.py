@@ -3,7 +3,7 @@ than almost anything else.
 
 Free checks always run: throwaway-inbox domains are refused, shared inboxes (info@, support@) are flagged. With
 EMAIL_VERIFY_API_KEY set, Reoon's "power" check also asks the recipient's mail server whether that inbox exists.
-Only the address leaves LeadSense; the key goes to Reoon alone and is never logged."""
+Only the address leaves Beakon; the key goes to Reoon alone and is never logged."""
 
 from dataclasses import dataclass
 import json

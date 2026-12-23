@@ -44,7 +44,7 @@ class YCDirectoryProvider:
         answered = False
         async with public_session(
             timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS * 2),
-            headers={"Accept": "application/json", "User-Agent": "LeadSense/1.0"},
+            headers={"Accept": "application/json", "User-Agent": "Beakon/1.0"},
         ) as session:
             for batch in recent_batches(datetime.now(timezone.utc)):
                 found = await self._batch(session, batch)

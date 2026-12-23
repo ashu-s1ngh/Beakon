@@ -1,6 +1,16 @@
-# LeadSense project journal
+# Beakon project journal (LeadSense until 2026-12-23)
 
 Newest entry first. Each entry says what was asked, what was done, what was found, what was decided and why.
+
+---
+
+## 2026-12-23: renamed to Beakon
+
+**Asked:** Change the branding from LeadSense to Beakon everywhere.
+
+**Done:** Name, logo, tab icon, page titles, CSV name, alerts, connector title, API title, docs and the outreach skill. Older entries below keep the old name: they are history.
+
+**Kept on purpose:** the repository and Render service names and address, `/mcp` and its server id, `leadsense.db`, and the browser storage keys. Changing any of them would disconnect or sign out something that works.
 
 ---
 

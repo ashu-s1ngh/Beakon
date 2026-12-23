@@ -90,7 +90,7 @@ def mcp_key(secret: SecretStr) -> SecretStr:
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "LeadSense"
+    PROJECT_NAME: str = "Beakon"
     # The address of a real database carries its password; `repr=False` leaves it out of `repr` and `str` of the settings.
     DATABASE_URL: str = Field(
         default="sqlite+aiosqlite:///./leadsense.db",
@@ -174,7 +174,7 @@ class Settings(BaseSettings):
     SMTP_USE_TLS: bool = True
     SMTP_FROM_EMAIL: str = ""
     OUTREACH_FROM_EMAIL: str = ""
-    OUTREACH_FROM_NAME: str = "LeadSense"
+    OUTREACH_FROM_NAME: str = "Beakon"
     OUTREACH_REPLY_TO: str = ""
     OUTREACH_UNSUBSCRIBE_TEXT: str = ""
     OUTREACH_DAILY_CAP: int = Field(default=25, ge=1, le=500)
@@ -186,7 +186,7 @@ class Settings(BaseSettings):
     # Reoon (reoon.com) checks that the inbox itself exists before an email goes out. Empty: only the free checks.
     EMAIL_VERIFY_API_KEY: Annotated[SecretStr, AfterValidator(api_key("EMAIL_VERIFY_API_KEY")), BeforeValidator(hide_token)] = SecretStr("")
 
-    # The key Claude (Duet, claude.ai) sends to use LeadSense as a connector at /mcp. Empty: the connector is off.
+    # The key Claude (Duet, claude.ai) sends to use Beakon as a connector at /mcp. Empty: the connector is off.
     MCP_ACCESS_KEY: Annotated[SecretStr, AfterValidator(mcp_key), BeforeValidator(hide_token)] = SecretStr("")
 
     # SQLAlchemy's own error for an address it cannot read repeats the piece it stopped at, and with the `@host` left

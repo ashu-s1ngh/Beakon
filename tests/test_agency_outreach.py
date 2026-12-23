@@ -47,7 +47,7 @@ def test_team_outreach_queue_and_25_per_day_send_cap(client, session_factory, mo
         assert sent_resp.json()["provider"] == "manual"
     assert client.patch(f"/outreach/{outreach_ids[25]}", json={"status": "sent"}).status_code == 200
 
-    # The cap counts what LeadSense itself delivered today: 25 of those, and the next platform send is refused.
+    # The cap counts what Beakon itself delivered today: 25 of those, and the next platform send is refused.
     async def fill_cap():
         async with session_factory() as session:
             other = Lead(title="Other", url="https://example.com/cap-other", source="manual",

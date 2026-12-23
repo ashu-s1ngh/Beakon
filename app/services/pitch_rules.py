@@ -1,4 +1,4 @@
-"""What an outreach pitch may not say: where LeadSense found the lead.
+"""What an outreach pitch may not say: where Beakon found the lead.
 
 A pitch that opens with "saw your Launch HN post", "congrats on the $4M seed" or "noticed your trademark filing"
 reads as surveillance, and it tells the recipient how they were found. The pitch talks about their product and what
@@ -26,7 +26,7 @@ _SOURCE_TERMS = (
     r"trademark", r"uspto", r"\bfiling\b", r"\bfiled\b", r"\bsba\b", r"\bloan\b",
     r"\braised?\b", r"\braising\b", r"funding", r"funded", r"seed\s?round", r"pre-seed", r"series\s?[a-d]\b",
     r"investors?", r"\bvc\b", r"\bbatch\b",
-    r"scrap(?:e|ed|ing)", r"crawl(?:ed|ing)?", r"our\s?(?:tool|software|system|radar|bot)", r"leadsense",
+    r"scrap(?:e|ed|ing)", r"crawl(?:ed|ing)?", r"our\s?(?:tool|software|system|radar|bot)", r"leadsense", r"beakon",
     r"(?:we|i)\s?(?:audited|analy[sz]ed|researched)", r"your\s?(?:website|site)\s?(?:lacks|is missing|has no)",
 )
 SOURCE_TERM_RE = re.compile("|".join(f"(?:{t})" for t in _SOURCE_TERMS), re.IGNORECASE)

@@ -20,7 +20,7 @@ PUBLISHED_AT_MAX_AHEAD = timedelta(hours=1)
 
 REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
-# An address LeadSense will send to: a plain local part and a named domain with a letter TLD. Refused (found
+# An address Beakon will send to: a plain local part and a named domain with a letter TLD. Refused (found
 # 2026-12-21): quoted local parts ("x"@acme.io), IP literals (a@[127.0.0.1], a@1.2.3.4) and dotless domains (a@b,
 # x@localhost), which were saved or even sent. Real business addresses never need them.
 SENDABLE_EMAIL_RE = re.compile(
@@ -273,7 +273,7 @@ class LeadUpdate(BaseModel):
     @field_validator("contact_email", mode="before")
     @classmethod
     def email_is_sendable(cls, value: object) -> object:
-        """Blank keeps the old rules (it clears the email); anything else must be an address LeadSense can send to."""
+        """Blank keeps the old rules (it clears the email); anything else must be an address Beakon can send to."""
         if not isinstance(value, str) or not value.strip():
             return value
         if not is_sendable_email(value):
@@ -342,7 +342,7 @@ MessageBody = Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MUL
 
 
 class ManualOutreachCreate(BaseModel):
-    """Contact the user made outside LeadSense: their own inbox, a DM, a call. Logged, never sent."""
+    """Contact the user made outside Beakon: their own inbox, a DM, a call. Logged, never sent."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 

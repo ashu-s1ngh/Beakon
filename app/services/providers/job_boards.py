@@ -40,7 +40,7 @@ class JobBoardProvider:
 
         leads: list[LeadCreate] = []
         cutoff = datetime.now(timezone.utc) - timedelta(days=MAX_JOB_AGE_DAYS)
-        headers = {"Accept": "application/json", "User-Agent": "LeadSense"}
+        headers = {"Accept": "application/json", "User-Agent": "Beakon"}
         async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
             for board in boards[:10]:
                 if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", board):

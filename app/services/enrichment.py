@@ -618,7 +618,7 @@ async def research_lead_website(
         except Exception:
             pass
 
-    headers = {"User-Agent": "LeadSense/1.0", "Accept": "text/html,application/json,application/xhtml+xml"}
+    headers = {"User-Agent": "Beakon/1.0", "Accept": "text/html,application/json,application/xhtml+xml"}
     email_candidates: list[tuple[str, str]] = []
     discovered_socials: list[dict[str, str]] = []
     pages_checked: list[str] = []

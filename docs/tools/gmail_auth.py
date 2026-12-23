@@ -1,4 +1,4 @@
-"""Get a Gmail refresh token for LeadSense, once, on your own computer.
+"""Get a Gmail refresh token for Beakon, once, on your own computer.
 
     .venv\\Scripts\\python.exe docs\\tools\\gmail_auth.py
 
@@ -71,7 +71,7 @@ def _wait_for_code(expected_state: str) -> tuple[http.server.HTTPServer, dict]:
 
 
 def main() -> int:
-    print("LeadSense: Gmail sign-in (send-only)\n")
+    print("Beakon: Gmail sign-in (send-only)\n")
     client_id = input("OAuth client ID: ").strip()
     client_secret = getpass.getpass("OAuth client secret (hidden): ").strip()
     if not client_id or not client_secret:
@@ -111,7 +111,7 @@ def main() -> int:
         return 1
     token = data.get("refresh_token") if isinstance(data, dict) else None
     if not token:
-        print("Google gave no refresh token. Remove LeadSense's access at myaccount.google.com/permissions and retry.")
+        print("Google gave no refresh token. Remove Beakon's access at myaccount.google.com/permissions and retry.")
         return 1
     print("Done. Set these on the server (Render: your service, Environment), not in Git:\n")
     print(f"GMAIL_CLIENT_ID={client_id}")

@@ -41,7 +41,7 @@ def _clean_snippet(raw: str | None, limit: int = 700) -> str | None:
 def _hn_session():
     return public_session(
         timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
-        headers={"Accept": "application/json", "User-Agent": "LeadSense"},
+        headers={"Accept": "application/json", "User-Agent": "Beakon"},
     )
 
 

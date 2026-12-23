@@ -176,7 +176,7 @@ async def get_leads(
 @router.get("/usage")
 async def lead_usage(db: AsyncSession = Depends(get_db)):
     """Leads the scans found this month and last month, from the scan log: deleting or archiving a lead doesn't
-    lower it. There is no cap: LeadSense runs on your own server."""
+    lower it. There is no cap: Beakon runs on your own server."""
     now = datetime.now(timezone.utc)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     last_start = (month_start - timedelta(days=1)).replace(day=1)

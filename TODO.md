@@ -1,4 +1,4 @@
-# LeadSense — Master Execution TODO (Priority Ordered)
+# Beakon — Master Execution TODO (Priority Ordered)
 
 > **Instructions for AI Agents & Engineers (Read First):**
 > 1. **Execute strictly in priority order (`P0` → `P1` → `P2` → `P3` → `P4`).** Security is always top priority.
@@ -181,7 +181,7 @@
   3. Add offline CI workflow (`.github/workflows/test.yml`, `S29`) running `pytest -X dev -W error`.
 
 ### [~] `P4.2` Multi-Tenant Workspace Isolation (`workspace_id` + Postgres/Supabase RLS)
-- **Status:** Deferred on purpose (2026-12-21). It only makes sense with sign-in and more than one customer, and touches every query. Decide when LeadSense is sold to other agencies.
+- **Status:** Deferred on purpose (2026-12-21). It only makes sense with sign-in and more than one customer, and touches every query. Decide when Beakon is sold to other agencies.
 - **Files:** `app/db/models.py`, `app/core/auth.py`, `alembic/versions/`
 - **Steps:**
   1. Add `workspace_id` foreign key to `Lead`, `RadarConfig`, `TeamMember`, `OutreachLog`, `ScanRun`.

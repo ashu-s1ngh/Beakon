@@ -80,11 +80,11 @@ class Lead(Base):
     triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     triaged_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # When the signal itself was posted, as its source states it; None when the source does not say.
-    # `created_at` is when LeadSense stored it, which says nothing about how fresh the signal is.
+    # `created_at` is when Beakon stored it, which says nothing about how fresh the signal is.
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # The full 0-100 score; `comfort_score` (1-5) and `confidence_tier` are derived from it.
     radar_score: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
-    # When to reach out again. Set when a message goes out (by LeadSense or logged by hand), cleared by a reply.
+    # When to reach out again. Set when a message goes out (by Beakon or logged by hand), cleared by a reply.
     next_follow_up_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime | None] = mapped_column(
@@ -120,7 +120,7 @@ class OutreachLog(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     replied_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
-    # For contact made outside LeadSense (provider "manual"): where it went (an address, a profile, a number)
+    # For contact made outside Beakon (provider "manual"): where it went (an address, a profile, a number)
     # and what the user wants to remember about it.
     contact_detail: Mapped[str | None] = mapped_column(String(255), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

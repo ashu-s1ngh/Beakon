@@ -1,7 +1,7 @@
 """Tracking outreach the user does by hand, replies, follow-up reminders, and the sender's portfolio profile.
 
-The owner reaches many leads outside LeadSense (their own Gmail, LinkedIn, X, a call) after finding the contact
-themselves. Those must be recordable, never capped as if LeadSense sent them, and must not block a later email.
+The owner reaches many leads outside Beakon (their own Gmail, LinkedIn, X, a call) after finding the contact
+themselves. Those must be recordable, never capped as if Beakon sent them, and must not block a later email.
 """
 
 import asyncio

@@ -1,4 +1,4 @@
-"""LeadSense as a Claude connector (app/api/mcp.py): off without a key, its own key, and every tool going through
+"""Beakon as a Claude connector (app/api/mcp.py): off without a key, its own key, and every tool going through
 the app's own routes and their rules."""
 
 import pytest

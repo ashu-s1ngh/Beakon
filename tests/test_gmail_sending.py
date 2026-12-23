@@ -61,7 +61,7 @@ def gmail_env(monkeypatch):
     monkeypatch.setattr(s, "GMAIL_REFRESH_TOKEN", SecretStr("1//0refresh-token"))
     monkeypatch.setattr(s, "GMAIL_SENDER", "ashu@gmail.com")
     monkeypatch.setattr(s, "OUTREACH_PROVIDER", "auto")
-    monkeypatch.setattr(s, "OUTREACH_FROM_NAME", "LeadSense")
+    monkeypatch.setattr(s, "OUTREACH_FROM_NAME", "Beakon")
     monkeypatch.setattr(s, "OUTREACH_REPLY_TO", "")
     monkeypatch.setattr(s, "OUTREACH_UNSUBSCRIBE_TEXT", "")
     monkeypatch.setattr(s, "RESEND_API_KEY", SecretStr("re_key"))
@@ -141,7 +141,7 @@ def test_without_a_profile_name_the_configured_name_is_used(gmail_env):
     fake = gmail_env()
     send()
     msg, _ = sent_message(fake)
-    assert msg["From"] == "LeadSense <ashu@gmail.com>"
+    assert msg["From"] == "Beakon <ashu@gmail.com>"
 
 
 def test_asking_for_gmail_without_its_settings_is_a_config_error(gmail_env, monkeypatch):

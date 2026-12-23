@@ -17,6 +17,7 @@
     const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 
     // ---------- API key (kept in this browser only) ----------
+    // The 'leadsense_' storage names stay from before the rename to Beakon, so nobody is signed out by it.
     const API_KEY_STORAGE = 'leadsense_api_key';
 
     function getApiKey() {
@@ -303,7 +304,7 @@
         'trademark', 'uspto', '\\bfiling\\b', '\\bfiled\\b', '\\bsba\\b', '\\bloan\\b',
         '\\braised?\\b', '\\braising\\b', 'funding', 'funded', 'seed\\s?round', 'pre-seed', 'series\\s?[a-d]\\b',
         'investors?', '\\bvc\\b', '\\bbatch\\b',
-        'scrap(?:e|ed|ing)', 'crawl(?:ed|ing)?', 'our\\s?(?:tool|software|system|radar|bot)', 'leadsense',
+        'scrap(?:e|ed|ing)', 'crawl(?:ed|ing)?', 'our\\s?(?:tool|software|system|radar|bot)', 'leadsense', 'beakon',
         '(?:we|i)\\s?(?:audited|analy[sz]ed|researched)', 'your\\s?(?:website|site)\\s?(?:lacks|is missing|has no)',
     ];
     const SOURCE_TERM_RE = new RegExp(SOURCE_TERMS.map((t) => `(?:${t})`).join('|'), 'i');
@@ -408,7 +409,7 @@
             mxVerified: Boolean(row.mx_verified),
             emailStatus: typeof row.email_status === 'string' ? row.email_status : null,
             emailCheckedFor: typeof row.email_checked_for === 'string' ? row.email_checked_for : null,
-            techStack: stack,
+            techStack: stack.map((t) => t.replace(/_/g, ' ')),
             reasons: rationale.filter((r) => r !== radarEntry && !isCaution(r)),
             cautions: rationale.filter((r) => isCaution(r)),
             createdAt: row.created_at || null,
@@ -518,8 +519,8 @@
         renderRoute();
         requestAnimationFrame(() => qsa('.seg', screen).forEach(placeInd));
         document.title = route === 'dossier' && leadById(state.currentLeadId)
-            ? `${leadById(state.currentLeadId).company} · LeadSense`
-            : `${TITLES[route]} · LeadSense`;
+            ? `${leadById(state.currentLeadId).company} · Beakon`
+            : `${TITLES[route]} · Beakon`;
     }
 
     function renderRoute() {
@@ -540,7 +541,7 @@
         const scrolled = screen && screen.scrollTop > 48;
         qs('.phone-top').classList.toggle('scrolled', Boolean(scrolled));
         const h = screen ? qs('h1', screen) : null;
-        $('phone-title').textContent = scrolled && h ? h.textContent : 'LeadSense';
+        $('phone-title').textContent = scrolled && h ? h.textContent : 'Beakon';
     }
     qsa('.screen').forEach((s) => s.addEventListener('scroll', () => requestAnimationFrame(updatePhoneTitle), { passive: true }));
 
@@ -816,7 +817,7 @@
             : (l.contactSocialUrl && l.contactSocialUrl !== '#' ? [{ platform: hostLabel(l.contactSocialUrl), url: l.contactSocialUrl }] : []);
         const isEmail = state.pitchMode === 'email';
         const booked = l.statusKey === 'booked';
-        document.title = `${l.company} · LeadSense`;
+        document.title = `${l.company} · Beakon`;
 
         el.innerHTML = `${back}
             <div class="d-head"><span class="tile ${tileClass(l.company)}" aria-hidden="true">${escapeHtml(initials(l.company))}</span>
@@ -916,7 +917,7 @@
             else if (o.status === 'sending') what = 'Email sending';
             else if (manual) what = `${channel}, logged by you`;
             else if (o.status === 'bounced') what = 'Email bounced';
-            else what = 'Email sent from LeadSense';
+            else what = 'Email sent from Beakon';
             const replied = o.status === 'positive_reply' ? '<span class="pill ok">Interested</span>' : o.status === 'replied' ? '<span class="pill">Replied</span>' : '';
             const to = o.contact_detail || o.recipient_email || '';
             const when = shortDate(o.sent_at || o.created_at);
@@ -948,7 +949,7 @@
         renderRoute();
     }
 
-    // Record contact made outside LeadSense. Nothing is sent from here.
+    // Record contact made outside Beakon. Nothing is sent from here.
     function openLogDialog(l, preset = {}) {
         const dialog = $('log-dialog');
         const channel = preset.channel || (l.contactEmail ? 'email' : guessChannel(l));
@@ -1752,7 +1753,7 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'leadsense-leads.csv';
+            a.download = 'beakon-leads.csv';
             document.body.appendChild(a);
             a.click();
             a.remove();
@@ -1980,7 +1981,7 @@
         const delLog = t.closest('[data-del-log]');
         if (delLog) {
             const l = leadById(state.currentLeadId);
-            const ok = await confirmAction({ title: 'Remove this entry?', body: 'For a mistake or a duplicate. Emails LeadSense sent stay in the history.', ok: 'Remove' });
+            const ok = await confirmAction({ title: 'Remove this entry?', body: 'For a mistake or a duplicate. Emails Beakon sent stay in the history.', ok: 'Remove' });
             if (!ok || !l) return;
             try {
                 const resp = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(delLog.dataset.delLog)}`, { method: 'DELETE', signal: AbortSignal.timeout(6000) });

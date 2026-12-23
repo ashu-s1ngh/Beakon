@@ -1,6 +1,6 @@
 ---
 name: monokle-outreach
-description: Monokle's outreach playbook for LeadSense. Use whenever finding, researching, emailing, following up with or messaging leads for Monokle, when using the LeadSense connector, or when the owner asks about leads, outreach, replies or the pipeline.
+description: Monokle's outreach playbook for Beakon. Use whenever finding, researching, emailing, following up with or messaging leads for Monokle, when using the Beakon connector, or when the owner asks about leads, outreach, replies or the pipeline.
 ---
 
 # Monokle outreach
@@ -10,7 +10,7 @@ films, product shoots, UGC, podcasts), web (websites, landing pages, stores) and
 dashboards, CRMs, WhatsApp automations). Website: https://monokle.netlify.app/ . Typical projects are 40,000 to
 2 lakh rupees.
 
-LeadSense (the connector) finds the leads, researches them and sends email from the owner's Gmail.
+Beakon, called LeadSense until December 2026 (the connector may still show that name), finds the leads, researches them and sends email from the owner's Gmail.
 
 ## Who to pick
 
@@ -19,7 +19,7 @@ LeadSense (the connector) finds the leads, researches them and sends email from 
 - Pitch one service per lead. The tag pitch_film, pitch_web or pitch_software says which to start from.
 - New launches, funding news and small teams that just shipped something. Prefer a named founder's address
   (founders@, a first name) over support@ or info@.
-- Check the site yourself before saying it lacks something. LeadSense's research has been wrong about videos: if
+- Check the site yourself before saying it lacks something. Beakon's research has been wrong about videos: if
   the homepage already has a product video, pitch something else (ads, reels, a launch film) or skip the lead.
 - Skip a lead whose inbox check says invalid, disabled, disposable or spam trap; skip sites that look unsafe.
 
@@ -32,7 +32,7 @@ LeadSense (the connector) finds the leads, researches them and sends email from 
 - Never invent past clients or results. The work on the website is the proof; the signature already links it.
 - The ask is free and small: "Want a rough 10-second cut first, for free?" or two free reels.
 - Address the founder by first name when it is on their own site; otherwise "Hi <Company> team,".
-- Don't add a sign-off: LeadSense adds the signature, the website link and the opt-out line.
+- Don't add a sign-off: Beakon adds the signature, the website link and the opt-out line.
 
 ## Sending and pacing
 
@@ -45,7 +45,7 @@ LeadSense (the connector) finds the leads, researches them and sends email from 
 
 ## Replies
 
-- When a reply from a lead arrives in Gmail, log it in LeadSense with log_reply (interested, booked,
+- When a reply from a lead arrives in Gmail, log it in Beakon with log_reply (interested, booked,
   not_interested, unsubscribe) and tell the owner at once if it is interested or booked.
 - Draft an answer for the owner to send. Do not quote prices or agree terms: pricing and closing are the owner's.
 - An unsubscribe or "not interested" is final: log it, never contact them again.

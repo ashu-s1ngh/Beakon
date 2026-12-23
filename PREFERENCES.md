@@ -1,4 +1,4 @@
-# LeadSense: the owner's rules and preferences
+# Beakon: the owner's rules and preferences
 
 Every rule and preference the owner has given for this project, in one place. They hold for every session, every checkout and every agent. Where a rule had to be interpreted, the reading is written next to it. Dated history is in `PROJECT_JOURNAL.md`; open work is in `TODO_CHECKLIST.md`.
 

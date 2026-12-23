@@ -1,4 +1,4 @@
-# LeadSense — Product & Engineering Requirements Document (PRD)
+# Beakon — Product & Engineering Requirements Document (PRD)
 
 **Status:** Active Blueprint (v3)  
 **Target Team:** 3-Person Creative & AI Dev Agency (Client Zero) → External B2B SaaS  
@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-LeadSense is a signal-based B2B lead generation, scoring, contact research, and outreach engine. It discovers buying-intent signals from public sources (GitHub Issues, Show HN, Product Hunt, VC Funding RSS, Reddit, YouTube upload-gap RSS, Greenhouse job boards, and custom RSS feeds), scores them against an agency's Ideal Customer Profile (ICP), performs on-demand SSRF-safe website research and email/MX verification, and tracks outreach sequences and conversions across a 3-person agency team.
+Beakon is a signal-based B2B lead generation, scoring, contact research, and outreach engine. It discovers buying-intent signals from public sources (GitHub Issues, Show HN, Product Hunt, VC Funding RSS, Reddit, YouTube upload-gap RSS, Greenhouse job boards, and custom RSS feeds), scores them against an agency's Ideal Customer Profile (ICP), performs on-demand SSRF-safe website research and email/MX verification, and tracks outreach sequences and conversions across a 3-person agency team.
 
 ---
 

@@ -79,7 +79,7 @@ class CreativeJobsProvider:
     source_name = "creative_jobs"
 
     async def fetch_leads(self, keyword: str = "all") -> list[LeadCreate]:
-        headers = {"Accept": "application/json, application/rss+xml, text/xml", "User-Agent": "LeadSense/1.0"}
+        headers = {"Accept": "application/json, application/rss+xml, text/xml", "User-Agent": "Beakon/1.0"}
         async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS * 2), headers=headers) as session:
             boards = [self._remotive(session), self._remoteok(session), *(self._wwr(session, f) for f in WWR_FEEDS)]
             answers = await asyncio.gather(*boards, return_exceptions=True)

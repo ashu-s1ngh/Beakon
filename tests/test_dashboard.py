@@ -39,7 +39,7 @@ def extract(name: str) -> str:
 # ---------- nothing from elsewhere, nothing inline ----------
 
 def test_page_loads_only_its_own_files():
-    assert re.findall(r'<link[^>]+href="([^"]+)"', HTML) == ["./styles.css"]
+    assert re.findall(r'<link[^>]+href="([^"]+)"', HTML) == ["./styles.css", "./beakon.svg"]
     assert re.findall(r'<script[^>]*src="([^"]+)"', HTML) == ["./theme.js", "./app.js"]
     for text in (HTML, CSS):
         assert not re.search(r"(?:src|href)=\"(?:https?:)?//", text)

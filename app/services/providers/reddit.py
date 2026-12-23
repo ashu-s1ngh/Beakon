@@ -105,7 +105,7 @@ class RedditProvider:
             timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
             headers={
                 "Accept": "application/atom+xml, application/rss+xml, text/xml",
-                "User-Agent": "web:leadsense:3.1 (feed reader)",
+                "User-Agent": "web:beakon:3.1 (feed reader)",
             },
         ) as session:
             for number, (url, params, hiring) in enumerate(requests):

@@ -39,7 +39,7 @@ class GitHubLaunchesProvider:
     async def fetch_leads(self, keyword: str = "all") -> list[LeadCreate]:
         since = (datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS)).date().isoformat()
         token = settings.GITHUB_TOKEN.get_secret_value()
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "LeadSense"}
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "Beakon"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         leads: list[LeadCreate] = []

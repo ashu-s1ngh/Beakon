@@ -1,7 +1,7 @@
-"""LeadSense as a connector for Claude (Claude Duet, claude.ai, Claude Code): a remote MCP server at /mcp.
+"""Beakon as a connector for Claude (Claude Duet, claude.ai, Claude Code): a remote MCP server at /mcp.
 
 Off unless MCP_ACCESS_KEY is set. A caller sends that key as "Authorization: Bearer <key>"; it is a key of its own,
-so Claude can be cut off without changing the dashboard's. Each tool is one call to LeadSense's own routes, made
+so Claude can be cut off without changing the dashboard's. Each tool is one call to Beakon's own routes, made
 inside the app with the dashboard's rights, so every rule those routes keep (validation, the daily send cap, the
 opt-out list, the mailbox check, the repeat-send guards) holds for Claude too. Sending is marked destructive, so
 Claude asks the owner before each send.
@@ -37,7 +37,7 @@ SOURCES = [
 ]
 
 INSTRUCTIONS = (
-    "LeadSense finds startups that just launched, raised or are hiring, researches them, and sends outreach for "
+    "Beakon finds startups that just launched, raised or are hiring, researches them, and sends outreach for "
     "the owner's agency. Typical loop: find_leads or scan_for_leads, research_lead, write a short email with "
     "draft_email, check_inbox, then send_email once the owner approves. Log replies you see in the owner's mail with "
     "log_reply, and contact made elsewhere (LinkedIn, X) with log_contact. Never say in a message where a lead was "
@@ -144,7 +144,7 @@ TOOLS: list[dict] = [
     },
     {
         "name": "log_contact",
-        "description": "Record contact the owner made outside LeadSense (a LinkedIn or X message, a call, an email from their own inbox). Nothing is sent.",
+        "description": "Record contact the owner made outside Beakon (a LinkedIn or X message, a call, an email from their own inbox). Nothing is sent.",
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["lead_id", "channel"], "properties": {
             "lead_id": _int(),
             "channel": {"type": "string", "enum": CHANNELS},
@@ -226,7 +226,7 @@ def _check_args(name: str, args: dict) -> dict:
 
 
 async def _call_app(request: Request, method: str, path: str, query: dict | None = None, body: dict | None = None) -> tuple[int, object]:
-    """One request to LeadSense's own routes, inside this process, with the dashboard's key."""
+    """One request to Beakon's own routes, inside this process, with the dashboard's key."""
     from app.main import app  # the app object exists only once main has imported this module
 
     raw = json.dumps(body).encode("utf-8") if body is not None else b""
@@ -408,7 +408,8 @@ async def mcp_post(request: Request):
         return _result(id_, {
             "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "leadsense", "title": "LeadSense", "version": "1.0"},
+            # `name` stays from before the rename to Beakon: connected clients know the server by it.
+            "serverInfo": {"name": "leadsense", "title": "Beakon", "version": "1.0"},
             "instructions": INSTRUCTIONS,
         })
     if method == "ping":
@@ -425,7 +426,7 @@ async def mcp_post(request: Request):
             ok, data = False, str(err)
         except Exception as exc:
             logger.warning("MCP tool %s failed: %s", name, type(exc).__name__)
-            ok, data = False, f"LeadSense hit an error ({type(exc).__name__})."
+            ok, data = False, f"Beakon hit an error ({type(exc).__name__})."
         text = data if isinstance(data, str) else json.dumps(data, default=str, ensure_ascii=False)
         if len(text) > MAX_TOOL_TEXT:
             text = text[:MAX_TOOL_TEXT] + " ...(cut)"

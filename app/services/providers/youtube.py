@@ -60,7 +60,7 @@ class YouTubeProvider:
             return []
 
         leads: list[LeadCreate] = []
-        headers = {"Accept": "application/atom+xml, application/xml, text/xml", "User-Agent": "LeadSense"}
+        headers = {"Accept": "application/atom+xml, application/xml, text/xml", "User-Agent": "Beakon"}
         async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=headers) as session:
             for channel_id in channel_ids[:10]:
                 try:

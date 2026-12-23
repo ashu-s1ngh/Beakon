@@ -24,7 +24,7 @@ PER_PAGE = 10
 # GitHub's currently supported API version; requests using it stay stable until GitHub retires it.
 HEADERS = {
     "Accept": "application/vnd.github+json",
-    "User-Agent": "LeadSense",
+    "User-Agent": "Beakon",
     "X-GitHub-Api-Version": "2026-03-10",
 }
 

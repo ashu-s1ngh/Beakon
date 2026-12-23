@@ -43,9 +43,9 @@ FOLLOWUP_MIN_WAIT_DAYS = 3
 DOMAIN_DEDUPE_DAYS = 30
 # The reminder set when a message goes out, unless the user picks another.
 DEFAULT_FOLLOW_UP_DAYS = 4
-# Providers that mean LeadSense itself delivered the email. Only these count against the daily cap, which protects
+# Providers that mean Beakon itself delivered the email. Only these count against the daily cap, which protects
 # the sending inbox; contact the user made elsewhere (logged by hand, provider "manual") is never capped.
-PLATFORM_PROVIDERS = ("smtp", "resend", "gmail")  # every provider LeadSense itself sends through counts toward the daily cap
+PLATFORM_PROVIDERS = ("smtp", "resend", "gmail")  # every provider Beakon itself sends through counts toward the daily cap
 MANUAL_PROVIDER = "manual"
 PROGRESSED_STATUSES = frozenset({"replied", "booked", "proposal", "won"})
 CHANNEL_SUBJECTS = {
@@ -490,7 +490,7 @@ async def send_outreach_entry(
     if not lead.contact_email:
         raise HTTPException(status_code=400, detail="Lead has no contact email. Run Research or add an email first.")
     if not is_sendable_email(lead.contact_email):
-        raise HTTPException(status_code=400, detail=f"{lead.contact_email} isn't an address LeadSense can send to. Fix it on the lead first.")
+        raise HTTPException(status_code=400, detail=f"{lead.contact_email} isn't an address Beakon can send to. Fix it on the lead first.")
     # The domain's MX is checked live below for every send, so an address the user added by hand can be sent to
     # without running research again; one that fails the check is refused there.
 
@@ -661,9 +661,9 @@ async def log_manual_outreach(
     db: AsyncSession = Depends(get_db),
     actor: Actor = Depends(require_write_access),
 ):
-    """Record contact made outside LeadSense: an email from the user's own inbox, a DM, a call. Nothing is sent.
+    """Record contact made outside Beakon: an email from the user's own inbox, a DM, a call. Nothing is sent.
 
-    Not capped and not blocked by the repeat-send guards: those protect what LeadSense sends, and this is a record
+    Not capped and not blocked by the repeat-send guards: those protect what Beakon sends, and this is a record
     of what the user already did. Suppression still applies to email, so a blocked address isn't logged as reached."""
     lead = await _get_lead(db, lead_id)
     now = datetime.now(timezone.utc)
@@ -763,13 +763,13 @@ async def delete_outreach_entry(
     db: AsyncSession = Depends(get_db),
     actor: Actor = Depends(require_write_access),
 ):
-    """Remove a draft or a contact logged by hand (a mistake, a duplicate). What LeadSense delivered stays: it is
+    """Remove a draft or a contact logged by hand (a mistake, a duplicate). What Beakon delivered stays: it is
     the record the send guards and the daily cap rely on."""
     log = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id))).scalar_one_or_none()
     if log is None:
         raise HTTPException(status_code=404, detail="Outreach entry not found")
     if log.status != "draft" and log.provider != MANUAL_PROVIDER:
-        raise HTTPException(status_code=409, detail="Emails LeadSense sent can't be deleted from the history.")
+        raise HTTPException(status_code=409, detail="Emails Beakon sent can't be deleted from the history.")
     lead_id = log.lead_id
     await db.delete(log)
     await db.flush()
