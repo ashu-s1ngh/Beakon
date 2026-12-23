@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     # Echo prints every SQL statement with its values, and only then do database errors show them too; keep it off.
     DB_ECHO: bool = False
     SCHEDULER_ENABLED: bool = True
+    # The app's own public address. Render sets it by itself. When it is there, the app asks it for /health every ten
+    # minutes, so a free instance doesn't fall asleep: asleep, it runs no scans and Claude's first call times out.
+    RENDER_EXTERNAL_URL: str = ""
+    KEEP_AWAKE: bool = True
     # The floor protects the GitHub search quota; the ceiling keeps scheduler date arithmetic in range.
     SYNC_INTERVAL_MINUTES: int = Field(default=60, ge=5, le=10_080)
     # Optional, empty means none: with one, GitHub's search allows 30 requests a minute and not 10.

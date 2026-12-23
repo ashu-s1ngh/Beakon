@@ -189,7 +189,7 @@ class OutreachProfile(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     sender_name: Mapped[str] = mapped_column(String(80), default="", server_default="")
-    # The name in the From line ("Ashu from Kora Studios"); empty falls back to OUTREACH_FROM_NAME.
+    # The name in the From line ("Ashu from Monokle"); empty falls back to OUTREACH_FROM_NAME.
     from_name: Mapped[str] = mapped_column(String(80), default="", server_default="")
     sender_title: Mapped[str] = mapped_column(String(120), default="", server_default="")
     portfolio_url: Mapped[str] = mapped_column(String(512), default="", server_default="")

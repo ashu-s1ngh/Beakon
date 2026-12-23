@@ -1,12 +1,14 @@
 # LeadSense
 
-LeadSense is a local FastAPI application for finding GitHub issues that may fit a developer's skills. It fetches issue data through GitHub's search API, scores leads with a fixed technology-skill map, stores them in SQLite, and presents the results in a browser dashboard. GitHub is the only supported source today.
+LeadSense is a FastAPI application that finds companies likely to pay a small studio for film, web or software work. It reads public launch, funding, job and community feeds, scores each lead against a saved ideal customer, researches the company, drafts outreach, and shows the pipeline in a browser dashboard and to Claude over MCP.
 
 ## 🚀 Features
 
-- **Scheduled GitHub sync:** APScheduler checks for open GitHub issues on a configurable interval. It is enabled by default and can be disabled with `SCHEDULER_ENABLED`.
+- **Lead sources:** paid projects on remote job boards, freelance requests on Hacker News and Reddit, the YC directory, Launch HN, funding news, Show HN, Product Hunt, new GitHub products with a website, HN hiring posts, YouTube, RSS, Greenhouse and GitHub issues. Each is switched on or off in the Sources tab.
+- **Scheduled scans:** APScheduler reads the enabled sources every `SYNC_INTERVAL_MINUTES`; slow-moving ones less often. `SCHEDULER_ENABLED` turns it off.
+- **Staying awake on Render:** a free instance sleeps after about 15 idle minutes, and then no scan runs. The app asks its own `/health` every 10 minutes and scans two minutes after a start if none ran lately. One always-on service uses about 744 of the 750 free hours a month, so set `KEEP_AWAKE=false` if the account runs another free service.
 - **Lead scoring:** Each lead receives an integer score from 0 to 5 using the fixed technology-skill map in `app/services/scorer.py`; unknown technologies score zero.
-- **Duplicate handling:** Sync skips URLs already stored and removes repeated URLs from a fetched batch. The database enforces URL uniqueness, and a duplicate manual creation returns HTTP 409.
+- **Duplicate handling:** One company (by website) is stored once, unless it posts a paid request. Sync skips URLs already stored and removes repeated URLs from a fetched batch. The database enforces URL uniqueness, and a duplicate manual creation returns HTTP 409.
 - **Browser dashboard:** The responsive Tailwind CSS interface uses checked-in local assets and system fonts, loads leads through the API, and provides search, score filtering, sorting, client-side pagination, and summary cards. It does not connect directly to SQLite or update in real time.
 - **Database health and migrations:** `/health` checks the database, and Alembic manages schema migrations.
 
@@ -170,6 +172,6 @@ The proposed hosted, multi-tenant Signal Portal is **not implemented in the curr
 ## 🗺️ Roadmap
 
 - [x] Wire the "Force Sync Now" UI button to trigger immediate backend fetches.
-- [ ] Add opportunity sources beyond GitHub, such as Upwork and Reddit.
+- [x] Add opportunity sources beyond GitHub.
 - [ ] Implement Discord webhooks for instant notifications on leads scoring 4 or higher.
 - [ ] Transition from local web view to a native desktop application wrapper (Tauri/Electron).

@@ -1,19 +1,22 @@
 ---
-name: kora-outreach
-description: Kora Studios' outreach playbook for LeadSense. Use whenever finding, researching, emailing, following up with or messaging leads for Kora Studios, when using the LeadSense connector, or when the owner asks about leads, outreach, replies or the pipeline.
+name: monokle-outreach
+description: Monokle's outreach playbook for LeadSense. Use whenever finding, researching, emailing, following up with or messaging leads for Monokle, when using the LeadSense connector, or when the owner asks about leads, outreach, replies or the pipeline.
 ---
 
-# Kora Studios outreach
+# Monokle outreach
 
-Kora Studios is a two-person studio run by Ashu Singh (Co-founder). It makes launch films, ad films, product
-shoots, UGC and podcasts, and builds websites, micro-SaaS apps and automations: "film, web and software under one
-roof". Website: https://kora-studios.netlify.app/ . Instagram @xinomatix_ is behind-the-scenes. The goal is
-high-ticket clients: funded or newly launched startups, especially YC companies and technical products.
+Monokle is a two-person studio (it was Kora Studios until December 2026). It sells three things: film (ad films, launch
+films, product shoots, UGC, podcasts), web (websites, landing pages, stores) and software (internal tools,
+dashboards, CRMs, WhatsApp automations). Website: https://monokle.netlify.app/ . Typical projects are 40,000 to
+2 lakh rupees.
 
 LeadSense (the connector) finds the leads, researches them and sends email from the owner's Gmail.
 
 ## Who to pick
 
+- First, leads tagged paid_request: someone asking to pay for this work now. Answer them the same day, and answer
+  exactly what they asked for. Sources: creative_jobs, hn_freelance, reddit.
+- Pitch one service per lead. The tag pitch_film, pitch_web or pitch_software says which to start from.
 - New launches, funding news and small teams that just shipped something. Prefer a named founder's address
   (founders@, a first name) over support@ or info@.
 - Check the site yourself before saying it lacks something. LeadSense's research has been wrong about videos: if
@@ -34,7 +37,7 @@ LeadSense (the connector) finds the leads, researches them and sends email from 
 ## Sending and pacing
 
 - Always show the owner the drafts (recipient, subject, first line) and send only after they approve.
-- Send from kora.studios.contact@gmail.com (from_email). It is a new address: about 5 first emails a day in the
+- Send from hellomonokle@gmail.com (from_email). It is a new address: about 5 first emails a day in the
   week of 22 December 2026, then up to 15 a day. Never more than 20 sends a day in total.
 - Space sends a few minutes apart.
 - Follow-ups: step 2 three to four days after the first email, then step 3 a week later, then stop. Each is two

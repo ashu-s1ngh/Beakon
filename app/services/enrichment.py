@@ -17,7 +17,10 @@ from app.core.filters import (
     LEADERSHIP_EMAIL_PREFIXES as LEADERSHIP_PREFIXES,
     LOW_PRIORITY_EMAIL_PREFIXES,
     build_excluded_domains,
+    host_matches_company,
+    is_excluded_host,
     is_placeholder_email,
+    main_host,
 )
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, OutreachProfile, RadarConfig
@@ -47,7 +50,7 @@ logger = logging.getLogger(__name__)
 _last_web_search_at: float = 0.0
 # Pages read after the homepage: discovered team/about/contact/legal pages first, then the usual paths.
 MAX_EXTRA_PAGES = 5
-HN_SOURCES = frozenset({"show hn", "launch hn", "hn hiring"})
+HN_SOURCES = frozenset({"show hn", "launch hn", "hn hiring", "hn freelance"})
 WEB_SEARCH_COOLDOWN_SECONDS = 8.0
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -89,7 +92,7 @@ SOCIAL_RE = re.compile(
 )
 SOCIAL_SKIP_PATHS = frozenset({
     "share", "intent", "sharer", "sharer.php", "login", "signup", "home", "explore", "watch", "embed", "i",
-    "search", "hashtag", "tr", "plugins", "dialog", "privacy", "policies", "legal", "about", "settings",
+    "search", "hashtag", "tr", "plugins", "dialog", "privacy", "policies", "legal", "about", "settings", "githubstatus",
 })
 
 EXCLUDED_DOMAINS = DEFAULT_EXCLUDED_DOMAINS
@@ -129,15 +132,18 @@ def _is_candidate_company_url(
     if not url or not is_public_https_url(url):
         return False
     host = (urlparse(url).hostname or "").lower()
-    if not host or host in excluded_domains:
+    if not host or is_excluded_host(host, excluded_domains):
         return False
     path = (urlparse(url).path or "").lower()
     return not any(path.endswith(ext) for ext in ASSET_EXTENSIONS)
 
 
 def _normalize_root(url: str) -> str:
+    """The site's front page. A docs, blog or careers address leads to the company's main site; "www." is kept."""
     parsed = urlsplit(url)
-    return f"https://{parsed.netloc}"
+    host = (parsed.hostname or "").lower()
+    main = main_host(host)
+    return f"https://{parsed.netloc}" if main == host.removeprefix("www.") else f"https://{main}"
 
 
 def _rank_emails(
@@ -435,26 +441,92 @@ async def _step_b_resolve_from_author(
     return website, email, social
 
 
-def _extract_first_search_candidate(text: str) -> str | None:
+TITLE_LABEL_RE = re.compile(r"^\s*(?:(?:show|launch|ask|tell)\s+hn)\s*:\s*", re.IGNORECASE)
+TITLE_NAME_END_RE = re.compile(r"\s+[-|\u2013\u2014]\s+|\s*[:,(\u2013\u2014]|\.\s")
+
+
+def _company_names(lead: Lead) -> list[str]:
+    """What the company may be called: its stored name, else the name a launch title opens with, else the author's."""
+    if lead.company_name:
+        return [lead.company_name]
+    opening = TITLE_NAME_END_RE.split(TITLE_LABEL_RE.sub("", lead.title or ""), maxsplit=1)[0].strip()
+    names = [opening] if 1 <= len(opening.split()) <= 3 else []
+    if len(lead.author or "") >= 6:
+        names.append(lead.author)
+    return names
+
+
+def _extract_first_search_candidate(text: str, names: list[str]) -> str | None:
+    """The first result whose domain spells the company's name. A result that doesn't is some other company's site."""
     for encoded in re.findall(r"uddg=([^&\"']+)", text):
         candidate = unquote(encoded).rstrip(".,;)")
-        if _is_candidate_company_url(candidate):
+        if _is_candidate_company_url(candidate) and _names_match(candidate, names):
             return _normalize_root(candidate)
     for match in URL_RE.findall(text):
         candidate = match.rstrip(".,;)")
-        if _is_candidate_company_url(candidate):
+        if _is_candidate_company_url(candidate) and _names_match(candidate, names):
             return _normalize_root(candidate)
     return None
 
 
+def _names_match(url: str, names: list[str]) -> bool:
+    host = urlparse(url).hostname
+    return any(host_matches_company(host, name) for name in names)
+
+
+GUESS_ENDINGS = (".com", ".ai", ".io", ".app", ".in", ".co", ".dev")
+GUESS_COMMON_WORDS = frozenset(
+    "about after agent agents already based better brand build building business companies company crore easily every "
+    "exclusive faster first founded from funding getting growth help helps india into launch launches make million more most "
+    "online over platform product products raised raises round seed series simple smart software startup startups team teams "
+    "that their this through today tool tools using valuation venture ventures website what when where which with work without "
+    "world your".split()
+)
+
+
+async def _guess_site(session: aiohttp.ClientSession, lead: Lead) -> str | None:
+    """The company's site at the obvious address, taken only when the page there says what the lead says: its name and
+    at least two telling words of its tagline. A parked page, or another company with that name, says neither."""
+    name = (lead.company_name or "").strip()
+    label = re.sub(r"[^a-z0-9]", "", name.lower())
+    words = {w for w in re.findall(r"[a-z]{4,}", f"{lead.title or ''} {(lead.raw_context or '')[:400]}".lower())}
+    words -= GUESS_COMMON_WORDS | set(re.findall(r"[a-z]+", name.lower())) | {label}
+    if not 3 <= len(label) <= 24 or len(name.split()) > 3 or len(words) < 2 or not name.isascii():
+        return None
+    # "Plutas.ai" is its own address.
+    own = name.lower() if re.fullmatch(r"[a-z0-9-]+\.[a-z]{2,6}", name.lower()) else None
+    hosts = ([own] if own else []) + [label + end for end in GUESS_ENDINGS] + [f"get{label}.com"]
+
+    async def score(host: str) -> int:
+        try:
+            raw = await fetch_with_safe_redirects(session, f"https://{host}")
+        except Exception:
+            return 0
+        if not raw:
+            return 0
+        page = SCRIPT_STYLE_RE.sub(" ", raw.decode("utf-8", errors="ignore")[:400_000])
+        metas = " ".join(re.findall(r'<meta[^>]+content=["\']([^"\']+)', page, re.IGNORECASE))
+        text = f"{strip_html(page)} {metas}".lower()
+        if name.lower() not in text:
+            return 0
+        return sum(1 for word in words if re.search(rf"\b{word}\b", text))
+
+    scores = await asyncio.gather(*(score(host) for host in hosts))
+    best = max(range(len(hosts)), key=lambda i: scores[i])
+    return f"https://{hosts[best]}" if scores[best] >= 2 else None
+
+
 async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead) -> str | None:
     global _last_web_search_at
+    names = _company_names(lead)
+    if not names:
+        return None
     now_mono = time.monotonic()
     if _last_web_search_at and (now_mono - _last_web_search_at) < WEB_SEARCH_COOLDOWN_SECONDS:
         return None
     _last_web_search_at = now_mono
 
-    query_target = lead.company_name or f"{lead.author} {lead.title[:60]}"
+    query_target = lead.company_name or f"{names[0]} {lead.title[:60]}"
     query = f"{query_target} official website"
 
     # Primary: Jina Search (clean Markdown results, bypasses DuckDuckGo bot challenges)
@@ -467,7 +539,7 @@ async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead)
             rate_limit_message="Jina Search rate limit reached",
         )
         if raw:
-            candidate = _extract_first_search_candidate(raw.decode("utf-8", errors="ignore"))
+            candidate = _extract_first_search_candidate(raw.decode("utf-8", errors="ignore"), names)
             if candidate:
                 return candidate
     except Exception:
@@ -482,7 +554,7 @@ async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead)
             rate_limit_message="DuckDuckGo search rate limit reached",
         )
         if raw:
-            candidate = _extract_first_search_candidate(raw.decode("utf-8", errors="ignore"))
+            candidate = _extract_first_search_candidate(raw.decode("utf-8", errors="ignore"), names)
             if candidate:
                 return candidate
     except Exception:
@@ -549,7 +621,7 @@ async def research_lead_website(
             discovered_socials = _extract_socials(lead.contact_social_url, discovered_socials)
 
         if not website:
-            website = await _step_c_search_company_web(session, lead)
+            website = await _guess_site(session, lead) or await _step_c_search_company_web(session, lead)
 
         site_host = ""
         site_mx_verified = False
@@ -679,6 +751,13 @@ async def research_lead_website(
         mode_audit_focus = (
             "Active Mode: AI & SOFTWARE AGENCY. Focus on AI automation opportunities, workflow bottlenecks, "
             "LLM/agent integrations, and custom software engineering gaps."
+        )
+    elif agency_mode == "full_service":
+        mode_audit_focus = (
+            "Active Mode: FILM, WEB AND SOFTWARE STUDIO. Pick the ONE service this company most plausibly needs now and "
+            "pitch only that: film (launch or ad film, product shoot, UGC), web (website, landing page, store) or "
+            "software (internal tool, dashboard, CRM, WhatsApp automation). If they asked for paid work, answer exactly "
+            "what they asked for."
         )
     else:
         mode_audit_focus = (

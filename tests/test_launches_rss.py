@@ -1,7 +1,10 @@
 import asyncio
 
+import pytest
+
 from app.core.config import settings
 from app.services.providers import launches, reddit, rss
+from app.services.providers.base import ProviderError, RateLimitError
 from app.services.providers.launches import ProductHuntProvider, VCFundingProvider
 from app.services.providers.reddit import RedditProvider
 from app.services.providers.rss import RSSProvider
@@ -74,21 +77,55 @@ def test_product_hunt_and_vc_funding_keep_non_matching_titles(monkeypatch):
     assert vc_leads[0].website_url == "https://betacorp.ai"
 
 
-def test_reddit_falls_back_to_rss_when_json_blocked(monkeypatch):
+def _reddit(monkeypatch, answer):
+    asked = []
+
     async def fake_fetch(session, url, **kwargs):
-        if url.endswith(".json"):
-            return None
-        if url.endswith(".rss") and "/r/SaaS/" in url:
-            return REDDIT_RSS_FIXTURE
+        asked.append(url)
+        return answer(url)
+
+    async def no_wait(seconds):
         return None
 
     monkeypatch.setattr(reddit, "fetch_with_safe_redirects", fake_fetch)
+    monkeypatch.setattr(reddit, "_blocked_until", 0.0)
+    monkeypatch.setattr(reddit.asyncio, "sleep", no_wait)
+    return asked
 
-    leads = asyncio.run(RedditProvider().fetch_leads("saas"))
-    assert len(leads) == 1
-    assert leads[0].author == "founder_alex"
-    assert leads[0].website_url == "https://demoforge.io"
-    assert "DemoForge" in (leads[0].raw_context or "")
+
+HIRING_FIXTURE = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry><title>[Hiring] Video editor for our product launch ($500)</title>
+    <link href="https://www.reddit.com/r/forhire/comments/1/a/"/><content type="html">Need a launch film.</content></entry>
+  <entry><title>[For Hire] Video editor, my portfolio inside</title>
+    <link href="https://www.reddit.com/r/forhire/comments/2/b/"/></entry>
+  <entry><title>[Hiring] Night nurse in Ohio</title>
+    <link href="https://www.reddit.com/r/forhire/comments/3/c/"/></entry>
+</feed>"""
+
+
+def test_reddit_reads_many_communities_in_two_requests(monkeypatch):
+    asked = _reddit(monkeypatch, lambda url: HIRING_FIXTURE if "forhire" in url else REDDIT_RSS_FIXTURE)
+    leads = asyncio.run(RedditProvider().fetch_leads("saas,ai"))
+    assert len(asked) == 2
+    assert [lead.title for lead in leads] == [
+        "[Hiring] Video editor for our product launch ($500)", "Launched our SaaS demo tool today",
+    ]
+    assert {"paid_request", "needs_film"} <= set(leads[0].tech_stack)
+    assert leads[1].author == "founder_alex" and leads[1].website_url == "https://demoforge.io"
+    assert "DemoForge" in (leads[1].raw_context or "")
+
+
+def test_reddit_keeps_what_it_got_before_a_limit_and_then_backs_off(monkeypatch):
+    def answer(url):
+        if "forhire" in url:
+            return HIRING_FIXTURE
+        raise RateLimitError("Reddit rate limit reached")
+
+    asked = _reddit(monkeypatch, answer)
+    assert len(asyncio.run(RedditProvider().fetch_leads("saas"))) == 1
+    with pytest.raises(RateLimitError):
+        asyncio.run(RedditProvider().fetch_leads("saas"))
+    assert len(asked) == 2  # the second scan sent nothing
 
 
 def test_rss_matches_expanded_keywords_in_description_and_supports_all(monkeypatch):
@@ -118,5 +155,6 @@ def test_launches_and_rss_reject_xxe_and_private_urls(monkeypatch):
     monkeypatch.setattr(rss, "fetch_with_safe_redirects", fake_xxe)
     monkeypatch.setattr(settings, "RSS_FEED_URLS", ["https://example.com/feed.xml"])
 
-    assert asyncio.run(ProductHuntProvider().fetch_leads("all")) == []
+    with pytest.raises(ProviderError):  # an unreadable feed is a failure, not "no new launches"
+        asyncio.run(ProductHuntProvider().fetch_leads("all"))
     assert asyncio.run(RSSProvider().fetch_leads("all")) == []

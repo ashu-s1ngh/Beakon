@@ -487,21 +487,22 @@ class ScanRunResponse(BaseModel):
 
 ShortIcpText = Annotated[str, StringConstraints(min_length=1, max_length=200), PLAIN]
 ALLOWED_RADAR_SOURCES = Literal[
-    "product_hunt", "vc_funding", "show_hn", "launch_hn", "hn_hiring", "reddit", "github", "youtube", "rss", "greenhouse"
+    "product_hunt", "vc_funding", "show_hn", "launch_hn", "hn_hiring", "reddit", "github", "youtube", "rss", "greenhouse",
+    "yc_directory", "github_launches", "creative_jobs", "hn_freelance",
 ]
 
 
 class RadarConfigUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    agency_mode: Literal["video_creative", "ai_software"] = "video_creative"
+    agency_mode: Literal["video_creative", "ai_software", "full_service"] = "video_creative"
     industry: ShortIcpText = "B2B SaaS, AI tools"
     company_size: Annotated[str, StringConstraints(min_length=1, max_length=100), PLAIN] = "2-50 employees"
     offer: ShortIcpText = "Product videos & creative strategy"
     target_location: ShortIcpText = "India"
     enabled_sources: list[ALLOWED_RADAR_SOURCES] = Field(
-        default_factory=lambda: ["product_hunt", "vc_funding", "show_hn", "reddit", "github"],
-        max_length=10,
+        default_factory=lambda: ["product_hunt", "vc_funding", "show_hn", "reddit"],
+        max_length=20,
     )
     weight_gap: int = Field(default=40, ge=0, le=100)
     weight_recency: int = Field(default=30, ge=0, le=100)

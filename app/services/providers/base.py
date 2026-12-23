@@ -193,6 +193,7 @@ async def fetch_with_safe_redirects(
     headers: dict[str, str] | None = None,
     rate_limit_message: str = "Source rate limit reached",
     max_redirects: int = MAX_REDIRECTS,
+    max_bytes: int = MAX_ANSWER_BYTES,
 ) -> bytes | None:
     """GET a public HTTPS URL while following up to `max_redirects` safe public HTTPS redirects."""
     current_url = url
@@ -215,6 +216,6 @@ async def fetch_with_safe_redirects(
                 continue
             if response.status != 200:
                 return None
-            return await read_limited_body(response)
+            return await read_limited_body(response, max_bytes)
     return None
 

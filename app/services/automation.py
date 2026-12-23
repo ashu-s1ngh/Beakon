@@ -1,21 +1,49 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.alerts import send_hot_lead_alert
-from app.db.models import RadarConfig, ScanRun
+from app.db.models import Lead, RadarConfig, ScanRun
 from app.db.session import AsyncSessionLocal as session_factory
 from app.services.github import GitHubProvider, ProviderError
 from app.services.leads import save_new_leads
-from app.services.providers import ProviderError as SourceProviderError, get_provider
-from app.services.radar import apply_radar_scoring, build_radar_search_keywords
+from app.services.providers import ProviderError as SourceProviderError, RateLimitError as SourceRateLimitError, get_provider
+from app.services.radar import apply_radar_scoring, build_radar_search_keywords, search_plan
 from app.services.scorer import ProgressionEngine
-from app.services.triage import auto_triage_new_leads
+from app.services.triage import triage_backlog
 
 logger = logging.getLogger(__name__)
+
+# Sources that change slowly or ask for few requests: hours between two scheduled reads. The rest are read every round.
+SOURCE_HOURS = {"creative_jobs": 6, "yc_directory": 12, "github_launches": 6, "hn_freelance": 6, "launch_hn": 3, "vc_funding": 2}
+_last_read: dict[str, datetime] = {}
+
+
+def _is_due(source: str, now: datetime) -> bool:
+    last = _last_read.get(source)
+    return last is None or now - last >= timedelta(hours=SOURCE_HOURS.get(source, 0))
+
+
+async def catch_up_scan(max_age: timedelta) -> None:
+    """The scan soon after a start, unless one ran lately. Without it a host that sleeps when idle never scans: the
+    hourly job counts from the start, and the app was asleep again long before the hour was up."""
+    try:
+        async with session_factory() as db:
+            last = (await db.execute(select(ScanRun.started_at).order_by(ScanRun.started_at.desc()).limit(1))).scalar_one_or_none()
+    except SQLAlchemyError as e:
+        logger.error("Catch-up scan could not read the scan log: %s", type(e).__name__)
+        return
+    if last is None or datetime.now(timezone.utc) - last >= max_age:
+        await auto_sync_github_gigs()
+
+
+async def _score_unscored(db, radar_cfg) -> None:
+    """Leads stored before the ideal customer was saved have no score, so they never showed up in any ranking."""
+    rows = (await db.execute(select(Lead).where(Lead.radar_score.is_(None), Lead.status == "new").limit(200))).scalars().all()
+    apply_radar_scoring(rows, radar_cfg, ProgressionEngine())
 
 
 async def auto_sync_github_gigs():
@@ -42,7 +70,9 @@ async def auto_sync_github_gigs():
             keywords = ["fastapi"]
 
         fetched_leads = []
-        for source in sources:
+        due = [source for source in sources if _is_due(source, started_at)]
+        for source in due:
+            _last_read[source] = started_at
             if source == "github":
                 provider = GitHubProvider()
                 active_keywords = keywords
@@ -51,10 +81,8 @@ async def auto_sync_github_gigs():
                     provider = get_provider(source)
                 except ValueError:
                     continue
-                if source in {"show_hn", "launch_hn", "hn_hiring", "reddit"}:
-                    active_keywords = keywords
-                elif source in {"product_hunt", "vc_funding", "rss"} and radar_cfg is not None:
-                    active_keywords = [",".join(keywords)]
+                if radar_cfg is not None:
+                    active_keywords = search_plan(source, keywords, turn=int(started_at.timestamp() // 3600))
                 else:
                     active_keywords = [keywords[0]]
 
@@ -62,7 +90,9 @@ async def auto_sync_github_gigs():
                 try:
                     fetched_leads.extend(await provider.fetch_leads(kw))
                 except (ProviderError, SourceProviderError) as e:
-                    logger.error("Background sync failed: %s", e)
+                    logger.error("Background sync failed for %s: %s", source, e)
+                    if isinstance(e, SourceRateLimitError):
+                        break
                 except Exception as e:
                     logger.error("Background sync failed: %s", type(e).__name__)
 
@@ -76,10 +106,11 @@ async def auto_sync_github_gigs():
                 if saved_leads:
                     if radar_cfg is not None:
                         apply_radar_scoring(saved_leads, radar_cfg, ProgressionEngine())
-                    await auto_triage_new_leads(db, radar_cfg)
+                        await _score_unscored(db, radar_cfg)
+                    await triage_backlog(db, radar_cfg)
                 db.add(
                     ScanRun(
-                        source=",".join(sources)[:64],
+                        source=",".join(due)[:64],
                         keyword=",".join(keywords)[:80],
                         status="success",
                         fetched_count=len(fetched_leads),

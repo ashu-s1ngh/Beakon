@@ -14,6 +14,7 @@ from app.services.icp import expand_icp_keywords
 from app.services.alerts import send_hot_lead_alert
 from app.core.auth import Actor, require_api_access, require_write_access
 from app.core.config import settings
+from app.core.filters import build_excluded_domains, is_excluded_host
 from app.db.models import Lead, RadarConfig, ScanRun
 from app.db.session import get_db
 from app.schemas.lead import (
@@ -44,17 +45,18 @@ from app.services.radar import (
     blend_with_ai,
     build_radar_search_keywords,
     calculate_radar_score,
+    search_plan,
     set_lead_score,
 )
 from app.services.scorer import ProgressionEngine
-from app.services.triage import auto_triage_new_leads
+from app.services.triage import auto_triage_new_leads, triage_backlog
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/leads", tags=["Leads"], dependencies=[Depends(require_api_access)])
 
 sync_cooldown = Cooldown(settings.SYNC_COOLDOWN_SECONDS)
-source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "launch_hn", "hn_hiring", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}
+source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "launch_hn", "hn_hiring", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse", "yc_directory", "github_launches", "creative_jobs", "hn_freelance")}
 
 SYNC_TOO_SOON = "Sync was started a moment ago. Try again shortly."
 SYNC_RATE_LIMITED = "GitHub rate limit reached. Try again later."
@@ -244,6 +246,14 @@ async def export_leads_csv(
     )
 
 
+@router.get("/{lead_id}", response_model=LeadResponse)
+async def get_lead(lead_id: int, db: AsyncSession = Depends(get_db)):
+    lead = (await db.execute(select(Lead).where(Lead.id == lead_id))).scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    return lead
+
+
 @router.get("/{lead_id}/similar", response_model=list[LeadResponse])
 async def get_similar_leads(lead_id: int, db: AsyncSession = Depends(get_db)):
     target = (await db.execute(select(Lead).where(Lead.id == lead_id))).scalar_one_or_none()
@@ -291,9 +301,8 @@ async def research_lead(
     if result.get("website_url"):
         lead.website_url = result["website_url"][:512]
     elif lead.website_url:
-        from app.core.filters import build_excluded_domains
         excluded = build_excluded_domains(getattr(radar_cfg, "excluded_domains", None))
-        if (urlparse(lead.website_url).hostname or "").lower() in excluded:
+        if is_excluded_host(urlparse(lead.website_url).hostname, excluded):
             lead.website_url = None
     # An address the user found and entered themselves is kept: research adds options, it doesn't overrule them.
     kept_manual = lead.email_source == "manual" and bool(lead.contact_email)
@@ -531,16 +540,21 @@ async def sync_github_leads(
         except ValueError:
             raise HTTPException(status_code=400, detail="Unknown lead source.") from None
 
-        if source in {"show_hn", "launch_hn", "hn_hiring", "reddit"}:
-            active_keywords = search_keywords
-        elif source in {"product_hunt", "vc_funding", "rss"} and keyword == "radar":
-            active_keywords = [",".join(search_keywords)]
+        if keyword == "radar":
+            active_keywords = search_plan(source, search_keywords, turn=int(started_at.timestamp() // 3600))
         else:
-            active_keywords = [search_keywords[0]]
+            active_keywords = search_keywords
         used_keywords = ",".join(active_keywords)
         try:
             for kw in active_keywords:
-                fetched_leads.extend(await provider.fetch_leads(kw))
+                try:
+                    fetched_leads.extend(await provider.fetch_leads(kw))
+                except (SourceRateLimitError, SourceProviderError):
+                    # What the earlier searches found is kept: a limit on the third one used to discard all of it.
+                    if not fetched_leads:
+                        raise
+                    logger.warning("Source %s stopped answering part way; keeping %d lead(s)", source, len(fetched_leads))
+                    break
         except SourceRateLimitError as error:
             logger.warning("Source %s sync refused: rate limit reached", source)
             await _record_scan_run(db, source=source, keyword=used_keywords, status="failed", started_at=started_at, error_type=type(error).__name__)
@@ -561,7 +575,7 @@ async def sync_github_leads(
         if radar_cfg is not None:
             apply_radar_scoring(saved, radar_cfg, ProgressionEngine())
         if triage:
-            await auto_triage_new_leads(db, radar_cfg)
+            await triage_backlog(db, radar_cfg)
         await db.commit()
         for item in saved:
             await db.refresh(item)

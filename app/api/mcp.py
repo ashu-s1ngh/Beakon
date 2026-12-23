@@ -27,11 +27,14 @@ MAX_REQUEST_BYTES = 256 * 1024
 MAX_TOOL_TEXT = 60_000
 LEAD_FIELDS = (
     "id", "title", "company_name", "source", "status", "radar_score", "website_url", "url", "contact_email",
-    "email_status", "contact_social_url", "next_follow_up_at", "created_at", "tags", "notes",
+    "email_status", "contact_social_url", "next_follow_up_at", "created_at", "tech_stack", "score_rationale", "notes",
 )
 CHANNELS = ["email", "linkedin", "x_dm", "instagram", "whatsapp", "phone", "in_person", "other"]
 STATUSES = ["new", "qualified", "contacted", "replied", "booked", "proposal", "won", "lost", "archived"]
-SOURCES = ["show_hn", "launch_hn", "product_hunt", "vc_funding", "reddit", "hn_hiring", "youtube", "github"]
+SOURCES = [
+    "creative_jobs", "hn_freelance", "reddit", "launch_hn", "yc_directory", "vc_funding", "show_hn", "product_hunt",
+    "github_launches", "hn_hiring", "youtube", "github",
+]
 
 INSTRUCTIONS = (
     "LeadSense finds startups that just launched, raised or are hiring, researches them, and sends outreach for "
@@ -75,7 +78,13 @@ TOOLS: list[dict] = [
     },
     {
         "name": "scan_for_leads",
-        "description": "Search one source for new leads matching the saved ideal customer. Sources: " + ", ".join(SOURCES) + ".",
+        "description": (
+            "Search one source for new leads matching the saved ideal customer. People asking to pay for work now: "
+            "creative_jobs (remote contract posts for video, design and web), hn_freelance, reddit. Funded companies: "
+            "yc_directory, launch_hn, vc_funding. New products: show_hn, product_hunt, github_launches. Also: hn_hiring, "
+            "youtube, and github (issues, rarely a buyer). The tag paid_request marks a paid request, and pitch_film, "
+            "pitch_web or pitch_software the service to offer first."
+        ),
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["source"],
                         "properties": {"source": {"type": "string", "enum": SOURCES}}},
         "annotations": {"title": "Scan for leads", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
@@ -277,10 +286,9 @@ async def _run_tool(request: Request, name: str, args: dict) -> tuple[bool, obje
         return status == 200, [_slim(x) for x in data] if status == 200 else data
     if name == "get_lead":
         lead_id = a["lead_id"]
-        status, rows = await call("GET", "/leads/", {"limit": 500})
-        lead = next((x for x in rows if x.get("id") == lead_id), None) if status == 200 else None
-        if lead is None:
-            return False, "No lead with that id among the newest 500."
+        status, lead = await call("GET", f"/leads/{lead_id}")
+        if status != 200 or not isinstance(lead, dict):
+            return False, "No lead with that id." if status == 404 else lead
         enrichment = lead.get("enrichment_json")
         try:
             lead["enrichment"] = json.loads(enrichment) if enrichment else None

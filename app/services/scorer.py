@@ -68,6 +68,28 @@ def is_job_seeker_signal(
     return any(_has_boundary_term(phrase, combined) for phrase in phrases)
 
 
+# --- What the agency sells, as a buyer writes it ------------------------------------------------------------------
+# Used only on text where someone states a need (a job, a gig, a request). A launch post that says "video" describes
+# its own product, so launches are never tagged from these.
+PAID_REQUEST_TAG = "paid_request"
+SERVICE_PATTERNS: dict[str, re.Pattern[str]] = {
+    "film": re.compile(
+        r"\b(?:video(?:s|graph\w*)?|film(?:s|ing|maker)?|motion (?:design\w*|graphics?)|animat(?:or|ion)s?|ugc|reels?|"
+        r"podcasts?|commercials?|product shoots?|after effects|premiere pro|davinci)\b", re.IGNORECASE),
+    "web": re.compile(
+        r"\b(?:web ?sites?|landing pages?|web ?(?:design\w*|develop\w*)|webflow|framer|wordpress|shopify|squarespace|"
+        r"online store|e-?commerce (?:site|store)|front[- ]?end)\b", re.IGNORECASE),
+    "software": re.compile(
+        r"\b(?:automations?|automate|crm|dashboards?|internal tools?|zapier|n8n|make\.com|airtable|whatsapp|chat ?bots?|"
+        r"mvp|web ?apps?|mobile apps?|scrap(?:er|ing)|api integrations?|ai agents?|full[- ]?stack)\b", re.IGNORECASE),
+}
+
+
+def needed_services(text: str | None) -> list[str]:
+    """Tags for what a request asks for: `needs_film`, `needs_web`, `needs_software`, in that order."""
+    return [f"needs_{name}" for name, pattern in SERVICE_PATTERNS.items() if pattern.search(text or "")]
+
+
 def detect_intent_cues(title: str, source: str, tech_stack: list[str]) -> list[str]:
     """Detect buying-intent cues from a lead's title, source, and tags using word boundaries."""
     title_lower = (title or "").lower()
@@ -78,6 +100,9 @@ def detect_intent_cues(title: str, source: str, tech_stack: list[str]) -> list[s
     if is_job_seeker_signal(title):
         return cues
 
+    if PAID_REQUEST_TAG in tags_lower:
+        cues.append("Paid request: someone is hiring for this now")
+    cues.extend(f"Needs {name}" for name in SERVICE_PATTERNS if f"needs_{name}" in tags_lower)
     if "product_hunt" in tags_lower or "launch" in tags_lower or "show_hn" in tags_lower or "show hn" in title_lower:
         cues.append("Launch signal")
     if (
@@ -165,7 +190,7 @@ class ProgressionEngine:
             "b2b": 4,
             "youtube": 4,
             "reddit": 3,
-            # What Kora Studios sells: launch videos, AI automations and agents, micro-SaaS for builders.
+            # What Monokle sells: film, web and software.
             "agents": 5,
             "automation": 5,
             "ai": 4,
@@ -174,6 +199,10 @@ class ProgressionEngine:
             "open_source": 3,
             "video": 3,
             "ecommerce": 3,
+            "paid_request": 5,
+            "needs_film": 5,
+            "needs_web": 5,
+            "needs_software": 5,
         }
 
     def calculate_score(self, lead_tech_stack: list[str]) -> int:

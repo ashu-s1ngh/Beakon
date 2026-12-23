@@ -18,7 +18,7 @@ from app.services.providers.base import (
     is_public_address,
     parse_source_date,
 )
-from app.services.providers.reddit import _parse_json_posts
+from app.services.providers.reddit import _post_leads
 from app.services.radar import (
     AGENCY_MODE_PRESETS,
     apply_radar_scoring,
@@ -150,11 +150,9 @@ def test_a_publish_date_in_the_future_is_not_believed():
 
 
 def test_reddit_posts_carry_their_created_time():
-    raw = json.dumps({"data": {"children": [{"data": {
-        "title": "Need a launch video", "permalink": "/r/startups/comments/1/x/", "author": "a",
-        "created_utc": 1765972800,
-    }}]}}).encode()
-    (post,) = _parse_json_posts(raw, "video")
+    raw = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Need a launch video</title>
+        <link href="https://www.reddit.com/r/startups/comments/1/x/"/><published>2025-12-17T12:00:00+00:00</published></entry></feed>"""
+    (post,) = _post_leads(raw, hiring=True)
     assert post.published_at == datetime(2025, 12, 17, 12, tzinfo=timezone.utc)
 
 

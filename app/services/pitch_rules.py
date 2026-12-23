@@ -20,7 +20,7 @@ SOURCE_PRIVACY_RULE = (
 # because talking about their launch is the point.
 _SOURCE_TERMS = (
     r"hacker\s?news", r"show\s?hn", r"launch\s?hn", r"ask\s?hn", r"\bhn\b", r"y\s?combinator", r"\byc\b",
-    r"product\s?hunt", r"reddit", r"subreddit", r"\br/[a-z0-9_]+", r"github", r"techcrunch",
+    r"product\s?hunt", r"reddit", r"subreddit", r"remotive", r"remote\s?ok", r"we\s?work\s?remotely", r"\br/[a-z0-9_]+", r"github", r"techcrunch",
     r"who\s?is\s?hiring", r"job\s?(?:post|posting|listing|ad|opening)s?", r"you(?:'re| are)\s?hiring",
     r"\bhiring\b", r"open\s?roles?",
     r"trademark", r"uspto", r"\bfiling\b", r"\bfiled\b", r"\bsba\b", r"\bloan\b",

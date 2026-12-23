@@ -1,16 +1,18 @@
+"""Product Hunt launches and startup funding news, both from public RSS feeds."""
+
+import asyncio
 import logging
 import re
-from urllib.parse import urlparse
 
 import aiohttp
 from pydantic import ValidationError
 
+from app.core.filters import host_matches_company, is_large_company
 from app.core.url_security import is_public_https_url
-from app.core.filters import ASSET_EXTENSIONS, DEFAULT_EXCLUDED_DOMAINS
-
 from app.schemas.lead import LeadCreate
 from app.services.providers.base import (
     ProviderError,
+    RateLimitError,
     TIMEOUT_SECONDS,
     public_session,
     clip_text,
@@ -19,138 +21,223 @@ from app.services.providers.base import (
     parse_safe_xml,
     strip_html,
 )
+from app.services.providers.links import HREF_RE, company_url, first_company_url, site_root
 
 logger = logging.getLogger(__name__)
 ATOM_NS = "{http://www.w3.org/2005/Atom}"
-PER_FEED = 15
+CONTENT_TAG = "{http://purl.org/rss/1.0/modules/content/}encoded"
+PER_FEED = 50
+FOLLOW_AT_ONCE = 4
 
 PRODUCT_HUNT_FEED = "https://www.producthunt.com/feed"
+# News of single raises. YC's blog is left out: it holds interviews and dates, never a new company (the companies
+# themselves come from the YC directory source).
 VC_FUNDING_FEEDS = (
     "https://techcrunch.com/category/venture/feed/",
-    "https://www.ycombinator.com/blog/rss/",
+    "https://techcrunch.com/category/startups/feed/",
+    "https://www.eu-startups.com/feed/",
+    "https://inc42.com/feed/",
+    "https://entrackr.com/rss",
 )
 
-HREF_RE = re.compile(r'href=["\'](https://[^"\']+)["\']', re.IGNORECASE)
-URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
-EXCLUDED_WEBSITE_HOSTS = DEFAULT_EXCLUDED_DOMAINS
-ASSET_EXTENSIONS = ASSET_EXTENSIONS
+PH_SLUG_RE = re.compile(r"producthunt\.com/(?:products|posts)/([a-z0-9-]+)", re.IGNORECASE)
 
 
-def _extract_website_url(raw_summary: str) -> str | None:
-    if not raw_summary:
-        return None
-    candidates = HREF_RE.findall(raw_summary) + URL_RE.findall(raw_summary)
-    for raw in candidates:
-        candidate = raw.strip().rstrip(".,;)")
-        if not is_public_https_url(candidate):
+async def _feed_items(session: aiohttp.ClientSession, feed_url: str, label: str) -> list[dict]:
+    """The entries of one RSS or Atom feed. Raises ProviderError when the feed can't be read."""
+    try:
+        raw = await fetch_with_safe_redirects(session, feed_url, rate_limit_message=f"{label} rate limit reached")
+    except (aiohttp.ClientError, TimeoutError) as error:
+        raise ProviderError(f"{label} request failed") from error
+    if raw is None:
+        raise ProviderError(f"{label} feed is not available")
+    root = parse_safe_xml(raw)
+    entries = []
+    for item in (root.findall(".//item") or root.findall(f".//{ATOM_NS}entry"))[:PER_FEED]:
+        title = strip_html(item.findtext("title") or item.findtext(f"{ATOM_NS}title") or "")
+        link = (item.findtext("link") or "").strip()
+        if not link:
+            link_el = item.find(f"{ATOM_NS}link")
+            link = str(link_el.attrib.get("href") or "").strip() if link_el is not None else ""
+        if not title or not is_public_https_url(link):
             continue
-        parsed = urlparse(candidate)
-        host = (parsed.hostname or "").lower()
-        if not host or host in EXCLUDED_WEBSITE_HOSTS:
-            continue
-        if any((parsed.path or "").lower().endswith(ext) for ext in ASSET_EXTENSIONS):
-            continue
-        return candidate
-    return None
+        summary = (
+            item.findtext("description") or item.findtext(f"{ATOM_NS}summary")
+            or item.findtext(f"{ATOM_NS}content") or ""
+        )
+        entries.append({
+            "title": title, "link": link, "summary": summary, "body": item.findtext(CONTENT_TAG) or summary,
+            "author": strip_html(item.findtext("author") or item.findtext(f"{ATOM_NS}author/{ATOM_NS}name") or ""),
+            "published_at": feed_item_date(item),
+        })
+    return entries
 
 
-async def _fetch_rss_items(
-    feeds: tuple[str, ...],
-    source_label: str,
-    tags: list[str],
-    keyword: str,
-) -> list[LeadCreate]:
-    _ = keyword
-    leads: list[LeadCreate] = []
-    headers = {
+def _headers() -> dict[str, str]:
+    return {
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
         "User-Agent": "LeadSense/1.0",
     }
-    async with public_session(
-        timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS),
-        headers=headers,
-    ) as session:
-        for feed_url in feeds:
-            if not is_public_https_url(feed_url):
-                continue
-            try:
-                raw = await fetch_with_safe_redirects(
-                    session,
-                    feed_url,
-                    rate_limit_message=f"{source_label} rate limit reached",
-                )
-                if raw is None:
-                    continue
-            except (aiohttp.ClientError, TimeoutError):
-                continue
-
-            try:
-                root = parse_safe_xml(raw)
-            except ProviderError:
-                continue
-
-            items = root.findall(".//item") or root.findall(f".//{ATOM_NS}entry")
-            for item in items[:PER_FEED]:
-                title = strip_html(item.findtext("title") or item.findtext(f"{ATOM_NS}title") or "")
-                link = (item.findtext("link") or "").strip()
-                if not link:
-                    link_el = item.find(f"{ATOM_NS}link")
-                    if link_el is not None:
-                        link = str(link_el.attrib.get("href") or "").strip()
-                if not title or not link or not is_public_https_url(link):
-                    continue
-                author = (
-                    strip_html(
-                        item.findtext("author") or item.findtext(f"{ATOM_NS}author/{ATOM_NS}name") or ""
-                    )
-                    or source_label
-                )
-                raw_summary = (
-                    item.findtext("description")
-                    or item.findtext(f"{ATOM_NS}summary")
-                    or item.findtext(f"{ATOM_NS}content")
-                    or ""
-                )
-                website_url = _extract_website_url(raw_summary)
-                clean_summary = " ".join(strip_html(raw_summary).split())[:700] or None
-
-                try:
-                    leads.append(
-                        LeadCreate(
-                            title=clip_text(title),
-                            url=link,
-                            source=source_label,
-                            author=clip_text(author),
-                            tech_stack=list(tags),
-                            website_url=website_url,
-                            raw_context=clean_summary,
-                            published_at=feed_item_date(item),
-                        )
-                    )
-                except ValidationError:
-                    continue
-    return leads
 
 
 class ProductHuntProvider:
+    """The feed gives a name and a tagline. Its "visit" links answer programs with a browser check, so a product's own
+    site is looked up when the lead is researched (enrichment._guess_site), not here."""
+
     source_name = "product_hunt"
 
     async def fetch_leads(self, keyword: str = "all") -> list[LeadCreate]:
-        return await _fetch_rss_items(
-            (PRODUCT_HUNT_FEED,),
-            "Product Hunt",
-            ["product_hunt", "launch", "saas"],
-            keyword,
-        )
+        async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=_headers()) as session:
+            entries = await _feed_items(session, PRODUCT_HUNT_FEED, "Product Hunt")
+
+        leads: list[LeadCreate] = []
+        for entry in entries:
+            site = first_company_url(entry["summary"])
+            if _by_large_company(entry) or is_large_company(site):
+                continue
+            tagline = " ".join(strip_html(entry["summary"]).split()).removesuffix("Discussion | Link").strip()
+            try:
+                leads.append(LeadCreate(
+                    title=clip_text(entry["title"]),
+                    url=entry["link"],
+                    source="Product Hunt",
+                    author=clip_text(entry["author"]) or "Product Hunt",
+                    company_name=clip_text(entry["title"]),
+                    tech_stack=["product_hunt", "launch"],
+                    website_url=site,
+                    raw_context=tagline or None,
+                    published_at=entry["published_at"],
+                ))
+            except ValidationError:
+                continue
+        return leads
+
+
+def _by_large_company(entry: dict) -> bool:
+    slug = PH_SLUG_RE.search(entry["link"])
+    return is_large_company(slug=slug.group(1) if slug else None)
+
+
+# --- Funding news -----------------------------------------------------------------------------------------------
+# A headline is a lead only when it says that one company raised a sum: "Acme raises $4M seed to ...". Opinion,
+# interviews, and funds raising money for themselves are not.
+
+_RAISE = (
+    r"(?:raises?|raised|secures?|secured|lands?|landed|bags?|bagged|closes?|closed|nabs?|snags?|picks? up|"
+    r"gets?|nets?|scores?|collects?|receives?|attracts?|pulls? in|banks?)"
+)
+MONEY = r"(?:[$\u20ac\u00a3\u20b9]|USD|EUR|INR|Rs\.?|US\$)\s?(?P<num>\d[\d,.]*)\s?(?P<unit>k|mn|mln|m|million|bn|b|billion|cr|crore|lakh)?\b"
+MONEY_AFTER = r"(?P<num2>\d[\d,.]*)\s?(?P<unit2>mn|million|bn|billion|cr|crore)\b"
+RAISE_RE = re.compile(rf"^(?P<who>.{{2,110}}?)\s+{_RAISE}\s+(?P<rest>.*)$", re.IGNORECASE)
+MONEY_RE = re.compile(rf"{MONEY}|{MONEY_AFTER}", re.IGNORECASE)
+INVESTOR_RE = re.compile(
+    r"\b(?:ventures?|capital|partners|vc|venture firm|investors?|fund(?:s)?(?! raise)|equity|accelerator|angel network|"
+    r"startups|founders)\b", re.IGNORECASE)
+FUND_VEHICLE_RE = re.compile(r"\b(?:new |first |second |third |debut |\w+-only )?funds?\b(?!ing)", re.IGNORECASE)
+DESCRIPTOR_RE = re.compile(
+    r"^(?:.*\b(?:startup|start-up|company|firm|platform|maker|provider|brand|unicorn|developer|scaleup|scale-up|"
+    r"spinout|spin-off|app|marketplace|specialist|backed|based|led|founded|(?i:brand))\s+)(?=[A-Z0-9])")
+# "Deeptech's Gravity Check, Traya Nets Rs 500 Cr & More" is a week in review, not a company.
+ROUNDUP_RE = re.compile(r"(?:&|\band)\s+more\b|\b(?:weekly|round-?up|this week|last week)\b", re.IGNORECASE)
+CURRENCY_USD = {"\u20ac": 1.1, "\u00a3": 1.3, "\u20b9": 0.012, "eur": 1.1, "inr": 0.012, "rs": 0.012, "rs.": 0.012}
+UNIT = {"k": 1e3, "m": 1e6, "mn": 1e6, "mln": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9, "cr": 1e7, "crore": 1e7, "lakh": 1e5}
+# Past this a company has an in-house team and an agency of record.
+MAX_RAISE_USD = 60_000_000
+
+
+def parse_funding_title(title: str) -> tuple[str, float] | None:
+    """(company, about how many US dollars) when a headline says that one company raised a sum, else None."""
+    text = " ".join((title or "").split())
+    match = RAISE_RE.match(text)
+    money = MONEY_RE.search(match.group("rest")) if match else None
+    if not match or not money or money.start() > 40 or ROUNDUP_RE.search(text):
+        return None
+    who = match.group("who").split(":")[-1].strip()
+    who = re.sub(r"\s+(?:set to|likely to|to|in talks to|reportedly|has|have)$", "", who, flags=re.IGNORECASE)
+    who = re.sub(r"^\S+['\u2019]s\s+(?=[A-Z0-9])", "", who)  # "Sweden's Einride"
+    who = re.sub(r"^(?:exclusive|breaking|update)\W+", "", who, flags=re.IGNORECASE)
+    who = re.split(r"\s*(?:,|\(|\s[-\u2013\u2014]\s)", who)[0].strip()
+    company = DESCRIPTOR_RE.sub("", who).strip(" '\"\u2018\u2019\u201c\u201d")
+    company = re.sub(r"['\u2019]s$", "", company)
+    if not company or len(company.split()) > 4 or not re.match(r"[A-Z0-9a-z]", company):
+        return None
+    if INVESTOR_RE.search(company) or FUND_VEHICLE_RE.search(match.group("rest")):
+        return None
+    number = (money.group("num") or money.group("num2") or "").replace(",", "").strip(".")
+    unit = (money.group("unit") or money.group("unit2") or "").lower()
+    sign = re.match(r"[^\d\s]+", money.group(0))
+    rate = CURRENCY_USD.get(sign.group(0).lower(), 1.0) if sign else (0.012 if unit in {"cr", "crore"} else 1.0)
+    try:
+        amount = float(number) * UNIT.get(unit, 1.0) * rate
+    except ValueError:
+        return None
+    return (company, amount) if 10_000 <= amount <= MAX_RAISE_USD else None
+
+
+def _site_in_article(html_text: str, company: str) -> str | None:
+    """The company's own site among an article's links: only one whose domain spells its name."""
+    for raw in HREF_RE.findall(html_text or ""):
+        link = company_url(raw)
+        if link and host_matches_company(link.split("/")[2], company):
+            return site_root(link)
+    return None
 
 
 class VCFundingProvider:
     source_name = "vc_funding"
 
     async def fetch_leads(self, keyword: str = "all") -> list[LeadCreate]:
-        return await _fetch_rss_items(
-            VC_FUNDING_FEEDS,
-            "VC Funding",
-            ["vc_funding", "funded", "retainer_fit"],
-            keyword,
-        )
+        gate = asyncio.Semaphore(FOLLOW_AT_ONCE)
+        failures: list[ProviderError] = []
+        async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=_headers()) as session:
+
+            async def read(feed: str) -> list[dict]:
+                try:
+                    return await _feed_items(session, feed, "Funding news")
+                except ProviderError as error:
+                    logger.warning("Funding feed %s not read: %s", feed.split("/")[2], error)
+                    failures.append(error)
+                    return []
+
+            entries = [e for feed in await asyncio.gather(*(read(f) for f in VC_FUNDING_FEEDS)) for e in feed]
+            if failures and len(failures) == len(VC_FUNDING_FEEDS):
+                raise next((f for f in failures if isinstance(f, RateLimitError)), failures[0])
+            raises: list[tuple[dict, str]] = []
+            seen: set[str] = set()
+            for entry in entries:
+                parsed = parse_funding_title(entry["title"])
+                if parsed and parsed[0].lower() not in seen:
+                    seen.add(parsed[0].lower())
+                    raises.append((entry, parsed[0]))
+
+            async def website(entry: dict, company: str) -> str | None:
+                found = _site_in_article(entry["body"], company)
+                if found:
+                    return found
+                async with gate:
+                    try:
+                        page = await fetch_with_safe_redirects(session, entry["link"])
+                    except (aiohttp.ClientError, TimeoutError, OSError, ProviderError):
+                        return None
+                return _site_in_article(page.decode("utf-8", errors="ignore"), company) if page else None
+
+            sites = await asyncio.gather(*(website(e, c) for e, c in raises))
+        logger.info("Funding news: %d articles, %d raises, %d with a website",
+                    len(entries), len(raises), sum(1 for s in sites if s))
+
+        leads: list[LeadCreate] = []
+        for (entry, company), site in zip(raises, sites):
+            try:
+                leads.append(LeadCreate(
+                    title=clip_text(entry["title"]),
+                    url=entry["link"],
+                    source="VC Funding",
+                    company_name=clip_text(company),
+                    tech_stack=["vc_funding", "funded"],
+                    website_url=site,
+                    raw_context=" ".join(strip_html(entry["summary"]).split())[:700] or None,
+                    published_at=entry["published_at"],
+                ))
+            except ValidationError:
+                continue
+        return leads

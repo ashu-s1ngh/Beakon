@@ -297,7 +297,7 @@
     // tells the reader how they were found. tests/test_dashboard.py checks both lists agree.
     const SOURCE_TERMS = [
         'hacker\\s?news', 'show\\s?hn', 'launch\\s?hn', 'ask\\s?hn', '\\bhn\\b', 'y\\s?combinator', '\\byc\\b',
-        'product\\s?hunt', 'reddit', 'subreddit', '\\br/[a-z0-9_]+', 'github', 'techcrunch',
+        'product\\s?hunt', 'reddit', 'subreddit', 'remotive', 'remote\\s?ok', 'we\\s?work\\s?remotely', '\\br/[a-z0-9_]+', 'github', 'techcrunch',
         'who\\s?is\\s?hiring', 'job\\s?(?:post|posting|listing|ad|opening)s?', "you(?:'re| are)\\s?hiring",
         '\\bhiring\\b', 'open\\s?roles?',
         'trademark', 'uspto', '\\bfiling\\b', '\\bfiled\\b', '\\bsba\\b', '\\bloan\\b',
@@ -321,11 +321,13 @@
     const SOURCE_LABELS = {
         github: 'GitHub', show_hn: 'Show HN', launch_hn: 'Launch HN', hn_hiring: 'HN Hiring',
         product_hunt: 'Product Hunt', vc_funding: 'Funding news', reddit: 'Reddit', youtube: 'YouTube',
+        yc_directory: 'YC Directory', github_launches: 'GitHub Launches', creative_jobs: 'Paid projects', hn_freelance: 'HN Freelance',
         rss: 'RSS', greenhouse: 'Greenhouse', manual: 'Added by hand',
     };
     const SOURCE_KIND = {
         product_hunt: 'launch', show_hn: 'launch', launch_hn: 'launch',
-        vc_funding: 'funding', hn_hiring: 'hiring', greenhouse: 'hiring',
+        github_launches: 'launch', yc_directory: 'funding',
+        vc_funding: 'funding', hn_hiring: 'hiring', creative_jobs: 'hiring', hn_freelance: 'hiring', greenhouse: 'hiring',
         reddit: 'talk', github: 'talk',
     };
 
@@ -1336,17 +1338,27 @@
 
     // ---------- Sources ----------
     const SOURCES = [
+        ['creative_jobs', 'PP', 'Paid projects', 'Companies paying for video, design or web work', 'Freelance and contract posts on remote job boards.', 'The public feeds of Remotive, Remote OK and We Work Remotely, no login.', 'They already have a budget and a need. The closest thing to a client looking for you.'],
+        ['hn_freelance', 'HF', 'HN Freelance', 'People asking for a freelancer', 'The monthly Hacker News thread where people post freelance work; only the "SEEKING FREELANCER" posts are kept.', 'HN\'s free public search API (hn.algolia.com).', 'Someone asking to pay for work now, often with an email address in the post.'],
+        ['yc_directory', 'YC', 'YC Directory', 'Newly funded startups with their websites', 'The list of companies in the latest Y Combinator batches.', 'The open yc-oss copy of the public YC directory.', 'Small, funded, launching soon, and every entry comes with the company\'s own website.'],
+        ['github_launches', 'GL', 'GitHub Launches', 'New products with a website', 'New, fast-growing projects that have a product site of their own.', 'GitHub\'s official search API for repositories.', 'Technical teams with a product and no launch film or polished site yet.'],
         ['product_hunt', 'PH', 'Product Hunt', 'New launches and product updates', 'A daily launch site where makers post new products and people upvote them.', 'Product Hunt\'s public RSS feed (producthunt.com/feed), no login.', 'A team that just launched needs launch videos, demos and social clips right now.'],
-        ['vc_funding', 'VC', 'Funding news', 'Startup funding announcements', 'Startup news, mostly funding announcements.', 'The public RSS feeds of TechCrunch Venture and the Y Combinator blog.', 'Freshly funded companies spend on launches, hiring and content. Not every article is about one company, so expect some noise.'],
+        ['vc_funding', 'VC', 'Funding news', 'Startup funding announcements', 'Startup news, mostly funding announcements.', 'The public RSS feeds of TechCrunch, EU-Startups, Inc42 and Entrackr. Only headlines saying one company raised money are kept.', 'Freshly funded companies spend on launches, hiring and content.'],
         ['show_hn', 'SH', 'Show HN', 'Founders showing what they built', 'Hacker News, a tech community run by Y Combinator; "Show HN" posts are founders showing what they built.', 'HN\'s free public search API (hn.algolia.com), matched to your keywords.', 'Early products, often with a founder you can reach directly.'],
         ['launch_hn', 'LH', 'Launch HN', 'YC startups announcing their company', '"Launch HN" posts, where Y Combinator startups announce their company, written by the founders.', 'HN\'s free public search API (hn.algolia.com), launches from the last 90 days.', 'YC-backed means funded, and the post usually names the founders.'],
         ['hn_hiring', 'HH', 'HN Who is hiring', 'Companies hiring this month', 'The monthly "Ask HN: Who is hiring?" thread, where companies post open roles.', 'HN\'s free public search API, this month\'s thread, posts matching your keywords.', 'A company hiring is a company spending, and many posts include a founder\'s or hiring manager\'s email.'],
-        ['reddit', 'RD', 'Reddit', 'People asking for help or sharing launches', 'A forum site made of communities ("subreddits").', 'Reddit\'s public search on r/SaaS, r/startups and r/Entrepreneur, no login.', 'People ask for help or share launches here. The noisiest source: AI checks filter out rants and job seekers. Reddit rate-limits often.'],
-        ['github', 'GH', 'GitHub', 'Teams asking for help in public', 'The site where software is built and shared in the open.', 'GitHub\'s official search API for open issues that mention your keywords (a GITHUB_TOKEN raises the limit).', 'Teams asking for help in public. Best for the AI and software mode.'],
+        ['reddit', 'RD', 'Reddit', 'People asking for help or sharing launches', 'A forum site made of communities ("subreddits").', 'The public feeds of startup communities and of the ones where people post paid work, no login.', 'People ask for help or share launches here. The noisiest source: AI checks filter out rants and job seekers. Reddit rate-limits often.'],
+        ['github', 'GH', 'GitHub', 'Teams asking for help in public', 'The site where software is built and shared in the open.', 'GitHub\'s official search API for open issues that mention your keywords (a GITHUB_TOKEN raises the limit).', 'Mostly developers reporting bugs. It has rarely led to anyone who pays, so it is off by default.'],
         ['youtube', 'YT', 'YouTube', 'Channels that stopped posting', 'The video platform.', 'The public upload feeds of the channels listed in YOUTUBE_CHANNEL_IDS, no API key.', 'A channel that stopped posting has a content gap a video agency can fill.'],
     ];
 
     const AGENCY_MODE_PRESETS = {
+        full_service: {
+            label: 'Film, web and software', industry: 'SaaS, AI tools, Developer tools, E-commerce, Consumer apps', company_size: '2-50 employees',
+            offer: 'Launch and ad films, websites and stores, internal tools and automations', target_location: 'United States, Europe, India',
+            enabled_sources: ['creative_jobs', 'hn_freelance', 'reddit', 'yc_directory', 'launch_hn', 'vc_funding', 'product_hunt', 'show_hn', 'github_launches', 'hn_hiring'],
+            weight_gap: 35, weight_recency: 25, weight_fit: 20, weight_contact: 20,
+        },
         video_creative: {
             label: 'Video and creative', industry: 'B2B SaaS, AI tools, Developer tools', company_size: '2-50 employees',
             offer: 'Product videos, launch trailers & creative strategy', target_location: 'United States, Europe, India',
@@ -1356,7 +1368,7 @@
         ai_software: {
             label: 'AI and software', industry: 'AI agents, SaaS, Fintech, Healthcare, E-commerce', company_size: '5-200 employees',
             offer: 'Custom AI agents, LLM automation & full-stack software', target_location: 'United States, Europe, India',
-            enabled_sources: ['show_hn', 'vc_funding', 'reddit', 'product_hunt', 'github'],
+            enabled_sources: ['show_hn', 'hn_freelance', 'vc_funding', 'reddit', 'product_hunt', 'yc_directory'],
             weight_gap: 35, weight_recency: 25, weight_fit: 25, weight_contact: 15,
         },
     };

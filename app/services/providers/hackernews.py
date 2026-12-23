@@ -2,7 +2,6 @@ import json
 import logging
 import re
 import time
-from urllib.parse import urlparse
 
 import aiohttp
 from pydantic import ValidationError
@@ -19,24 +18,17 @@ from app.services.providers.base import (
     strip_html,
 )
 
-from app.core.filters import DEFAULT_EXCLUDED_DOMAINS
 from app.schemas.lead import CONTEXT_MAX_LENGTH as CONTEXT_LIMIT
 from app.services.contacts import hidden_emails
+from app.services.providers.links import company_url, first_company_url as _first_company_url
+from app.services.scorer import needed_services
 
 logger = logging.getLogger(__name__)
 PER_PAGE = 15
 HN_BASE_URL = "https://hn.algolia.com/api/v1/search_by_date"
 KEYWORD_RE = re.compile(r"^[A-Za-z0-9.][A-Za-z0-9 +.#_-]{0,49}$")
-HREF_RE = re.compile(r'href=["\'](https://[^"\']+)["\']', re.IGNORECASE)
-URL_RE = re.compile(r"https://[^\s\"'<>)\]]+")
-NON_COMPANY_HOSTS = DEFAULT_EXCLUDED_DOMAINS
-
-
-def _is_company_host(url: str | None) -> bool:
-    if not url:
-        return False
-    host = (urlparse(url).hostname or "").lower()
-    return bool(host) and host not in NON_COMPANY_HOSTS
+# A search by date with no floor went back months once the week's posts were all stored.
+SHOW_MAX_AGE_SECONDS = 45 * 24 * 3600
 
 
 def _clean_snippet(raw: str | None, limit: int = 700) -> str | None:
@@ -79,7 +71,8 @@ class HackerNewsProvider:
     async def fetch_leads(self, keyword: str = "ai") -> list[LeadCreate]:
         if not KEYWORD_RE.fullmatch(keyword):
             raise ValueError("Invalid search keyword")
-        params = {"tags": "show_hn", "query": keyword, "hitsPerPage": PER_PAGE}
+        params = {"tags": "show_hn", "query": keyword, "hitsPerPage": PER_PAGE,
+                  "numericFilters": f"created_at_i>{int(time.time()) - SHOW_MAX_AGE_SECONDS}"}
         async with _hn_session() as session:
             payload = await _algolia_get(session, HN_BASE_URL, params, "Show HN")
 
@@ -98,13 +91,7 @@ class HackerNewsProvider:
             raw_external = str(item.get("url") or "").strip() or None
             raw_story = str(item.get("story_text") or "")
             raw_context = _clean_snippet(raw_story)
-            external_url = raw_external if _is_company_host(raw_external) else None
-            if not external_url and raw_story:
-                for raw_link in HREF_RE.findall(raw_story) + URL_RE.findall(raw_context or ""):
-                    cleaned = raw_link.rstrip(".,;)")
-                    if _is_company_host(cleaned):
-                        external_url = cleaned
-                        break
+            external_url = company_url(raw_external) or _first_company_url(raw_story, raw_context)
 
             # No link in the post says nothing about whether they need a demo, so no gap tag is guessed from it.
             tags = [keyword, "show_hn", "launch"]
@@ -124,13 +111,6 @@ class HackerNewsProvider:
             except ValidationError:
                 continue
         return leads
-
-def _first_company_url(html_text: str, plain_text: str) -> str | None:
-    for raw_link in HREF_RE.findall(html_text or "") + URL_RE.findall(plain_text or ""):
-        cleaned = raw_link.rstrip(".,;)")
-        if _is_company_host(cleaned):
-            return cleaned
-    return None
 
 
 # --- Launch HN --------------------------------------------------------------------------------------------------
@@ -154,6 +134,7 @@ def parse_launch_title(title: str) -> tuple[str | None, str | None]:
 
 
 LAUNCH_MAX_AGE_SECONDS = 90 * 24 * 3600
+LAUNCH_HITS = 100
 
 
 class LaunchHNProvider:
@@ -162,10 +143,11 @@ class LaunchHNProvider:
     async def fetch_leads(self, keyword: str = "ai") -> list[LeadCreate]:
         if not KEYWORD_RE.fullmatch(keyword):
             raise ValueError("Invalid search keyword")
+        every = keyword == "all"
         params = {
             "tags": "story",
-            "query": f"Launch HN {keyword}",
-            "hitsPerPage": PER_PAGE * 2,
+            "query": "Launch HN" if every else f"Launch HN {keyword}",
+            "hitsPerPage": LAUNCH_HITS,
             # Few launches match a narrow keyword, and newest-first would then reach back years.
             "numericFilters": f"created_at_i>{int(time.time()) - LAUNCH_MAX_AGE_SECONDS}",
         }
@@ -173,7 +155,7 @@ class LaunchHNProvider:
             payload = await _algolia_get(session, HN_BASE_URL, params, "Launch HN")
 
         leads: list[LeadCreate] = []
-        for item in payload["hits"][: PER_PAGE * 2]:
+        for item in payload["hits"][:LAUNCH_HITS]:
             if not isinstance(item, dict):
                 continue
             object_id = str(item.get("objectID") or "").strip()
@@ -184,8 +166,8 @@ class LaunchHNProvider:
             raw_story = str(item.get("story_text") or "")
             raw_context = _clean_snippet(raw_story)
             raw_external = str(item.get("url") or "").strip() or None
-            website = raw_external if _is_company_host(raw_external) else _first_company_url(raw_story, raw_context or "")
-            tags = [keyword, "launch_hn", "launch"]
+            website = company_url(raw_external) or _first_company_url(raw_story, raw_context)
+            tags = ["launch_hn", "launch"] if every else [keyword, "launch_hn", "launch"]
             if batch:
                 tags += ["yc", "funded"]
             try:
@@ -204,8 +186,6 @@ class LaunchHNProvider:
                 )
             except ValidationError:
                 continue
-            if len(leads) >= PER_PAGE:
-                break
         return leads
 
 
@@ -219,6 +199,7 @@ HIRING_THREAD_TITLE_RE = re.compile(r"^Ask HN: Who is hiring\? \((?P<month>[A-Za
 HIRING_THREAD_TTL_SECONDS = 6 * 3600
 HIRING_HITS = 40
 RECRUITER_RE = re.compile(r"\b(?:recruit(?:er|ing|ment)|staffing|talent agency)\b", re.IGNORECASE)
+SEEKER_RE = re.compile(r"\s*(?:location\b|seeking (?:work|freelance work|a role|employment)|for hire|available for)\b", re.IGNORECASE)
 EMAIL_TEXT_RE = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}\b")
 _hiring_thread: tuple[str, str, float] | None = None  # (story id, month, when found)
 
@@ -249,7 +230,7 @@ def parse_hiring_post(comment_html: str) -> dict | None:
         return None
     first_block = re.split(r"(?i)<p>|\n", comment_html or "", maxsplit=1)[0]
     headline = " ".join(strip_html(first_block).split())[:200] or flat[:200]
-    if RECRUITER_RE.search(headline):
+    if RECRUITER_RE.search(headline) or SEEKER_RE.match(headline):
         return None
     company = headline.split("|", 1)[0].strip(" -:")[:80] if "|" in headline else None
     emails = list(dict.fromkeys(e.lower() for e in EMAIL_TEXT_RE.findall(flat)))
@@ -306,4 +287,73 @@ class WhoIsHiringProvider:
             if len(leads) >= PER_PAGE:
                 break
         logger.info("Who is hiring (%s): %d posts kept", month, len(leads))
+        return leads
+
+
+# --- Paid work, not a job ---------------------------------------------------------------------------------------
+# Two monthly threads: "Freelancer? Seeking freelancer?", where a post that starts "SEEKING FREELANCER" is someone with
+# paid work to give (since October 2025 other members open it, not the whoishiring account, so it is found by title),
+# and the contract and part-time posts in "Who is hiring?".
+
+FREELANCE_THREAD_RE = re.compile(r"^Ask HN: Freelancer\? Seeking freelancer\?", re.IGNORECASE)
+SEEKING_FREELANCER_RE = re.compile(r"^\W*seeking (?:a )?(?:freelancers?|contractors?|agency|studio)\b", re.IGNORECASE)
+CONTRACT_POST_RE = re.compile(r"\b(?:contract(?:or)?|freelance|part[- ]time|project[- ]based)\b", re.IGNORECASE)
+CLOSED_POST_RE = re.compile(r"\b(?:no longer accepting|applications? closed|position filled|commission[- ]only|student)\b", re.IGNORECASE)
+FREELANCE_THREADS = 3
+FREELANCE_MAX_AGE_SECONDS = 70 * 24 * 3600
+
+
+def _is_paid_request(text: str) -> bool:
+    if CLOSED_POST_RE.search(text[:400]):
+        return False
+    return bool(SEEKING_FREELANCER_RE.match(text) or CONTRACT_POST_RE.search(text[:200]))
+
+
+class HNFreelanceProvider:
+    source_name = "hn_freelance"
+
+    async def fetch_leads(self, keyword: str = "all") -> list[LeadCreate]:
+        async with _hn_session() as session:
+            params = {"tags": "story", "query": '"seeking freelancer"', "hitsPerPage": 10,
+                      "numericFilters": f"created_at_i>{int(time.time()) - FREELANCE_MAX_AGE_SECONDS}"}
+            threads = await _algolia_get(session, HN_BASE_URL, params, "Seeking freelancer")
+            ids = [str(t.get("objectID") or "") for t in threads["hits"]
+                   if isinstance(t, dict) and FREELANCE_THREAD_RE.match(str(t.get("title") or ""))]
+            asks = [(i, "seeking freelancer") for i in ids if i.isdigit()][:FREELANCE_THREADS]
+            hiring_id, _ = await _latest_hiring_thread(session)
+            asks += [(hiring_id, word) for word in ("contract", "freelance", "part-time")]
+            hits: dict[str, tuple[str, dict]] = {}
+            for story_id, words in asks:
+                params = {"tags": f"comment,story_{story_id}", "query": words, "hitsPerPage": 100}
+                payload = await _algolia_get(session, HN_SEARCH_URL, params, "Paid work on HN")
+                hits.update({str(h.get("objectID") or ""): (story_id, h) for h in payload["hits"] if isinstance(h, dict)})
+
+        leads: list[LeadCreate] = []
+        for object_id, (story_id, item) in hits.items():
+            post = parse_hiring_post(str(item.get("comment_text") or ""))
+            # Top-level comments are the posts; replies are questions and chatter.
+            if not object_id.isdigit() or str(item.get("parent_id") or "") != story_id or not post or not _is_paid_request(post["text"]):
+                continue
+            # The headline says what the work is; a post that starts "SEEKING FREELANCER" may say it further down.
+            services = needed_services(post["headline"])
+            if not services and SEEKING_FREELANCER_RE.match(post["text"]):
+                services = needed_services(post["text"])
+            if not services:
+                continue
+            contact = f" Contact: {', '.join(post['emails'])}" if post["emails"] else ""
+            company = post["company"] if post["company"] and not SEEKING_FREELANCER_RE.match(post["company"]) else None
+            try:
+                leads.append(LeadCreate(
+                    title=clip_text(post["headline"]),
+                    url=f"https://news.ycombinator.com/item?id={object_id}",
+                    source="HN Freelance",
+                    author=clip_text(strip_html(str(item.get("author") or ""))) or None,
+                    company_name=clip_text(company) if company else None,
+                    tech_stack=["hn_freelance", "paid_request", *services],
+                    website_url=post["website"],
+                    raw_context=post["text"][: CONTEXT_LIMIT - len(contact)] + contact,
+                    published_at=parse_source_date(item.get("created_at_i") or item.get("created_at")),
+                ))
+            except ValidationError:
+                continue
         return leads

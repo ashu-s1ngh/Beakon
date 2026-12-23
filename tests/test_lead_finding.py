@@ -1,0 +1,250 @@
+"""2026-12-23: the new sources, one lead per company, grounded website search, and scans that do run when hosted."""
+import asyncio
+import importlib.util
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+from app import main
+from app.core.config import settings
+from app.core.filters import host_matches_company, is_excluded_host, is_large_company, site_key
+from app.db.models import Lead, ScanRun
+from app.schemas.lead import LeadCreate
+from app.services import automation, enrichment, keep_awake
+from app.services.enrichment import _company_names, _extract_first_search_candidate
+from app.services.leads import save_new_leads
+from app.services.providers import RateLimitError, creative_jobs, get_provider, hackernews, list_sources
+from app.services.providers.creative_jobs import CreativeJobsProvider, _job_lead
+from app.services.providers.github_launches import GitHubLaunchesProvider
+from app.services.providers.launches import parse_funding_title
+from app.services.providers.links import first_company_url
+from app.services.providers.yc import YCDirectoryProvider, recent_batches
+from app.services.radar import AGENCY_MODE_PRESETS, search_plan
+from app.services.scorer import needed_services
+
+NOW = datetime.now(timezone.utc)
+
+
+def lead_in(url, website=None, tags=(), title="Acme launches"):
+    return LeadCreate(title=title, url=url, source="Show HN", website_url=website, tech_stack=list(tags))
+
+
+@pytest.mark.parametrize(("title", "company"), [
+    ("Acme raises $4M seed to automate invoices", "Acme"),
+    ("Berlin-based startup Nordlicht secures \u20ac3.5 million for solar", "Nordlicht"),
+    ("Exclusive: Fintech startup Kosh raises Rs 12 crore", "Kosh"),
+    ("Sweden\u2019s Einride secures over \u20ac18.7 million in financing", "Einride"),
+    ("Ice Cream Brand HOCCO Bags \u20b9400 Cr To Expand Pan-India", "HOCCO"),
+    ("Exclusive: Rio Innobev set to raise Rs 41 Cr at 2X valuation jump", "Rio Innobev"),
+    ("[Update] Exclusive: Traya Raises \u20b9400 Cr From Verlinvest", "Traya"),
+    ("Deeptech\u2019s Gravity Check, Traya Nets \u20b9400 Cr & More", None),
+    ("Why most founders get pricing wrong", None),
+    ("Summit Ventures closes $400M fund", None),
+    ("Giant raises $900M at a $10B valuation", None),
+    ("YC Winter 2027 applications are open", None),
+])
+def test_only_headlines_of_one_company_raising_become_leads(title, company):
+    parsed = parse_funding_title(title)
+    assert (parsed[0] if parsed else None) == company
+
+
+def test_one_company_is_stored_once_unless_it_asks_for_paid_work(session_factory):
+    async def scenario():
+        async with session_factory() as db:
+            first = await save_new_leads(db, [
+                lead_in("https://news.ycombinator.com/item?id=1", "https://acme.io"),
+                lead_in("https://www.producthunt.com/posts/acme", "https://www.acme.io/launch"),
+            ])
+            again = await save_new_leads(db, [lead_in("https://github.com/acme/acme", "https://acme.io")])
+            asking = await save_new_leads(db, [
+                lead_in("https://news.ycombinator.com/item?id=9", "https://acme.io", ["paid_request"]),
+            ])
+            none = await save_new_leads(db, [lead_in(f"https://news.ycombinator.com/item?id=2{i}") for i in range(2)])
+            return len(first), len(again), len(asking), len(none)
+
+    assert asyncio.run(scenario()) == (1, 0, 1, 2)
+
+
+def test_hosts():
+    assert is_excluded_host("docs.github.com") and not is_excluded_host("notgithub.com")
+    assert site_key("https://www.acme.io/x?y=1") == "acme.io" and site_key("https://acme.github.io") is None
+    assert host_matches_company("getacme.com", "Acme") and host_matches_company("www.acme.ai", "Acme AI")
+    assert not host_matches_company("www.trekbikes.com", "Bicycle")
+    assert is_large_company("https://openai.com/x") and not is_large_company("https://acme.com")
+    assert first_company_url('<p>See https:&#x2F;&#x2F;acme.io&#x2F;demo</p>') == "https://acme.io/demo"
+
+
+def test_a_search_result_must_carry_the_companys_name():
+    lead = Lead(title="Show HN: Bicycle \u2013 a fast build tool", url="https://news.ycombinator.com/item?id=1", author="jo")
+    assert _company_names(lead) == ["Bicycle"]
+    results = "[Trek](https://www.trekbikes.com/) [Bicycle](https://bicycle.dev/docs)"
+    assert _extract_first_search_candidate(results, ["Bicycle"]) == "https://bicycle.dev"
+    assert _extract_first_search_candidate("[Trek](https://www.trekbikes.com/)", ["Bicycle"]) is None
+
+
+def test_a_guessed_site_must_say_what_the_lead_says(monkeypatch):
+    pages = {
+        "https://nootie.com": b"<title>nootie.com is for sale</title>",
+        "https://nootie.in": b"<title>Nootie</title><p>Shampoo and grooming for dogs and cats</p>",
+    }
+
+    async def fake_fetch(session, url, **kwargs):
+        return pages.get(url)
+
+    monkeypatch.setattr(enrichment, "fetch_with_safe_redirects", fake_fetch)
+    lead = Lead(title="Nootie raises Rs 11 Cr", url="https://entrackr.com/a", company_name="Nootie",
+                raw_context="The brand sells grooming products and shampoo for pets.")
+    assert asyncio.run(enrichment._guess_site(None, lead)) == "https://nootie.in"
+    lead.raw_context = "Quarterly satellite telemetry"
+    assert asyncio.run(enrichment._guess_site(None, lead)) is None
+
+
+def test_section_addresses_lead_to_the_main_site():
+    assert enrichment._normalize_root("https://careers.acme.io/jobs/1") == "https://acme.io"
+    assert enrichment._normalize_root("https://www.acme.io/x") == "https://www.acme.io"
+    assert enrichment._normalize_root("https://app.co.uk/x") == "https://app.co.uk"
+
+
+def test_paid_work_on_hn_is_told_from_jobs_and_closed_posts():
+    assert hackernews._is_paid_request("SEEKING FREELANCER | Remote | Landing page")
+    assert hackernews._is_paid_request("Acme | Webflow designer | REMOTE | Contract")
+    assert not hackernews._is_paid_request("Acme | Webflow designer | REMOTE | Full-time")
+    assert not hackernews._is_paid_request("APPLICATIONS CLOSED Acme | Webflow designer | Contract")
+
+
+def test_services_asked_for():
+    assert "needs_film" in needed_services("Need a video editor for a launch film")
+    assert "needs_web" in needed_services("Looking for someone to build a landing page")
+    assert "needs_software" in needed_services("WhatsApp automation for our clinic")
+    assert not needed_services("Night nurse in Ohio")
+
+
+def test_every_scan_varies_and_one_list_sources_are_asked_once():
+    words = ["saas", "ai tools", "devtools"]
+    rounds = [search_plan("show_hn", words, turn=t) for t in range(5)]
+    assert all(r[:3] == words for r in rounds) and len({r[3] for r in rounds}) == 5
+    assert search_plan("reddit", words) == ["saas,ai tools,devtools"]
+    for source in AGENCY_MODE_PRESETS["full_service"]["enabled_sources"]:
+        assert source in list_sources() and get_provider(source).source_name and search_plan(source, words)
+
+
+def test_yc_companies():
+    assert recent_batches(datetime(2026, 12, 23, tzinfo=timezone.utc), 5) == [
+        "fall-2026", "summer-2026", "spring-2026", "winter-2026", "fall-2025"]
+    company = {"name": "Acme", "website": "http://acme.io", "slug": "acme", "team_size": 3, "status": "Active",
+               "batch": "Fall 2026", "one_liner": "Invoices, done", "launched_at": int(NOW.timestamp()) - 9999}
+    lead = YCDirectoryProvider._lead(company)
+    assert lead.website_url == "https://acme.io" and lead.company_name == "Acme" and "funded" in lead.tech_stack
+    assert YCDirectoryProvider._lead({**company, "team_size": 400}) is None
+    assert YCDirectoryProvider._lead({**company, "website": ""}) is None
+
+
+def test_github_launches_keep_products_of_teams_only():
+    repo = {"name": "acme", "description": "Invoices", "html_url": "https://github.com/acmehq/acme", "homepage": "https://acme.io/docs",
+            "owner": {"type": "Organization", "login": "acmehq"}, "created_at": "2026-12-01T00:00:00Z"}
+    assert GitHubLaunchesProvider._lead(repo).website_url == "https://acme.io"
+    assert GitHubLaunchesProvider._lead({**repo, "homepage": "https://acme.github.io"}) is None
+    assert GitHubLaunchesProvider._lead({**repo, "owner": {"type": "User", "login": "jo"}}) is None
+
+
+def test_job_posts():
+    job = {"company": "Acme", "url": "https://remotive.com/jobs/1", "text": "<p>Cut our ads.</p>", "published": NOW}
+    paid = _job_lead(title="Video Editor", kind="freelance", **job)
+    assert {"paid_request", "needs_film"} <= set(paid.tech_stack)
+    assert "paid_request" not in _job_lead(title="Video Editor", kind="full time", **job).tech_stack
+    assert _job_lead(title="Staff Accountant", kind="contract", **job) is None
+    assert _job_lead(title="Video Editor", kind="contract", **{**job, "published": NOW - timedelta(days=90)}) is None
+
+
+def test_one_dead_job_board_does_not_hide_the_others(monkeypatch):
+    async def fake_fetch(session, url, **kwargs):
+        if "remotive" in url:
+            return json.dumps({"jobs": [{"title": "Motion Designer", "company_name": "Acme", "job_type": "contract",
+                                         "url": "https://remotive.com/jobs/1", "description": "x"}]}).encode()
+        raise RateLimitError("limit")
+
+    monkeypatch.setattr(creative_jobs, "fetch_with_safe_redirects", fake_fetch)
+    assert [x.company_name for x in asyncio.run(CreativeJobsProvider().fetch_leads("all"))] == ["Acme"]
+
+
+def test_a_limit_part_way_keeps_the_leads_already_found(client, monkeypatch):
+    asked = []
+
+    class Fake:
+        async def fetch_leads(self, keyword):
+            asked.append(keyword)
+            if len(asked) == 2:
+                raise RateLimitError("limit")
+            return [lead_in("https://news.ycombinator.com/item?id=77")]
+
+    monkeypatch.setattr("app.api.leads.get_provider", lambda source: Fake())
+    answer = client.post("/leads/sync?source=show_hn&keyword=radar")
+    assert answer.status_code == 200 and len(answer.json()) == 1 and len(asked) == 2
+    lead_id = answer.json()[0]["id"]
+    assert client.get(f"/leads/{lead_id}").json()["id"] == lead_id
+    assert client.get("/leads/999999").status_code == 404
+
+
+# --- hosted on a free plan --------------------------------------------------------------------------------------
+
+def test_hosted_jobs_are_added_only_on_a_host(monkeypatch):
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    main.add_hosted_jobs(scheduler)
+    assert scheduler.get_jobs() == []
+    monkeypatch.setattr(settings, "RENDER_EXTERNAL_URL", "https://leads.example.com")
+    main.add_hosted_jobs(scheduler)
+    assert {job.id for job in scheduler.get_jobs()} == {"catch_up_scan", "keep_awake"}
+    monkeypatch.setattr(settings, "KEEP_AWAKE", False)
+    other = AsyncIOScheduler(timezone="UTC")
+    main.add_hosted_jobs(other)
+    assert {job.id for job in other.get_jobs()} == {"catch_up_scan"}
+
+
+def test_ping_refuses_a_private_address():
+    assert asyncio.run(keep_awake.ping_self("http://127.0.0.1:8000")) is False
+
+
+@pytest.mark.parametrize(("minutes_ago", "scans"), [(None, 1), (180, 1), (10, 0)])
+def test_catch_up_scan_runs_only_when_none_ran_lately(session_factory, monkeypatch, minutes_ago, scans):
+    ran = []
+
+    async def fake_scan():
+        ran.append(1)
+
+    async def scenario():
+        if minutes_ago is not None:
+            async with session_factory() as db:
+                db.add(ScanRun(source="show_hn", keyword="saas", status="success", started_at=NOW - timedelta(minutes=minutes_ago)))
+                await db.commit()
+        await automation.catch_up_scan(timedelta(minutes=60))
+
+    monkeypatch.setattr(automation, "session_factory", session_factory)
+    monkeypatch.setattr(automation, "auto_sync_github_gigs", fake_scan)
+    asyncio.run(scenario())
+    assert len(ran) == scans
+
+
+def test_migration_moves_saved_settings_and_back(monkeypatch):
+    path = next((Path(__file__).resolve().parents[1] / "alembic" / "versions").glob("q8f9a0b1c2d3*.py"))
+    spec = importlib.util.spec_from_file_location("full_service_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE radar_configs (id INTEGER PRIMARY KEY, agency_mode VARCHAR, enabled_sources JSON)"))
+        conn.execute(migration.configs.insert().values(id=1, agency_mode="video_creative", enabled_sources=["show_hn", "github"]))
+        monkeypatch.setattr(migration, "op", Operations(MigrationContext.configure(conn)))
+        monkeypatch.setattr(migration, "context", type("C", (), {"is_offline_mode": staticmethod(lambda: False)}))
+        migration.upgrade()
+        row = conn.execute(sa.select(migration.configs)).one()
+        assert row.agency_mode == "full_service" and "github" not in row.enabled_sources
+        assert {"show_hn", "creative_jobs", "hn_freelance"} <= set(row.enabled_sources)
+        migration.downgrade()
+        row = conn.execute(sa.select(migration.configs)).one()
+        assert row.agency_mode == "video_creative" and "creative_jobs" not in row.enabled_sources

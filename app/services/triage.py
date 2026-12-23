@@ -9,9 +9,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.filters import build_excluded_domains
+from app.core.filters import build_excluded_domains, is_excluded_host
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, RadarConfig
+from app.schemas.lead import TAGS_MAX_COUNT
 from app.services.llm import generate_structured_json
 from app.services.radar import blend_with_ai, calculate_radar_score, set_lead_score
 from app.services.scorer import ProgressionEngine
@@ -48,6 +49,9 @@ class TriageItem(BaseModel):
     company_name: Optional[str] = Field(
         default=None, description="Clean company or product name if identifiable."
     )
+    best_offer: Optional[str] = Field(
+        default=None, description="Which service to pitch first: film, web or software. Null when unclear."
+    )
     domain_hint: Optional[str] = Field(
         default=None, description="Bare domain if explicitly mentioned (e.g. acme.ai), else null."
     )
@@ -60,10 +64,27 @@ class BatchTriageResponse(BaseModel):
     items: list[TriageItem]
 
 
+TRIAGE_BATCHES_PER_SCAN = 5
+
+
+async def triage_backlog(db: AsyncSession, radar_config: RadarConfig | None, batches: int = TRIAGE_BATCHES_PER_SCAN) -> int:
+    """Triage batch after batch until nothing is left, the model stops answering, or `batches` are done. A scan
+    stores far more than one batch, and the leads past the first fifteen used to stay unscored."""
+    total = 0
+    for number in range(batches):
+        done = await auto_triage_new_leads(db, radar_config, cooldown=number == 0)
+        if not done:
+            break
+        total += done
+    return total
+
+
 async def auto_triage_new_leads(
     db: AsyncSession,
     radar_config: RadarConfig | None,
     batch_size: int = 15,
+    *,
+    cooldown: bool = True,
 ) -> int:
     """
     Batch-qualify, score, and filter untriaged leads in ONE LLM call.
@@ -81,7 +102,7 @@ async def auto_triage_new_leads(
 
     global _last_triage_at
     now_mono = time.monotonic()
-    if _last_triage_at and (now_mono - _last_triage_at) < TRIAGE_COOLDOWN_SECONDS:
+    if cooldown and _last_triage_at and (now_mono - _last_triage_at) < TRIAGE_COOLDOWN_SECONDS:
         return 0
 
     def _candidate_urls(lead: Lead) -> list[str]:
@@ -114,6 +135,17 @@ async def auto_triage_new_leads(
             "Active Mode: AI & SOFTWARE AGENCY. Prioritize companies seeking AI automation, custom AI agents, "
             "LLM/RAG workflows, or full-stack engineering help, or funded startups scaling software products. "
             "Filter out freelance developers/job seekers, tutorials, and generic AI news."
+        )
+    elif agency_mode == "full_service":
+        mode_guidance = (
+            "Active Mode: FILM, WEB AND SOFTWARE STUDIO. The studio sells three things: film (ad and launch films, "
+            "product shoots, UGC, podcasts), web (websites, landing pages, stores) and software (internal tools, "
+            "dashboards, CRMs, WhatsApp automations), for projects of roughly 450 to 2,400 US dollars. Best: someone "
+            "asking to pay for one of these now, freelance or contract. Next: a small company with its own product and "
+            "money to spend (funded, or selling) that just launched, raised or is growing. Score low: large companies "
+            "with in-house studios, hobby and pure open-source projects with nothing to sell, funds and investors, "
+            "news articles, job seekers and other freelancers or agencies offering the same services. "
+            "Set best_offer to film, web or software: the one this lead most plausibly needs now."
         )
     else:
         mode_guidance = (
@@ -165,12 +197,17 @@ async def auto_triage_new_leads(
         lead.ai_score = item.ai_score
         lead.icp_fit = item.icp_fit
 
+        offer = (item.best_offer or "").strip().lower()
+        if item.is_buyer_signal and offer in {"film", "web", "software"}:
+            kept = [t for t in (lead.tech_stack or []) if not t.startswith("pitch_")]
+            lead.tech_stack = [*kept[:TAGS_MAX_COUNT - 1], f"pitch_{offer}"]
+
         if item.company_name and not lead.company_name:
             lead.company_name = item.company_name.strip()[:255]
 
         excluded_hosts = build_excluded_domains(getattr(radar_config, "excluded_domains", None))
         current_host = (urlparse(lead.website_url).hostname or "").lower() if lead.website_url else ""
-        if current_host in excluded_hosts:
+        if current_host and is_excluded_host(current_host, excluded_hosts):
             lead.website_url = None
         if item.domain_hint and not lead.website_url:
             clean_domain = (
@@ -185,7 +222,7 @@ async def auto_triage_new_leads(
                 "." in clean_domain
                 and " " not in clean_domain
                 and len(candidate_url) <= 512
-                and cand_host not in excluded_hosts
+                and not is_excluded_host(cand_host, excluded_hosts)
                 and is_public_https_url(candidate_url)
                 and domain_is_grounded(cand_host, lead)
             ):

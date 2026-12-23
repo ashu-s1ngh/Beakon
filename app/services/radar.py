@@ -4,7 +4,8 @@ from typing import Iterable
 from urllib.parse import urlparse
 
 from app.db.models import Lead, RadarConfig
-from app.services.scorer import ProgressionEngine, detect_intent_cues, is_job_seeker_signal
+from app.core.filters import is_large_company
+from app.services.scorer import PAID_REQUEST_TAG, ProgressionEngine, detect_intent_cues, is_job_seeker_signal
 
 LOCATION_SYNONYMS: dict[str, tuple[str, ...]] = {
     "india": ("india", "indian", "bengaluru", "bangalore", "mumbai", "delhi", "gurgaon", "gurugram", "hyderabad", "pune", "chennai", "noida", ".in"),
@@ -32,11 +33,26 @@ AGENCY_MODE_PRESETS: dict[str, dict] = {
         "company_size": "5-200 employees",
         "offer": "Custom AI agents, LLM automation & full-stack software",
         "target_location": "United States, Europe, India",
-        "enabled_sources": ["show_hn", "vc_funding", "reddit", "product_hunt", "github"],
+        "enabled_sources": ["show_hn", "hn_freelance", "vc_funding", "reddit", "product_hunt", "yc_directory"],
         "weight_gap": 35,
         "weight_recency": 25,
         "weight_fit": 25,
         "weight_contact": 15,
+    },
+    "full_service": {
+        "label": "Film, Web & Software Studio",
+        "industry": "SaaS, AI tools, Developer tools, E-commerce, Consumer apps",
+        "company_size": "2-50 employees",
+        "offer": "Launch and ad films, websites and stores, internal tools and automations",
+        "target_location": "United States, Europe, India",
+        "enabled_sources": [
+            "creative_jobs", "hn_freelance", "reddit", "yc_directory", "launch_hn", "vc_funding", "product_hunt",
+            "show_hn", "github_launches", "hn_hiring",
+        ],
+        "weight_gap": 35,
+        "weight_recency": 25,
+        "weight_fit": 20,
+        "weight_contact": 20,
     },
 }
 
@@ -100,6 +116,38 @@ def build_radar_search_keywords(config: RadarConfig | None, max_keywords: int = 
     return keywords or ["saas"]
 
 
+# --- Which searches a scan makes ----------------------------------------------------------------------------------
+
+# Products of every kind Monokle can film, build a site for or automate. The same three words every hour kept finding
+# the same posts; one of these is added to each round, in turn.
+VARIETY_KEYWORDS: tuple[str, ...] = (
+    "app", "startup", "marketplace", "ecommerce", "shopify", "mobile app", "platform", "fintech", "health",
+    "education", "crm", "travel", "food", "hardware", "game", "music", "real estate", "analytics", "no-code", "agency",
+)
+HIRING_KEYWORDS: tuple[str, ...] = ("marketing", "video", "design", "growth", "content", "website", "automation")
+# These read one list, whatever the keyword: asking once is enough.
+ONE_LIST_SOURCES: frozenset[str] = frozenset({
+    "product_hunt", "vc_funding", "rss", "yc_directory", "github_launches", "creative_jobs", "hn_freelance", "reddit",
+})
+
+
+def search_plan(source: str, keywords: list[str], *, turn: int = 0) -> list[str]:
+    """The searches one scan of `source` makes for the saved ideal customer. `turn` counts up from scan to scan, so
+    the words that vary come round in order; the customer's own first words are always asked."""
+    if source in ONE_LIST_SOURCES:
+        return [",".join(keywords)]
+    if source == "launch_hn":
+        return ["all"]  # a few launches a week: every one is worth seeing, and a keyword hid most of them
+    if source == "hn_hiring":
+        return [HIRING_KEYWORDS[(turn * 2 + i) % len(HIRING_KEYWORDS)] for i in range(2)] + keywords[:1]
+    if source == "show_hn":
+        extra = [k for k in VARIETY_KEYWORDS if k not in keywords]
+        return keywords[:3] + [extra[turn % len(extra)]]
+    if source == "github":
+        return keywords
+    return keywords[:1]
+
+
 def build_radar_search_keyword(config: RadarConfig | None) -> str:
     """Pick a safe primary search keyword from the saved Radar ICP."""
     return build_radar_search_keywords(config, max_keywords=1)[0]
@@ -152,9 +200,11 @@ def _contact_subscore(lead: Lead) -> tuple[float, str | None]:
         return 1.0, "Verified contact email (MX)"
     if lead.contact_email:
         return 0.7, "Public contact email found"
+    if lead.website_url:
+        return 0.5, "Website known"  # research can find people and an address there
     author = (lead.author or "").strip()
     if author and author.lower() not in {"unknown", "unknown author"}:
-        return 0.4, "Author handle available"
+        return 0.3, "Author handle available"
     return 0.1, None
 
 
@@ -185,7 +235,11 @@ def calculate_radar_score(
 
     cues = detect_intent_cues(lead.title or "", lead.source or "", list(lead.tech_stack or []))
     skill_signal = engine.max_skill_signal(list(lead.tech_stack or []))
-    if cues:
+    paid_request = PAID_REQUEST_TAG in (lead.tech_stack or []) and not job_seeker
+    if paid_request:
+        gap_score = 1.0
+        reasons.extend(cues[:3])
+    elif cues:
         gap_score = min(1.0, 0.4 + 0.25 * len(cues))
         reasons.extend(cues[:3])
     elif skill_signal > 0:
@@ -215,7 +269,13 @@ def calculate_radar_score(
     if matched_offer:
         fit_score += 0.25
         reasons.append(f"Offer match: {matched_offer[0]}")
+    if paid_request:
+        fit_score = max(fit_score, 0.8)  # they are asking for the work itself, whatever their industry
     fit_score = min(1.0, fit_score)
+
+    large = is_large_company(lead.website_url)
+    if large:
+        reasons.append("Filtered: large company")
 
     contact_score, contact_reason = _contact_subscore(lead)
     if contact_reason:
@@ -239,7 +299,7 @@ def calculate_radar_score(
 
     score_100 = min(100, max(0, round(weighted * 100)))
 
-    if job_seeker:
+    if job_seeker or large:
         score_100 = min(score_100, 20)
     elif fit_score == 0.0:
         score_100 = min(score_100, 35)

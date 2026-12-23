@@ -266,7 +266,7 @@ def test_network_error_text_reaches_the_log_only(client, broken_github, caplog, 
     assert (response.status_code, response.json()) == (502, {"detail": "Could not fetch leads from GitHub."})
     assert OUTSIDE in caplog.text  # the cause is logged with the fixed sentence
     assert asyncio.run(auto_sync_github_gigs()) is None
-    assert job_lines(caplog) == [("ERROR", f"Background sync failed: {REQUEST_FAILED}", None)] and "".join(capsys.readouterr()) == ""
+    assert job_lines(caplog) == [("ERROR", f"Background sync failed for github: {REQUEST_FAILED}", None)] and "".join(capsys.readouterr()) == ""
     assert len(broken_github[0].calls) == 2 and client.get("/leads/").json() == []
 
 
@@ -407,7 +407,7 @@ def test_refused_answer_gets_the_fixed_502_and_nothing_is_stored(client, fake_gi
     assert sentence in caplog.text
     assert asyncio.run(auto_sync_github_gigs()) is None
     printed = "".join(capsys.readouterr())
-    assert job_lines(caplog) == [("ERROR", f"Background sync failed: {sentence}", None)] and printed == ""
+    assert job_lines(caplog) == [("ERROR", f"Background sync failed for github: {sentence}", None)] and printed == ""
     assert MARKER not in response.text + caplog.text + printed
     assert client.get("/leads/").json() == []
 
@@ -678,7 +678,7 @@ def test_refused_token_is_named_in_the_log_and_the_job_line_only(client, fake_gi
     ]
     assert asyncio.run(auto_sync_github_gigs()) is None
     printed = "".join(capsys.readouterr())
-    assert job_lines(caplog) == [("ERROR", f"Background sync failed: {TOKEN_REFUSED}", None)] and printed == ""
+    assert job_lines(caplog) == [("ERROR", f"Background sync failed for github: {TOKEN_REFUSED}", None)] and printed == ""
     shown = f"{raised.value} {raised.value!r} {response.text} {caplog.text} {printed}"
     assert TOKEN not in shown and MARKER not in shown and github.content.handed_out == 0
     assert len(github.calls) == 3 and client.get("/leads/").json() == []  # one request for each try, none repeated without the token
@@ -2608,24 +2608,26 @@ def test_job_read_anew_with_an_hour_in_the_cooldown_setting_still_runs_twice_in_
 # to one of these, fails this test until the list is changed, openly; S20a added `ProviderError` to the third so.
 # Session 37 added the hot-lead alert (TODO P3.3): it posts only to a Discord or Slack webhook the config allows;
 # and `asyncio`, only to name CancelledError so a shutdown mid-scan is logged in one line (TODO P4.1).
+# 2026-12-23: `Lead` (scoring leads stored without a score), `timedelta` (how often each source is read),
+# `RateLimitError` (stop asking a source that refused), `search_plan` and `triage_backlog`.
 def test_job_module_imports_only_these_five_wherever_an_import_stands():
     tree = ast.parse((ROOT / "app" / "services" / "automation.py").read_text(encoding="utf-8"))
     imports = [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
     assert sorted(imports) == sorted([
         "import asyncio",
-        "from datetime import datetime, timezone",
+        "from datetime import datetime, timedelta, timezone",
         "import logging",
         "from sqlalchemy import select",
         "from sqlalchemy.exc import SQLAlchemyError",
-        "from app.db.models import RadarConfig, ScanRun",
+        "from app.db.models import Lead, RadarConfig, ScanRun",
         "from app.db.session import AsyncSessionLocal as session_factory",
         "from app.services.alerts import send_hot_lead_alert",
         "from app.services.github import GitHubProvider, ProviderError",
         "from app.services.leads import save_new_leads",
-        "from app.services.providers import ProviderError as SourceProviderError, get_provider",
-        "from app.services.radar import apply_radar_scoring, build_radar_search_keywords",
+        "from app.services.providers import ProviderError as SourceProviderError, RateLimitError as SourceRateLimitError, get_provider",
+        "from app.services.radar import apply_radar_scoring, build_radar_search_keywords, search_plan",
         "from app.services.scorer import ProgressionEngine",
-        "from app.services.triage import auto_triage_new_leads",
+        "from app.services.triage import triage_backlog",
     ])
 
 
@@ -2652,7 +2654,7 @@ def test_app_names_cooldown_on_these_three_lines_and_nowhere_else():
     assert named == [
         ("app/api/leads.py", "from app.services.limits import Cooldown, RateLimiter"),
         ("app/api/leads.py", "sync_cooldown = Cooldown(settings.SYNC_COOLDOWN_SECONDS)"),
-        ("app/api/leads.py", 'source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "launch_hn", "hn_hiring", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse")}'),
+        ("app/api/leads.py", 'source_cooldowns = {src: Cooldown(settings.SYNC_COOLDOWN_SECONDS) for src in ("show_hn", "launch_hn", "hn_hiring", "product_hunt", "vc_funding", "reddit", "youtube", "rss", "greenhouse", "yc_directory", "github_launches", "creative_jobs", "hn_freelance")}'),
         ("app/services/limits.py", "class Cooldown:"),
     ]
 
