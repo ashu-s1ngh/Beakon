@@ -262,6 +262,18 @@ def _extract_socials(text: str, existing: list[dict[str, str]] | None = None) ->
     return list(best.values())[:6]
 
 
+def _is_own_github(social: dict[str, str], lead: Lead, site_host: str, people: list[dict]) -> bool:
+    """False for a GitHub link that is somebody else's: sites credit the makers of their theme and icons, and one
+    such maker was once taken for the company. Other platforms' links are kept as found."""
+    if social["platform"] != "github" or social["url"] == lead.contact_social_url:
+        return True
+    plain = lambda text: re.sub(r"[^a-z0-9]", "", (text or "").lower())  # noqa: E731
+    handle = plain(social["url"].rstrip("/").rsplit("/", 1)[-1])
+    known = [plain(lead.company_name), plain(lead.author), plain((main_host(site_host).split(".") or [""])[0])]
+    known += [plain(p.get("name")) for p in people]
+    return any(len(k) >= 3 and (k in handle or (len(handle) >= 4 and handle in k)) for k in known)
+
+
 def _pick_best_email(candidates: list[str], site_host: str) -> str | None:
     ranked = _rank_emails([(c, "website") for c in candidates], site_host)
     return ranked[0]["email"] if ranked else None
@@ -484,36 +496,55 @@ GUESS_COMMON_WORDS = frozenset(
 )
 
 
+def _telling_words(lead: Lead, name: str) -> set[str]:
+    """The words of a lead's title and tagline that say what the product is, without its name and launch talk."""
+    words = set(re.findall(r"[a-z]{4,}", f"{lead.title or ''} {(lead.raw_context or '')[:400]}".lower()))
+    return words - GUESS_COMMON_WORDS - set(re.findall(r"[a-z]+", name.lower())) - {re.sub(r"[^a-z0-9]", "", name.lower())}
+
+
+async def _page_score(session: aiohttp.ClientSession, site: str, name: str, words: set[str]) -> int:
+    """How many of the telling words the page at `site` says; 0 when it doesn't say the name."""
+    try:
+        raw = await fetch_with_safe_redirects(session, site)
+    except Exception:
+        return 0
+    if not raw:
+        return 0
+    page = SCRIPT_STYLE_RE.sub(" ", raw.decode("utf-8", errors="ignore")[:400_000])
+    metas = " ".join(re.findall(r'<meta[^>]+content=["\']([^"\']+)', page, re.IGNORECASE))
+    text = f"{strip_html(page)} {metas}".lower()
+    if name.lower() not in text:
+        return 0
+    return sum(1 for word in words if re.search(rf"\b{word}\b", text))
+
+
 async def _guess_site(session: aiohttp.ClientSession, lead: Lead) -> str | None:
     """The company's site at the obvious address, taken only when the page there says what the lead says: its name and
     at least two telling words of its tagline. A parked page, or another company with that name, says neither."""
     name = (lead.company_name or "").strip()
     label = re.sub(r"[^a-z0-9]", "", name.lower())
-    words = {w for w in re.findall(r"[a-z]{4,}", f"{lead.title or ''} {(lead.raw_context or '')[:400]}".lower())}
-    words -= GUESS_COMMON_WORDS | set(re.findall(r"[a-z]+", name.lower())) | {label}
+    words = _telling_words(lead, name)
     if not 3 <= len(label) <= 24 or len(name.split()) > 3 or len(words) < 2 or not name.isascii():
         return None
     # "Plutas.ai" is its own address.
-    own = name.lower() if re.fullmatch(r"[a-z0-9-]+\.[a-z]{2,6}", name.lower()) else None
-    hosts = ([own] if own else []) + [label + end for end in GUESS_ENDINGS] + [f"get{label}.com"]
+    own = [name.lower()] if re.fullmatch(r"[a-z0-9-]+\.[a-z]{2,6}", name.lower()) else []
+    sites = [f"https://{host}" for host in [*own, *(label + end for end in GUESS_ENDINGS), f"get{label}.com"]]
+    scores = await asyncio.gather(*(_page_score(session, site, name, words) for site in sites))
+    best = max(range(len(sites)), key=lambda i: scores[i])
+    return sites[best] if scores[best] >= 2 else None
 
-    async def score(host: str) -> int:
-        try:
-            raw = await fetch_with_safe_redirects(session, f"https://{host}")
-        except Exception:
-            return 0
-        if not raw:
-            return 0
-        page = SCRIPT_STYLE_RE.sub(" ", raw.decode("utf-8", errors="ignore")[:400_000])
-        metas = " ".join(re.findall(r'<meta[^>]+content=["\']([^"\']+)', page, re.IGNORECASE))
-        text = f"{strip_html(page)} {metas}".lower()
-        if name.lower() not in text:
-            return 0
-        return sum(1 for word in words if re.search(rf"\b{word}\b", text))
 
-    scores = await asyncio.gather(*(score(host) for host in hosts))
-    best = max(range(len(hosts)), key=lambda i: scores[i])
-    return f"https://{hosts[best]}" if scores[best] >= 2 else None
+async def _search_site(session: aiohttp.ClientSession, lead: Lead) -> str | None:
+    """The web search's answer, when its page also says what the lead says. The name alone is not enough: "Cherrypick",
+    an AI design tool, was once taken for a toy shop called Cherrypick, and got a pitch about play walls."""
+    found = await _step_c_search_company_web(session, lead)
+    if not found:
+        return None
+    name = next((n for n in _company_names(lead) if host_matches_company(urlparse(found).hostname, n)), "")
+    words = _telling_words(lead, name)
+    if len(words) < 2:
+        return found  # the lead says nothing more to check against
+    return found if await _page_score(session, found, name, words) >= 2 else None
 
 
 async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead) -> str | None:
@@ -578,8 +609,10 @@ async def research_lead_website(
     if lead.enrichment_json and not force:
         try:
             cached = json.loads(lead.enrichment_json)
-            cached["cached"] = True
-            return cached
+            # Research that never got to read a site is tried again: keeping it meant one bad minute lasted for good.
+            if cached.get("pages_checked"):
+                cached["cached"] = True
+                return cached
         except Exception:
             pass
 
@@ -621,7 +654,7 @@ async def research_lead_website(
             discovered_socials = _extract_socials(lead.contact_social_url, discovered_socials)
 
         if not website:
-            website = await _guess_site(session, lead) or await _step_c_search_company_web(session, lead)
+            website = await _guess_site(session, lead) or await _search_site(session, lead)
 
         site_host = ""
         site_mx_verified = False
@@ -723,6 +756,7 @@ async def research_lead_website(
         top_found = next((p for p in people if p["email_status"] == "found" and seniority(p["role"]) >= 4), None)
         if top_found:
             contact_email, email_source = top_found["email"], "decision maker"
+        discovered_socials = [s for s in discovered_socials if _is_own_github(s, lead, site_host, people)]
         discovered_social = discovered_socials[0]["url"] if discovered_socials else (lead.contact_social_url or prof_social)
 
         mx_domain = contact_email.split("@", 1)[1] if (contact_email and "@" in contact_email) else site_host
@@ -771,7 +805,8 @@ async def research_lead_website(
             f"Signal ({lead.source}): {lead.title}\n"
             f"Website: {website or 'Not found'}\n"
             f"Our Offer: {offer_text}\n"
-            f"Homepage video: {VIDEO_FACT[hero_video]}\n\n"
+            f"Homepage video: {VIDEO_FACT[hero_video]}\n"
+            f"{'' if pages_checked else 'Their website was NOT read: make no claim about what it has or lacks.' + chr(10)}\n"
             f"Candidate Emails: {json.dumps([e['email'] for e in ranked_emails])}\n"
             f"People Found On Site: {json.dumps([{'name': p['name'], 'role': p['role']} for p in people])}\n\n"
             f"<scraped_data>\nContext: {lead.raw_context or 'N/A'}\n\n"
@@ -814,7 +849,7 @@ async def research_lead_website(
         founder_name, founder_role = people[0]["name"], people[0]["role"]
 
     merged_gaps = list(fallback_gaps)
-    if audit:
+    if audit and pages_checked:  # gaps on a site nobody read are made up
         for gap in audit.detected_gaps:
             if hero_video and MISSING_VIDEO_GAP_RE.search(gap):
                 continue

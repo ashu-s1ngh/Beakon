@@ -107,6 +107,7 @@ async def auto_sync_github_gigs():
                     if radar_cfg is not None:
                         apply_radar_scoring(saved_leads, radar_cfg, ProgressionEngine())
                         await _score_unscored(db, radar_cfg)
+                    await db.commit()  # the leads are safe before the slow AI pass
                     await triage_backlog(db, radar_cfg)
                 db.add(
                     ScanRun(

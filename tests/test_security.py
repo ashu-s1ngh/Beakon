@@ -554,8 +554,8 @@ def test_relative_sqlite_path_is_read_from_the_repo_folder_and_every_other_addre
 # address has no file, so the engine's address is compared too and no connection is made.
 def test_engine_is_built_from_the_anchored_address_and_no_second_engine_stands_beside_it():
     source = (ROOT / "app" / "db" / "session.py").read_text(encoding="utf-8")
-    line = "engine = create_async_engine(anchored_url(settings.DATABASE_URL), **engine_options(settings.DB_ECHO))"
-    assert source.split("\n").count(line) == 1 and source.count("create_async_engine(") == 1
+    line = "engine = create_async_engine(DATABASE, **engine_options(settings.DB_ECHO), **pool_options(DATABASE))"
+    assert source.split("\n").count(line) == 1 and source.count("DATABASE = anchored_url(settings.DATABASE_URL)\n") == 1 and source.count("create_async_engine(") == 1
     assert engine.url == anchored_url(settings.DATABASE_URL)
 
 

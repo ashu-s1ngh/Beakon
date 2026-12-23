@@ -293,8 +293,10 @@ async def research_lead(
 
     radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
 
+    profile = await load_profile(db)
+    await db.commit()  # gives the connection back while the websites are read
     try:
-        result = await research_lead_website(lead, radar_cfg, force=force, profile=await load_profile(db))
+        result = await research_lead_website(lead, radar_cfg, force=force, profile=profile)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
 
@@ -516,6 +518,7 @@ async def sync_github_leads(
 
     started_at = datetime.now(timezone.utc)
     fetched_leads = []
+    await db.commit()  # gives the connection back: none is held open while the source is read, which can take a minute
     if source == "github":
         github_provider = GitHubProvider()
         try:
@@ -574,6 +577,7 @@ async def sync_github_leads(
             radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
         if radar_cfg is not None:
             apply_radar_scoring(saved, radar_cfg, ProgressionEngine())
+        await db.commit()  # the leads are safe before the slow AI pass
         if triage:
             await triage_backlog(db, radar_cfg)
         await db.commit()

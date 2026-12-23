@@ -34,7 +34,13 @@ def anchored_url(value: str) -> URL:
         return url
     return url.set(database=str(ROOT / name))
 
-engine = create_async_engine(anchored_url(settings.DATABASE_URL), **engine_options(settings.DB_ECHO))
+def pool_options(url: URL) -> dict:
+    """A hosted Postgres closes connections it finds idle, and a scan then failed on a dead one (seen live,
+    2026-12-23: InterfaceError). Each connection is tried before use, and none is kept longer than four minutes."""
+    return {"pool_pre_ping": True, "pool_recycle": 240} if url.get_backend_name() == "postgresql" else {}
+
+DATABASE = anchored_url(settings.DATABASE_URL)
+engine = create_async_engine(DATABASE, **engine_options(settings.DB_ECHO), **pool_options(DATABASE))
 
 # Shared with the test fixture so test sessions cannot drift from the real ones.
 SESSION_OPTIONS = dict(autoflush=False, expire_on_commit=False, class_=AsyncSession)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.engine import make_url
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -15,6 +16,7 @@ from app import main
 from app.core.config import settings
 from app.core.filters import host_matches_company, is_excluded_host, is_large_company, site_key
 from app.db.models import Lead, ScanRun
+from app.db.session import pool_options
 from app.schemas.lead import LeadCreate
 from app.services import automation, enrichment, keep_awake
 from app.services.enrichment import _company_names, _extract_first_search_candidate
@@ -103,6 +105,54 @@ def test_a_guessed_site_must_say_what_the_lead_says(monkeypatch):
     assert asyncio.run(enrichment._guess_site(None, lead)) == "https://nootie.in"
     lead.raw_context = "Quarterly satellite telemetry"
     assert asyncio.run(enrichment._guess_site(None, lead)) is None
+
+
+def test_a_namesake_found_by_search_is_refused(monkeypatch):
+    page = b"<title>Cherrypick</title><p>Magic Playwall and decor for kids</p>"
+
+    async def fake_fetch(session, url, **kwargs):
+        return page
+
+    async def fake_search(session, lead):
+        return "https://cherrypick.com"
+
+    monkeypatch.setattr(enrichment, "fetch_with_safe_redirects", fake_fetch)
+    monkeypatch.setattr(enrichment, "_step_c_search_company_web", fake_search)
+    lead = Lead(title="Cherrypick", url="https://www.producthunt.com/products/cherrypick-2", company_name="Cherrypick",
+                raw_context="Pick interface variations your design agent draws")
+    assert asyncio.run(enrichment._search_site(None, lead)) is None
+    page = b"<title>Cherrypick</title><p>Interface variations from a design agent</p>"
+    assert asyncio.run(enrichment._search_site(None, lead)) == "https://cherrypick.com"
+
+
+def test_someone_elses_github_is_not_the_companys():
+    lead = Lead(title="Consus", url="https://news.ycombinator.com/item?id=1", company_name="Consus", author="ericm")
+
+    def own(handle):
+        return enrichment._is_own_github({"platform": "github", "url": f"https://github.com/{handle}"}, lead, "gateway.consus.io", [])
+
+    assert own("consus-io") and own("ericm") and not own("pacocoursey")
+
+
+def test_postgres_connections_are_checked_before_use():
+    assert pool_options(make_url("postgresql+asyncpg://h/d"))["pool_pre_ping"] is True
+    assert pool_options(make_url("sqlite+aiosqlite://")) == {}
+
+
+def test_research_that_read_no_site_is_tried_again(monkeypatch):
+    lead = Lead(title="Nootie", url="https://entrackr.com/a", enrichment_json='{"pages_checked": [], "people": []}')
+
+    class Tried(Exception):
+        pass
+
+    def no_session(**kwargs):
+        raise Tried
+
+    monkeypatch.setattr(enrichment, "public_session", no_session)
+    with pytest.raises(Tried):
+        asyncio.run(enrichment.research_lead_website(lead))
+    lead.enrichment_json = '{"pages_checked": ["https://nootie.in"]}'
+    assert asyncio.run(enrichment.research_lead_website(lead))["cached"] is True
 
 
 def test_section_addresses_lead_to_the_main_site():
