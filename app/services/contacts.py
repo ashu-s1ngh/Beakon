@@ -212,6 +212,10 @@ NOT_NAME_WORDS = frozenset({
     "platform", "pricing", "privacy", "product", "read", "see", "sign", "started", "team", "terms", "the", "trial",
     "view", "we", "with", "your", "us", "inc", "ltd", "llc", "gmbh", "ai", "labs", "studio", "agency", "director",
     "engineers", "customer", "customers", "managing", "chief", "officer", "president", "vp", "manager", "marketing", "growth", "sales", "engineering",
+    # Departments and other companies, which team pages print under a title.
+    "operations", "factory", "finance", "procurement", "logistics", "restaurants", "industries", "foods", "holdings",
+    "capital", "ventures", "partners", "group", "technologies", "technology", "solutions", "systems", "services", "limited",
+    "corp", "europe", "asia", "america", "global",
 })
 SENIORITY: tuple[tuple[str, int], ...] = (
     ("founder", 6), ("ceo", 6), ("owner", 6), ("president", 5), ("managing director", 5), ("gesch", 5),
@@ -232,7 +236,7 @@ ROLE_DETAIL_WORDS = frozenset(
 def works_elsewhere(role: str | None, company: str | None, site_host: str) -> bool:
     """Whether a role names another employer: "CEO, Rewardful" on Petrichor's site is a customer giving a quote, and
     must not be greeted, or shown, as Petrichor's founder."""
-    for part in re.split(r"\s*[,|@\u00b7\u2022]\s*|\s+at\s+|\s+[-\u2013\u2014]\s+", role or "")[1:]:
+    for part in re.split(r"\s*[,|@\u00b7\u2022]\s*|\s+at\s+|(?i:(?<=founder)|(?<=ceo)|(?<=owner))\s+of\s+|\s+[-\u2013\u2014]\s+", role or "")[1:]:
         words = re.findall(r"[a-z0-9]+", part.lower())
         if not words or not part[:1].isupper() or ROLE_RE.match(part) or all(w in ROLE_DETAIL_WORDS for w in words):
             continue
@@ -257,6 +261,17 @@ def seniority(role: str | None) -> int:
     return max((weight for word, weight in SENIORITY if word in text), default=0)
 
 
+# A line that is a job title of any kind, also one too junior or too vague for ROLE_PATTERN ("Director", "Head Family Office").
+TITLE_LINE_RE = re.compile(
+    r"\b(?:director|head|hod|chairman|chairwoman|chair|president|officer|manager|lead|executive|partner|founder|ceo|cto|coo|cmo|cfo)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_title_line(text: str) -> bool:
+    return len(text.split()) <= 7 and bool(TITLE_LINE_RE.search(text))
+
+
 def _text_nodes(html: str) -> list[str]:
     body = re.sub(r"(?is)<(script|style|noscript)\b[^>]{0,500}>.{0,200000}?</\1>", " ", (html or "")[:MAX_HTML_CHARS])
     return [" ".join(html_lib.unescape(part).split()) for part in TAG_RE.split(body) if part.strip()][:5000]
@@ -273,6 +288,10 @@ def people_from_page(html: str, text: str) -> list[dict]:
         if not name:
             continue
         for following in nodes[index + 1:index + 3]:
+            # "Nitesh Mathur, Director, Factory Operations, Anuj Shah, CEO": after a title comes its department, and the
+            # next title belongs to the next name.
+            if index and _is_title_line(nodes[index - 1]) and clean_name(following):
+                break
             if ROLE_RE.match(following) and len(following) <= ROLE_MAX_LENGTH and len(following.split()) <= 7:
                 found.append({"name": name, "role": following[:ROLE_MAX_LENGTH], "source": "team page"})
                 break
@@ -408,6 +427,10 @@ def build_people(
                 entry["linkedin"] = link.split("?")[0].rstrip("/")
             elif not entry["x"] and X_LINK_RE.match(link):
                 entry["x"] = link.split("?")[0].rstrip("/")
+
+    # "... in Europe Nima Salami, CEO": a word before the name in running text, when the name itself was found as well.
+    for key in [k for k in merged if any(k != other and " " in other and k.endswith(f" {other}") for other in merged)]:
+        del merged[key]
 
     domain = (site_domain or "").lower().removeprefix("www.")
     site_emails = [e for e in emails if domain and e.split("@", 1)[-1] == domain]

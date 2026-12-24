@@ -49,6 +49,7 @@ REASONS: tuple[tuple[str, frozenset[str], str, int], ...] = (
 WRONG_INBOXES = frozenset({
     "support", "help", "billing", "legal", "privacy", "security", "abuse", "press", "media", "careers", "jobs", "hr",
     "recruiting", "talent", "dpo", "gdpr", "compliance", "accounts", "invoices", "webmaster", "postmaster",
+    "grievance", "grievances", "complaints", "returns", "orders",
 })
 # Also as a part of the name: a shop's only address was once "uaecustomercare@".
 CARE_INBOX_RE = re.compile(r"support|customer|service|helpdesk|(?:^|[._-])care$|no-?reply")
