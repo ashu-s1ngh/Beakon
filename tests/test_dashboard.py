@@ -282,3 +282,20 @@ def test_every_csv_column_is_a_field_the_server_takes():
 
     block = re.search(r"const CSV_COLUMNS = \{(.*?)^    \};", JS, re.S | re.M).group(1)
     assert set(re.findall(r"^        ([a-z_]+): \[", block, re.M)) <= set(AddedLeadCreate.model_fields)
+
+
+@needs_node
+def test_the_shortlist_note_says_where_the_work_stands():
+    missed = re.search(r"^    const MISSED = .*?;\n", JS, re.M).group(0)
+    base = {"leads": [], "size": 5, "checked_today": 0, "working": False, "ai_ready": True, "missed": {}}
+    cases = [
+        base, {**base, "ai_ready": False}, {**base, "working": True, "checked_today": 1, "missed": {"site": 1}},
+        {**base, "checked_today": 4, "missed": {"site": 1, "contact": 3}},
+        {**base, "leads": [1], "checked_today": 4, "missed": {"pitch": 3}},
+    ]
+    notes = json.loads(run_node(missed + extract("shortlistNote") + f"console.log(JSON.stringify({json.dumps(cases)}.map(shortlistNote)))"))
+    assert notes[0] == ""
+    assert "key" in notes[1]
+    assert "researching" in notes[2] and "checked" not in notes[2]
+    assert notes[3].endswith("Of 4 checked in the last day, 3 had no contact we could prove, 1 had no working site of its own.")
+    assert notes[4].startswith("1 lead with a contact we can prove")

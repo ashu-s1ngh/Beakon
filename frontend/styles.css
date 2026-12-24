@@ -177,6 +177,20 @@ button.pill[aria-pressed="true"] { background: var(--ok-soft); color: var(--ok);
 .dial.sm { --size: 46px; } .dial.sm circle { stroke-width: 7; }
 
 /* ---------- leads ---------- */
+.short { margin-top: 18px; }
+.short > h2 { font-family: var(--display); font-size: 20px; font-weight: 700; margin: 0; }
+.short > .hint { margin: 2px 0 0; }
+.short-list { list-style: none; margin: 12px 0 0; padding: 0; background: var(--surface); border-radius: 18px; box-shadow: 0 0 0 1px var(--rule); }
+.short-list:empty { display: none; }
+.short-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 16px; }
+.short-list li + li { border-top: 1px solid var(--rule); }
+.short-list b { font-size: 16px; }
+.short-list p { margin: 2px 0 0; font-size: 14px; color: var(--slate); overflow-wrap: anywhere; }
+.short-list p strong { color: var(--ink); font-weight: 600; }
+.short-list a { color: inherit; text-underline-offset: 3px; }
+.short-list details { margin-top: 8px; font-size: 14px; }
+.short-list summary { cursor: pointer; font-weight: 600; width: fit-content; }
+.short-list details p { white-space: pre-wrap; color: var(--ink); margin: 8px 0 10px; }
 .best { margin-top: 18px; }
 .best-track { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; border-radius: 22px; }
 .best-track::-webkit-scrollbar { display: none; }
@@ -459,6 +473,8 @@ pre.sig:empty::before { content: "Nothing yet. Add your name or a link above."; 
   .head .right:has(.btn:not(.quiet)) { margin-top: 14px; }
   .feature { flex-basis: calc(100% - 28px); grid-template-columns: auto minmax(0, 1fr); padding: 18px; gap: 14px; }
   .feature > .btn { grid-column: 1 / -1; }
+  .short-list li { grid-template-columns: 40px minmax(0, 1fr); }
+  .short-list li > .btn { grid-column: 2; justify-self: start; margin-top: 6px; }
   .feature h2 { font-size: 22px; }
   .arrows { display: none; }
   .row { grid-template-columns: 40px minmax(0, 1fr) 46px; padding: 13px 12px; gap: 12px; }

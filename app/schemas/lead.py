@@ -234,6 +234,51 @@ class LeadResponse(BaseModel):
     updated_at: Optional[datetime] = None
 
 
+class ShortlistReason(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str
+    label: str
+    signal: str
+    date: datetime
+    dated: bool
+    url: str
+
+
+class ShortlistContact(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str
+    value: str
+    name: Optional[str] = None
+    role: Optional[str] = None
+    proof: str
+    proof_url: Optional[str] = None
+
+
+class ShortlistLead(BaseModel):
+    lead_id: int
+    company_name: Optional[str] = None
+    website_url: Optional[str] = None
+    radar_score: Optional[int] = None
+    source: str
+    summary: str
+    reason: ShortlistReason
+    contact: ShortlistContact
+    pitch: str
+
+
+class ShortlistResponse(BaseModel):
+    leads: list[ShortlistLead]
+    size: int
+    checked_today: int
+    daily_limit: int
+    waiting: int
+    working: bool
+    ai_ready: bool
+    missed: dict[str, int]
+
+
 def _utc(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         value = value.replace(tzinfo=timezone.utc)

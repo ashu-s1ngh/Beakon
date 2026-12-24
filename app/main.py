@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 import app.db.models  # noqa: F401
-from app.api import added, agency, leads, mcp
+from app.api import added, agency, leads, mcp, shortlist
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.host_check import HostCheckMiddleware
@@ -26,6 +26,7 @@ from app.core.uncaught_errors import UncaughtErrorMiddleware
 from app.db.base import Base
 from app.db.models import Lead
 from app.db.session import anchored_url, engine_options, get_db
+from app.services import automation
 from app.services.automation import auto_sync_github_gigs, catch_up_scan
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ NEW_LEAD_COLUMNS: tuple[tuple[str, str], ...] = (
     ("email_checked_at", "TIMESTAMP"),
     ("added_details", "JSON"),
     ("research_requested_at", "TIMESTAMP"),
+    ("shortlist_checked_at", "TIMESTAMP"),
 )
 
 NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -109,6 +111,11 @@ def add_hosted_jobs(scheduler: AsyncIOScheduler) -> None:
         )
     # Research that was waiting when the host put the app to sleep goes on.
     scheduler.add_job(added.resume_research, "date", id="resume_research", misfire_grace_time=600)
+    # So does the shortlist, after the scan above had its turn: that scan is skipped when one ran lately.
+    scheduler.add_job(
+        shortlist.start_shortlist, "date", run_date=datetime.now(timezone.utc) + CATCH_UP_AFTER + timedelta(minutes=1),
+        id="resume_shortlist", misfire_grace_time=600,
+    )
 
 
 def docs_urls() -> dict[str, str | None]:
@@ -186,8 +193,10 @@ async def lifespan(app: FastAPI):
     await init_database()
     scheduler = build_scheduler()
     add_hosted_jobs(scheduler)
+    automation.after_scan = shortlist.start_shortlist
     scheduler.start()
     yield
+    automation.after_scan = None
     scheduler.shutdown()
     undo_logging()
 
@@ -281,6 +290,7 @@ async def hide_input_in_validation_errors(request: Request, exc: RequestValidati
 
 app.include_router(leads.router)
 app.include_router(added.router)
+app.include_router(shortlist.router)
 app.include_router(agency.router)
 app.include_router(mcp.router)
 

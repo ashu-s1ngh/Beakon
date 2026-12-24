@@ -465,6 +465,7 @@
         leadTab: 'active',
         kind: 'all',
         source: '',
+        shortlist: null,
         search: '',
         sort: 'score',
         shown: 20,
@@ -655,7 +656,8 @@
 
         const all = filteredLeads();
         const browsing = state.leadTab === 'active' && state.kind === 'all' && !state.source && !state.search.trim() && state.sort === 'score';
-        const best = browsing ? all.slice(0, BEST) : [];
+        const ready = renderShortlist(browsing);
+        const best = browsing && !ready ? all.slice(0, BEST) : [];
         renderBest(best);
         const rest = all.slice(best.length);
         const list = $('lead-list');
@@ -669,7 +671,7 @@
         if (!rest.length) {
             const msg = state.loadFailed ? '<b>Can\'t reach the server</b>Start the API, then reload this page.'
                 : !state.leads.length ? '<b>No leads yet</b>Press Find leads to run your first scan.'
-                    : best.length ? '<b>That\'s everyone</b>Your best leads are above.'
+                    : best.length || ready ? '<b>That\'s everyone</b>Your best leads are above.'
                         : '<b>Nothing matches</b>Try another filter or search.';
             list.innerHTML = `<li class="empty">${msg}</li>`;
         } else if (state.leadTab === 'archive') {
@@ -697,6 +699,70 @@
         $('list-info').textContent = rest.length ? `${best.length + shown} of ${all.length}` : '';
         $('more-btn').hidden = rest.length <= state.shown;
         $('archive-note').hidden = state.leadTab === 'archive';
+    }
+
+    const MISSED = { site: ['had no working site of its own', 'had no working site of their own'], contact: ['had no contact we could prove', 'had no contact we could prove'], pitch: ['got no pitch worth sending', 'got no pitch worth sending'], reason: ['had no fresh reason to write', 'had no fresh reason to write'], score: ['turned out a weak fit', 'turned out weak fits'] };
+    // One or two sentences on where the list stands: what is ready, and what the others lacked.
+    function shortlistNote(s) {
+        const n = s.leads.length;
+        const lead = (k) => `${k} lead${k === 1 ? '' : 's'}`;
+        const said = [];
+        if (n) said.push(`${lead(n)} with a contact we can prove and a pitch. Nothing is sent until you send it.`);
+        else if (s.working) said.push('Beakon is researching your best leads. The first ones show up here within minutes.');
+        else if (!s.ai_ready) said.push('Beakon needs a Gemini or Groq key to research leads by itself.');
+        else if (s.checked_today) said.push('None of today\'s leads is ready to pitch yet.');
+        if (n && s.working) said.push('Still looking for better ones.');
+        const missed = Object.entries(s.missed || {}).filter(([k, v]) => MISSED[k] && v > 0).sort((a, b) => b[1] - a[1]);
+        if (n < s.size && !s.working && missed.length) {
+            said.push(`Of ${s.checked_today} checked in the last day, ${missed.map(([k, v]) => `${v} ${MISSED[k][v === 1 ? 0 : 1]}`).join(', ')}.`);
+        }
+        return said.join(' ');
+    }
+
+    // The leads Beakon found ready by itself. True when there are any: they take the place of "Best lead today".
+    function renderShortlist(browsing) {
+        const s = state.shortlist;
+        // One that was contacted, archived or marked not a fit since the list was made is gone at once.
+        const open = s ? s.leads.filter((x) => ['new', 'qualified'].includes(leadById(String(x.lead_id))?.statusKey)) : [];
+        const note = s ? shortlistNote({ ...s, leads: open }) : '';
+        $('shortlist').hidden = !browsing || !note;
+        if ($('shortlist').hidden) return false;
+        $('short-sub').textContent = note;
+        $('short-list').innerHTML = open.map((x) => {
+            const c = x.contact;
+            const who = [c.name, c.role].filter(Boolean).join(', ');
+            const where = c.kind === 'email' ? escapeHtml(c.value) : `<a href="${escapeHtml(safeUrl(c.value))}" target="_blank" rel="noopener noreferrer">${c.kind === 'x' ? 'X profile' : 'LinkedIn profile'}</a>`;
+            const proof = c.proof_url ? `<a href="${escapeHtml(safeUrl(c.proof_url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.proof)}</a>` : escapeHtml(c.proof);
+            const name = x.company_name || x.reason.signal;
+            const age = `${x.reason.dated ? '' : 'found '}${timeAgo(x.reason.date)} ago`;
+            return `<li><span class="tile ${tileClass(name)}" aria-hidden="true">${escapeHtml(initials(name))}</span>
+                <div><b>${escapeHtml(name)}</b>
+                <p><strong>${escapeHtml(x.reason.label)}</strong>, <a href="${escapeHtml(safeUrl(x.reason.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(age)}</a>. ${escapeHtml(x.summary)}</p>
+                <p><strong>${who ? `${escapeHtml(who)}: ` : ''}${where}</strong> (${proof})</p>
+                <details><summary>${c.kind === 'email' ? 'Read the email' : 'Read the message'}</summary><p>${escapeHtml(x.pitch)}</p></details></div>
+                <button class="btn sm" type="button" data-short-open="${escapeHtml(String(x.lead_id))}">Open lead</button></li>`;
+        }).join('');
+        return open.length > 0;
+    }
+
+    let shortlistTimer = 0;
+    async function loadShortlist() {
+        clearTimeout(shortlistTimer);
+        try {
+            const resp = await apiFetch(`${API_BASE}/api/leads/shortlist`, { signal: AbortSignal.timeout(10000) });
+            if (!resp.ok) return;
+            const body = await resp.json();
+            if (!body || !Array.isArray(body.leads)) return;
+            const before = state.shortlist ? state.shortlist.checked_today : null;
+            state.shortlist = body;
+            // Research changes the leads too: new contacts, pitches and scores.
+            if (before !== null && before !== body.checked_today) await loadLeads(true);
+        } catch {
+            return;
+        }
+        if (state.route === 'leads' && !qs('#short-list details[open]')) renderLeads();
+        // Only while Beakon is at work and the page is looked at: polling an idle app would keep a free host awake.
+        if (state.shortlist.working && !document.hidden) shortlistTimer = setTimeout(loadShortlist, 20000);
     }
 
     function renderBest(best) {
@@ -1736,6 +1802,7 @@
             const fresh = new Set(state.leads.filter((l) => !before.has(l.id)).map((l) => l.id));
             if (state.route !== 'leads') go('leads');
             renderLeads(fresh);
+            loadShortlist();
             showToast(saved ? `${saved} new lead${saved === 1 ? '' : 's'} found` : 'No new leads since the last scan');
         } finally {
             discovering = false;
@@ -2112,6 +2179,8 @@
         }
 
         if (t.closest('[data-run]')) { findLeads(); return; }
+        const shortOpen = t.closest('[data-short-open]');
+        if (shortOpen) { go('dossier', shortOpen.dataset.shortOpen); return; }
         if (t.closest('[data-add-lead]')) { openAddDialog(); return; }
         if (t === $('add-close')) { $('add-dialog').close(); return; }
         if (t === $('add-csv')) { $('add-file').click(); return; }
@@ -2491,6 +2560,7 @@
     renderThemeButtons();
     show();
     loadLeads();
+    loadShortlist();
     loadRadarConfig();
     loadRuns();
     loadDue();

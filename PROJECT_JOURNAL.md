@@ -4,6 +4,13 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-24: the daily shortlist
+
+- Scans scored leads and stopped, so most of the best ones never had a contact. Beakon now researches them itself after a scan (`app/services/shortlist.py`) and shows up to five that are ready.
+- Research now says whether the page is the company's (`site_check`). A page selling the domain, or a redirect to another company, gives no contacts; the real site is looked for instead. Contacts carry the page they were seen on.
+- The list is worked out on each request; only `leads.shortlist_checked_at` is stored, so the day's allowance and the work survive a host sleep.
+- One source's further leads count a little less in the queue. Without that, fifty YC entries would take every day's research.
+
 ## 2026-12-24: leads people and Claude find themselves
 
 - New `POST /api/leads` and `/api/leads/bulk`, connector tools `add_lead` and `add_leads_bulk`, an Add lead form, CSV import and a source filter.

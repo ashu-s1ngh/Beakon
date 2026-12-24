@@ -26,6 +26,7 @@ from app.core.url_security import is_public_https_url
 from app.db.models import Lead, OutreachProfile, RadarConfig
 from app.services.contacts import (
     LINKEDIN_PERSON_RE,
+    X_LINK_RE,
     build_people,
     discover_pages,
     hidden_emails,
@@ -146,6 +147,46 @@ def _normalize_root(url: str) -> str:
     host = (parsed.hostname or "").lower()
     main = main_host(host)
     return f"https://{parsed.netloc}" if main == host.removeprefix("www.") else f"https://{main}"
+
+
+# A page that sells the domain instead of showing a company. Seen live (2026-12-24): metafin.ai showed a domain
+# marketplace, whose service@atom.com was then taken for the company's verified contact.
+DOMAIN_MARKETS = ("atom.com", "sedo.com", "dan.com", "afternic.com", "hugedomains.com", "godaddy.com", "namecheap.com",
+                  "squadhelp.com", "brandbucket.com", "domainmarket.com", "buydomains.com", "undeveloped.com")
+FOR_SALE_RE = re.compile(
+    r"\b(?:buy|purchase|acquire|own|get) this (?:premium )?domain|\bthis (?:premium )?domain(?: name)? (?:is|may be|could be) "
+    r"(?:for sale|available|parked|yours)|\bdomain(?: name)? (?:is|may be) (?:for sale|parked)|\bparked (?:free|domain)"
+    r"|\bmake an offer (?:on|for) this domain|\binquire about this domain|sedoparking|parkingcrew",
+    re.IGNORECASE,
+)
+
+
+WRONG_SITES = frozenset({"for_sale", "moved"})
+
+
+def _is_market(host: str) -> bool:
+    return any(host == market or host.endswith(f".{market}") for market in DOMAIN_MARKETS)
+
+
+def _says_name(text: str, name: str | None) -> bool:
+    plain = re.sub(r"[^a-z0-9]", "", (name or "").lower())
+    return len(plain) >= 2 and plain in re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def check_site(asked: str, answered: str, page: str, lead: Lead) -> str:
+    """Whether the page at a company's address is that company's: "ok", "for_sale" (the domain is on offer), "moved" (it
+    led to some other company) or "unsure" (nothing on it, nor its address, says the company's name)."""
+    asked_host = (urlsplit(asked).hostname or "").lower().removeprefix("www.")
+    host = (urlsplit(answered).hostname or "").lower().removeprefix("www.")
+    mail_hosts = {m.rsplit("@", 1)[-1].lower() for m in MAILTO_RE.findall(page)}
+    if (_is_market(host) and not _is_market(asked_host)) or FOR_SALE_RE.search(page) or re.search(
+        rf"{re.escape(asked_host)}\W{{0,20}}(?:is |may be )?(?:now )?for sale", page, re.IGNORECASE
+    ) or (any(map(_is_market, mail_hosts)) and asked_host not in mail_hosts and not _is_market(asked_host)):
+        return "for_sale"
+    names = _company_names(lead)
+    if not names or any(host_matches_company(host, name) or _says_name(page, name) for name in names):
+        return "ok"
+    return "unsure" if main_host(host) == main_host(asked_host) else "moved"
 
 
 def _rank_emails(
@@ -666,8 +707,44 @@ async def research_lead_website(
 
         site_host = ""
         site_mx_verified = False
+        site_check = "none"
+        email_pages: dict[str, str] = {}  # where each address was seen, the proof shown with a contact
+        link_pages: dict[str, str] = {}
+        rejected: list[str] = []
+
+        async def _open_site(address: str) -> tuple[str, bytes | None, str]:
+            """The front page's address, content and what `check_site` says of it. A company that moved to a new
+            domain and says so there is followed to it."""
+            front = _normalize_root(address)
+            trace: list[str] = []
+            try:
+                raw = await fetch_with_safe_redirects(session, front, trace=trace)
+            except Exception:
+                raw = None
+            if not raw:
+                return front, None, "unread"
+            verdict = check_site(front, trace[0] if trace else front, raw.decode("utf-8", errors="ignore")[:400_000], lead)
+            if verdict == "ok" and trace and main_host(urlsplit(trace[0]).hostname) != main_host(urlsplit(front).hostname):
+                front = _normalize_root(trace[0])
+            return front, raw, verdict
+
+        root, root_raw = "", None
         if website and is_public_https_url(website):
-            root = _normalize_root(website)
+            root, root_raw, site_check = await _open_site(website)
+            if site_check in WRONG_SITES:
+                logger.info("Site of lead %s is not the company's: %s", lead.id, site_check)
+                rejected.append(site_check)
+                other = await _guess_site(session, lead) or await _search_site(session, lead)
+                website = None
+                if other and _normalize_root(other) != root:
+                    root, root_raw, site_check = await _open_site(other)
+                    website = None if site_check in WRONG_SITES else other
+                if website is None and lead.email_source != "manual":
+                    # An address an earlier research took from that page is somebody else's too.
+                    email_candidates = [c for c in email_candidates if c[0] != lead.contact_email or c[1] == "post"]
+        kept_email = lead.contact_email if not rejected or lead.email_source == "manual" else None
+
+        if website and is_public_https_url(website):
             website = root
             site_host = (urlsplit(root).hostname or "").lower().removeprefix("www.")
 
@@ -703,6 +780,7 @@ async def research_lead_website(
                 if not html and not cleaned_page:
                     return ""
 
+                emails_before, links_before = len(email_candidates), len(profile_links)
                 pages_checked.append(page_url)
                 if page_url == root:
                     homepage_html = html or cleaned_page
@@ -733,16 +811,20 @@ async def research_lead_website(
                 for t_m in EMAIL_RE.findall(cleaned_page):
                     email_candidates.append((t_m, "website"))
                 discovered_socials = _extract_socials(" ".join([html or cleaned_page, *org_links]), discovered_socials)
+                for seen, _ in email_candidates[emails_before:]:
+                    email_pages.setdefault(seen.strip().lower().rstrip(".,;)"), page_url)
+                for link in profile_links[links_before:] + [m.group(0) for m in X_LINK_RE.finditer(html[:1_000_000])]:
+                    link_pages.setdefault(link.split("?")[0].rstrip("/").lower(), page_url)
                 if cleaned_page:
                     collected_text.append(" ".join(cleaned_page.split())[:1500])
                     page_texts.append(cleaned_page)
                 return html
 
             # The homepage first: its own links show where the team, about and contact pages are.
-            root_raw, site_mx_verified = await asyncio.gather(
-                _fetch_page_safe(root), check_domain_mx(session, site_host)
-            )
+            site_mx_verified = await check_domain_mx(session, site_host)
             root_html = await _read_page(root, root_raw)
+            if site_check == "unread" and root in pages_checked:  # read by the reader service instead
+                site_check = check_site(root, root, homepage_html, lead)
             pages_to_check = discover_pages(root_html, root)
             for path in ("/about", "/team", "/contact"):
                 fallback = urljoin(root, path)
@@ -759,7 +841,7 @@ async def research_lead_website(
         ranked_emails = _rank_emails(email_candidates, site_host)
         people_found = [p for p in people_found if not works_elsewhere(p.get("role"), lead.company_name, site_host)]
         people = build_people(people_found, [e["email"] for e in ranked_emails], profile_links, site_host)
-        contact_email = ranked_emails[0]["email"] if ranked_emails else (lead.contact_email or prof_email)
+        contact_email = ranked_emails[0]["email"] if ranked_emails else (kept_email or prof_email)
         email_source = ranked_emails[0]["source"] if ranked_emails else lead.email_source
         # A decision maker's own address, found on the site, beats a shared inbox.
         top_found = next((p for p in people if p["email_status"] == "found" and seniority(p["role"]) >= 4), None)
@@ -842,6 +924,11 @@ async def research_lead_website(
             contact_email = matching[0]["email"]
             email_source = matching[0]["source"]
 
+    for entry in ranked_emails:
+        page = email_pages.get(entry["email"]) or (lead.url if entry["source"] == "post" else None)
+        if page:
+            entry["page"] = page
+
     # A founder the model names is kept only if the name is written in what it read: it can invent a plausible one.
     founder_name = founder_role = None
     if audit and name_is_grounded(audit.founder_name, *page_texts, lead.raw_context or "", lead.title or ""):
@@ -856,6 +943,11 @@ async def research_lead_website(
         )
     if people and not founder_name:
         founder_name, founder_role = people[0]["name"], people[0]["role"]
+
+    for person in people:
+        page = next((link_pages[p.lower()] for p in (person["linkedin"], person["x"]) if p and p.lower() in link_pages), None)
+        if page:
+            person["profile_page"] = page
 
     merged_gaps = list(fallback_gaps)
     if audit and pages_checked:  # gaps on a site nobody read are made up
@@ -891,7 +983,10 @@ async def research_lead_website(
         "email_source": email_source,
         "contact_social_url": discovered_social,
         "socials": discovered_socials,
+        "site_check": site_check,
+        "ai_answered": audit is not None,
         "mx_verified": mx_verified,
+        "mx_domain": mx_domain or None,
         "mx_label": "Domain accepts email (MX)" if mx_verified else "MX not verified",
         "company_summary": audit.company_summary if audit else (fallback_summary or lead.title[:200]),
         "detected_gaps": merged_gaps,

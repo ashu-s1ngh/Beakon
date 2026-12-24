@@ -20,6 +20,13 @@ logger = logging.getLogger(__name__)
 # Sources that change slowly or ask for few requests: hours between two scheduled reads. The rest are read every round.
 SOURCE_HOURS = {"creative_jobs": 6, "yc_directory": 12, "github_launches": 6, "hn_freelance": 6, "launch_hn": 3, "vc_funding": 2}
 _last_read: dict[str, datetime] = {}
+# Started when a scan is over; the app sets it (app/main.py), so a scan alone, as in the tests, starts nothing.
+after_scan = None
+
+
+async def scan_finished() -> None:
+    if after_scan is not None:
+        await after_scan()
 
 
 def _is_due(source: str, now: datetime) -> bool:
@@ -98,6 +105,7 @@ async def auto_sync_github_gigs():
 
         if not fetched_leads:
             logger.info("Background sync found no new leads")
+            await scan_finished()
             return
 
         try:
@@ -133,6 +141,7 @@ async def auto_sync_github_gigs():
             await send_hot_lead_alert(saved_leads)
         else:
             logger.info("Background sync found no new leads")
+        await scan_finished()
     except asyncio.CancelledError:
         logger.info("Background sync stopped by shutdown")
         raise
