@@ -194,8 +194,10 @@ async def fetch_with_safe_redirects(
     rate_limit_message: str = "Source rate limit reached",
     max_redirects: int = MAX_REDIRECTS,
     max_bytes: int = MAX_ANSWER_BYTES,
+    trace: list[str] | None = None,
 ) -> bytes | None:
-    """GET a public HTTPS URL while following up to `max_redirects` safe public HTTPS redirects."""
+    """GET a public HTTPS URL while following up to `max_redirects` safe public HTTPS redirects. `trace` gets the address
+    that answered, for a caller that has to know where it ended up."""
     current_url = url
     current_params = params
     for _ in range(max_redirects + 1):
@@ -216,6 +218,8 @@ async def fetch_with_safe_redirects(
                 continue
             if response.status != 200:
                 return None
+            if trace is not None:
+                trace.append(current_url)
             return await read_limited_body(response, max_bytes)
     return None
 

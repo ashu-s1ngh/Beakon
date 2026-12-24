@@ -26,7 +26,8 @@ from app.schemas.lead import (
     RadarConfigUpdate,
     TAGS_MAX_COUNT,
 )
-from app.services.enrichment import regenerate_outreach_pitch, research_lead_website
+from app.services.automation import scan_finished
+from app.services.enrichment import WRONG_SITES, regenerate_outreach_pitch, research_lead_website
 from app.services.outreach_profile import load_profile
 from app.services.export import leads_to_csv
 from app.services.github import KEYWORD_PATTERN, GitHubProvider, RateLimitError, TokenRefusedError
@@ -294,6 +295,9 @@ async def research_lead(
         raise HTTPException(status_code=400, detail=str(error)) from None
 
 
+PAGE_EMAIL_SOURCES = frozenset({"mailto", "form", "website", "structured data", "decision maker"})
+
+
 class ResearchRefused(Exception):
     """The lead can't be researched; the text says why and is safe to show."""
 
@@ -311,6 +315,12 @@ async def research_and_store(db: AsyncSession, lead: Lead, *, force: bool = Fals
 
     if result.get("website_url"):
         lead.website_url = result["website_url"][:512]
+    elif result.get("site_check") in WRONG_SITES and lead.added_details is None:
+        # The stored site and what was read there belong to someone else, so neither is this company's. (A site that
+        # came with a lead somebody added is left for them to correct.)
+        lead.website_url = None
+        if lead.email_source in PAGE_EMAIL_SOURCES:
+            lead.contact_email = lead.email_source = None
     elif lead.website_url:
         excluded = build_excluded_domains(getattr(radar_cfg, "excluded_domains", None))
         if is_excluded_host(urlparse(lead.website_url).hostname, excluded):
@@ -491,6 +501,7 @@ async def triage_pending_leads(
     triaged = await auto_triage_new_leads(db, radar_cfg, batch_size=25)
     if triaged > 0:
         await db.commit()
+        await scan_finished()
     return {"triaged": triaged}
 
 @router.post("/sync", response_model=list[LeadResponse])
@@ -591,5 +602,6 @@ async def sync_github_leads(
         fetched_count=len(fetched_leads),
         saved_count=len(saved),
     )
+    await scan_finished()
     return saved
 

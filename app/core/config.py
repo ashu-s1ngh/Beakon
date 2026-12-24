@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     BODY_TIMEOUT_SECONDS: int = Field(default=30, ge=5, le=300)
     # Seconds that must pass after a sync started over the API before the next one is let through; 0 switches this off.
     SYNC_COOLDOWN_SECONDS: int = Field(default=10, ge=0, le=3_600)
+    # Leads Beakon may research by itself in 24 hours for the daily shortlist, one AI call each; 0 switches it off.
+    SHORTLIST_DAILY_RESEARCH: int = Field(default=20, ge=0, le=200)
     # Manual lead creations allowed per client address in one minute.
     MANUAL_LEADS_PER_MINUTE: int = Field(default=30, ge=1, le=300)
     # Browser origins that may call the API; comma-separated in the environment.

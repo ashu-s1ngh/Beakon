@@ -133,6 +133,16 @@ def paid_request_pitch(name: str | None, company: str | None, tags: list[str]) -
     )
 
 
+_TEMPLATE_MARKS = (
+    "I had a quick idea for", "and had a quick idea for", "We're a small studio that takes on", "we're a small studio that takes on",
+)
+
+
+def is_template_pitch(text: str) -> bool:
+    """Whether a message is one of the fallbacks below or above, not one written for the company."""
+    return any(mark in text for mark in _TEMPLATE_MARKS)
+
+
 def safe_fallback_pitch(name: str | None, company: str | None, gap_hint: str) -> str:
     """The email used when the model gives none, or one that breaks the rule: names no source, no signal.
     Written as a real short email (greeting, the idea, why it matters, a soft ask), not a one-liner."""

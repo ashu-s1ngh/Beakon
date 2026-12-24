@@ -79,6 +79,8 @@ class Lead(Base):
     added_details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # Set while the lead waits for research in the background (app/services/added_leads.py).
     research_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
+    # When Beakon last researched the lead by itself for the daily shortlist (app/services/shortlist.py).
+    shortlist_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
     ai_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     icp_fit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
