@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from app.services.company_match import SiteMatch
 from app.db.models import Lead
 from app.services import enrichment
 from app.services.pitch_rules import SOURCE_PRIVACY_RULE, reveals_source, safe_fallback_dm, safe_fallback_pitch
@@ -90,6 +91,8 @@ def test_research_drops_a_pitch_that_names_the_source(client, session_factory, m
         return None
 
     async def fake_llm(prompt, schema, **kwargs):
+        if schema is SiteMatch:
+            return schema(lead_makes="x", page_makes="x", agrees="z", only_for="none", verdict="same")
         seen["system"] = kwargs.get("system_instruction", "")
         return schema(company_summary="Acme", founder_name="Jane Doe", founder_role="Founder",
                       best_contact_email=None, detected_gaps=[],

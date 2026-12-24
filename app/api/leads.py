@@ -28,7 +28,7 @@ from app.schemas.lead import (
 )
 from app.services.automation import scan_finished
 from app.services.cleanup import remember_removed
-from app.services.enrichment import WRONG_SITES, regenerate_outreach_pitch, research_lead_website
+from app.services.enrichment import regenerate_outreach_pitch, research_lead_website
 from app.services.outreach_profile import load_profile
 from app.services.export import leads_to_csv
 from app.services.github import KEYWORD_PATTERN, GitHubProvider, RateLimitError, TokenRefusedError
@@ -303,6 +303,15 @@ class ResearchRefused(Exception):
     """The lead can't be researched; the text says why and is safe to show."""
 
 
+def _socials_read(lead: Lead) -> set[str]:
+    """The profiles the last research read on the lead's website."""
+    try:
+        socials = json.loads(lead.enrichment_json or "{}").get("socials") or []
+        return {s["url"] for s in socials}
+    except (ValueError, AttributeError, KeyError, TypeError):
+        return set()
+
+
 async def research_and_store(db: AsyncSession, lead: Lead, *, force: bool = False) -> dict:
     """Research one lead and save what was found; also what the queue of added leads runs."""
     radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
@@ -314,14 +323,19 @@ async def research_and_store(db: AsyncSession, lead: Lead, *, force: bool = Fals
     except ValueError as error:
         raise ResearchRefused(str(error)) from None
 
+    earlier_socials = _socials_read(lead)
     if result.get("website_url"):
+        if result.get("sites_rejected") and lead.website_url and lead.contact_social_url in earlier_socials:
+            lead.contact_social_url = None  # read on the site that was just replaced
         lead.website_url = result["website_url"][:512]
-    elif result.get("site_check") in WRONG_SITES and lead.added_details is None:
+    elif result.get("sites_rejected") and lead.website_url and lead.added_details is None:
         # The stored site and what was read there belong to someone else, so neither is this company's. (A site that
         # came with a lead somebody added is left for them to correct.)
         lead.website_url = None
         if lead.email_source in PAGE_EMAIL_SOURCES:
             lead.contact_email = lead.email_source = None
+        if lead.contact_social_url in earlier_socials:
+            lead.contact_social_url = None
     elif lead.website_url:
         excluded = build_excluded_domains(getattr(radar_cfg, "excluded_domains", None))
         if is_excluded_host(urlparse(lead.website_url).hostname, excluded):

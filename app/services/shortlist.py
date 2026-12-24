@@ -1,5 +1,5 @@
 """The daily shortlist: after a scan Beakon researches its own best leads, one at a time, and shows up to five that are
-ready to pitch. Ready means all of: a site that was read and is the company's, a contact with the page that shows it,
+ready to pitch. Ready means all of: a site that was read and is this company's (company_match.py), a contact with the page that shows it,
 a reason to write now, and a pitch written for that company. A lead that misses one is left out, so the list may be
 short. It runs on Beakon's own AI keys alone, and never sends anything.
 
@@ -175,9 +175,11 @@ def pitch_is_ready(text: str, lead: Lead, dossier: dict) -> bool:
 
 
 def judge(lead: Lead, now: datetime, suppressed: frozenset[str] = frozenset()) -> Pick | str:
-    """The lead as it is shown, or what it misses: "site", "contact", "pitch" or "reason"."""
+    """The lead as it is shown, or what it misses: "company", "site", "contact", "pitch" or "reason"."""
     dossier = dossier_of(lead)
-    if dossier.get("site_check") != "ok":
+    if dossier.get("company_match") in ("different", "unclear", "unanswered"):
+        return "company"
+    if dossier.get("site_check") != "ok" or dossier.get("company_match") != "same":
         return "site"
     reason = reason_now(lead, now)
     if reason is None:
@@ -196,8 +198,9 @@ def _due(lead: Lead, now: datetime) -> bool:
     dossier = dossier_of(lead)
     last = lead.shortlist_checked_at
     if last is None:
-        return "site_check" not in dossier
-    if dossier and dossier.get("ai_answered") is False:
+        return "company_match" not in dossier
+    # Read before sites were matched with their company, or no model answered then.
+    if dossier and (dossier.get("company_match") in (None, "unanswered") or dossier.get("ai_answered") is False):
         return now - last >= RETRY_NO_AI
     return dossier.get("site_check") in (None, "unread") and now - last >= RETRY_NO_SITE
 

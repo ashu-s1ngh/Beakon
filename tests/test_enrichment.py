@@ -71,6 +71,11 @@ def test_research_lead_falls_back_to_jina_reader_for_thin_spa(client, monkeypatc
 
 
 def test_step_c_uses_jina_search_and_falls_back_to_duckduckgo_lite(client, monkeypatch):
+    async def same_company(**kwargs):
+        from app.services.company_match import SiteMatch
+        return SiteMatch(lead_makes="x", page_makes="x", agrees="z", only_for="none", verdict="same") if kwargs["schema"] is SiteMatch else None
+
+    monkeypatch.setattr("app.services.enrichment.generate_structured_json", same_company)
     monkeypatch.setattr("app.services.enrichment._last_web_search_at", 0.0)
     lead_resp = client.post(
         "/leads/",
@@ -79,6 +84,7 @@ def test_step_c_uses_jina_search_and_falls_back_to_duckduckgo_lite(client, monke
             "url": "https://techcrunch.com/2026/01/01/launchstory-seed",
             "source": "manual",
             "author": "LaunchStory",
+            "raw_context": "LaunchStory writes release notes for product teams.",
         },
     )
     assert lead_resp.status_code == 200
@@ -90,7 +96,7 @@ def test_step_c_uses_jina_search_and_falls_back_to_duckduckgo_lite(client, monke
         if "dns.google" in url:
             return json.dumps({"Status": 0, "Answer": [{"type": 15, "data": "10 mx.launchstory.io."}]}).encode()
         if url == "https://launchstory.io":
-            return b"<html><body><h1>LaunchStory</h1><p>Contact hi@launchstory.io</p></body></html>"
+            return b"<html><body><h1>LaunchStory</h1><p>Release notes for product teams. Contact hi@launchstory.io</p></body></html>"
         return None
 
     monkeypatch.setattr("app.services.enrichment.fetch_with_safe_redirects", fake_fetch_jina)
@@ -106,9 +112,11 @@ def test_step_c_uses_jina_search_and_falls_back_to_duckduckgo_lite(client, monke
         "/leads/",
         json={
             "title": "ClipFlow launches v2",
+            "company_name": "ClipFlow",
             "url": "https://www.producthunt.com/posts/clipflow",
             "source": "manual",
             "author": "ClipFlow",
+            "raw_context": "ClipFlow cuts podcasts into short vertical clips.",
         },
     )
     assert lead_resp_2.status_code == 200
@@ -122,7 +130,7 @@ def test_step_c_uses_jina_search_and_falls_back_to_duckduckgo_lite(client, monke
         if "dns.google" in url:
             return json.dumps({"Status": 0, "Answer": [{"type": 15, "data": "10 mx.clipflow.ai."}]}).encode()
         if url == "https://clipflow.ai":
-            return b"<html><body><h1>ClipFlow</h1><p>Reach team@clipflow.ai</p></body></html>"
+            return b"<html><body><h1>ClipFlow</h1><p>Turn podcasts into vertical clips. Reach team@clipflow.ai</p></body></html>"
         return None
 
     monkeypatch.setattr("app.services.enrichment.fetch_with_safe_redirects", fake_fetch_ddg)
