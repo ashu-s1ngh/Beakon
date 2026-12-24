@@ -536,7 +536,11 @@ def _names_match(url: str, names: list[str]) -> bool:
     return any(host_matches_company(host, name) for name in names)
 
 
-GUESS_ENDINGS = (".com", ".ai", ".io", ".app", ".in", ".co", ".dev")
+GUESS_ENDINGS = (".com", ".ai", ".io", ".app", ".in", ".co", ".dev", ".co.in", ".tech", ".health")
+# How a company whose name is taken at .com spells its address: trypetrichor.com, tracexpro.com.
+GUESS_FORMS = ("get{}", "try{}", "use{}", "join{}", "{}app", "{}hq", "{}pro", "{}labs")
+GUESSES_AT_ONCE = 10
+MAX_LOOKED_UP = 3  # looked-up sites put to the model for one lead
 GUESS_COMMON_WORDS = frozenset(
     "about after agent agents already based better brand build building business companies company crore easily every "
     "exclusive faster first founded from funding getting growth help helps india into launch launches make million more most "
@@ -546,9 +550,10 @@ GUESS_COMMON_WORDS = frozenset(
 )
 
 
-def _telling_words(lead: Lead, name: str) -> set[str]:
-    """The words of a lead's title and tagline that say what the product is, without its name and launch talk."""
-    words = set(re.findall(r"[a-z]{4,}", f"{lead.title or ''} {(lead.raw_context or '')[:400]}".lower()))
+def _telling_words(lead: Lead, name: str, article: str = "") -> set[str]:
+    """The words of a lead's title and tagline, and of the news article about it, that say what the product is, without its
+    name and launch talk."""
+    words = set(re.findall(r"[a-z]{4,}", f"{lead.title or ''} {(lead.raw_context or '')[:400]} {article}".lower()))
     return words - GUESS_COMMON_WORDS - set(re.findall(r"[a-z]+", name.lower())) - {re.sub(r"[^a-z0-9]", "", name.lower())}
 
 
@@ -576,34 +581,43 @@ def _page_text(page: str) -> str:
     return " ".join(f"{strip_html(title.group(1)) if title else ''} {metas[:800]} {strip_html(page)}".split())
 
 
-async def _guess_site(session: aiohttp.ClientSession, lead: Lead, skip: frozenset[str] = frozenset()) -> str | None:
-    """The company's site at the obvious address, taken only when the page there says what the lead says: its name and
-    at least two telling words of its tagline. A parked page, or another company with that name, says neither."""
+async def _guess_sites(
+    session: aiohttp.ClientSession, lead: Lead, article: str = "", skip: frozenset[str] = frozenset()
+) -> list[str]:
+    """Sites at the obvious addresses whose page says what the lead says, its name and at least two telling words, the
+    likeliest first. A parked page says neither; which of several namesakes it is, company_match.py decides."""
     name = (lead.company_name or "").strip()
     label = re.sub(r"[^a-z0-9]", "", name.lower())
-    words = _telling_words(lead, name)
+    words = _telling_words(lead, name, article)
     if not 3 <= len(label) <= 24 or len(name.split()) > 3 or len(words) < 2 or not name.isascii():
-        return None
+        return []
     # "Plutas.ai" is its own address.
     own = [name.lower()] if re.fullmatch(r"[a-z0-9-]+\.[a-z]{2,6}", name.lower()) else []
-    sites = [f"https://{host}" for host in [*own, *(label + end for end in GUESS_ENDINGS), f"get{label}.com"]]
-    sites = [site for site in sites if site not in skip]
-    scores = await asyncio.gather(*(_page_score(session, site, name, words) for site in sites))
-    best = max(range(len(sites)), key=lambda i: scores[i])
-    return sites[best] if scores[best] >= 2 else None
+    hosts = [*own, *(label + end for end in GUESS_ENDINGS), *(f"{form.format(label)}.com" for form in GUESS_FORMS)]
+    sites = [site for site in dict.fromkeys(f"https://{host}" for host in hosts) if site not in skip]
+    gate = asyncio.Semaphore(GUESSES_AT_ONCE)
+
+    async def score(site: str) -> int:
+        async with gate:
+            return await _page_score(session, site, name, words)
+
+    scores = dict(zip(sites, await asyncio.gather(*map(score, sites))))
+    return sorted((site for site in sites if scores[site] >= 2), key=lambda site: -scores[site])
 
 
-async def _search_site(session: aiohttp.ClientSession, lead: Lead) -> str | None:
+async def _search_sites(
+    session: aiohttp.ClientSession, lead: Lead, article: str = "", skip: frozenset[str] = frozenset()
+) -> list[str]:
     """The web search's answer, when its page also says what the lead says. The name alone is not enough: "Cherrypick",
     an AI design tool, was once taken for a toy shop called Cherrypick, and got a pitch about play walls."""
     found = await _step_c_search_company_web(session, lead)
-    if not found:
-        return None
+    if not found or found in skip:
+        return []
     name = next((n for n in _company_names(lead) if host_matches_company(urlparse(found).hostname, n)), "")
-    words = _telling_words(lead, name)
+    words = _telling_words(lead, name, article)
     if len(words) < 2:
-        return found  # the lead says nothing more to check against
-    return found if await _page_score(session, found, name, words) >= 2 else None
+        return [found]  # the lead says nothing more to check against
+    return [found] if await _page_score(session, found, name, words) >= 2 else []
 
 
 async def _step_c_search_company_web(session: aiohttp.ClientSession, lead: Lead) -> str | None:
@@ -790,19 +804,23 @@ async def research_lead_website(
         stored = bool(website)
         if website and is_public_https_url(website):
             root, root_raw, site_check, company_match = await _open_site(website, found=False)
-        # Look it up when the post gave none, or a wrong one. Two tries, and none once no model answers.
-        for look_up in (_guess_site, _search_site):
-            if (website and not rejected) or company_match == "unanswered":
-                break
-            tried = frozenset(r["url"] for r in rejected)
-            other = await (_guess_site(session, lead, tried) if look_up is _guess_site else _search_site(session, lead))
+        # Look it up when the post gave none, or a wrong one: a few tries, and none once no model answers.
+        if rejected:
             website = None
-            if not other or not is_public_https_url(other) or _normalize_root(other) in tried:
-                continue
-            root, root_raw, site_check, company_match = await _open_site(other, found=True)
-            if site_check not in WRONG_SITES:
-                website = other
+        looked_up = 0
+        for look_up in (_guess_sites, _search_sites):
+            if website or company_match == "unanswered" or looked_up >= MAX_LOOKED_UP:
                 break
+            for other in await look_up(session, lead, await _article(), frozenset(r["url"] for r in rejected)):
+                if company_match == "unanswered" or looked_up >= MAX_LOOKED_UP:
+                    break
+                if not is_public_https_url(other) or _normalize_root(other) in {r["url"] for r in rejected}:
+                    continue
+                looked_up += 1
+                root, root_raw, site_check, company_match = await _open_site(other, found=True)
+                if site_check not in WRONG_SITES:
+                    website = other
+                    break
         if rejected:
             logger.info("Sites of lead %s that are not the company's: %d", lead.id, len(rejected))
         lost_site = stored and bool(rejected)
@@ -900,7 +918,7 @@ async def research_lead_website(
         people_found = [p for p in people_found if not works_elsewhere(p.get("role"), lead.company_name, site_host)]
         people = build_people(people_found, [e["email"] for e in ranked_emails], profile_links, site_host)
         contact_email = ranked_emails[0]["email"] if ranked_emails else (kept_email or prof_email)
-        email_source = ranked_emails[0]["source"] if ranked_emails else lead.email_source
+        email_source = ranked_emails[0]["source"] if ranked_emails else (lead.email_source if contact_email else None)
         # A decision maker's own address, found on the site, beats a shared inbox.
         top_found = next((p for p in people if p["email_status"] == "found" and seniority(p["role"]) >= 4), None)
         if top_found:

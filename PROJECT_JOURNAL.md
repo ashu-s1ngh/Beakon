@@ -4,6 +4,13 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-24: finding the right site after a wrong one
+
+- The wrong sites were gone, but Cape, Zouk and TraceX had none. Beakon now tries more spellings of the address, judges a page by the words of the news article too, and puts up to three likely sites to the same-company check instead of one.
+- Hocco, Zouk, Metafin and Traya were stored twice, from two news sites. The same company's funding news within 60 days is now one lead.
+- "FY26 Net Loss Widens" was read as a raise by a company called FY26.
+- Open: the terms of TechCrunch, Inc42 and Entrackr allow no automated or commercial use. To be decided before Beakon is sold.
+
 ## 2026-12-24: who is a person
 
 - Hocco's team page prints name, title and department; the departments before the next title were taken for people ("Factory Operations, CEO"). After a title line a name-like line is now its department.

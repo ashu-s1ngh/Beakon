@@ -82,7 +82,7 @@ def _headers() -> dict[str, str]:
 
 class ProductHuntProvider:
     """The feed gives a name and a tagline. Its "visit" links answer programs with a browser check, so a product's own
-    site is looked up when the lead is researched (enrichment._guess_site), not here."""
+    site is looked up when the lead is researched (enrichment._guess_sites), not here."""
 
     source_name = "product_hunt"
 
@@ -124,7 +124,7 @@ def _by_large_company(entry: dict) -> bool:
 
 _RAISE = (
     r"(?:raises?|raised|secures?|secured|lands?|landed|bags?|bagged|closes?|closed|nabs?|snags?|picks? up|"
-    r"gets?|nets?|scores?|collects?|receives?|attracts?|pulls? in|banks?)"
+    r"gets?|nets|scores?|collects?|receives?|attracts?|pulls? in|banks?)"
 )
 MONEY = r"(?:[$\u20ac\u00a3\u20b9]|USD|EUR|INR|Rs\.?|US\$)\s?(?P<num>\d[\d,.]*)\s?(?P<unit>k|mn|mln|m|million|bn|b|billion|cr|crore|lakh)?\b"
 MONEY_AFTER = r"(?P<num2>\d[\d,.]*)\s?(?P<unit2>mn|million|bn|billion|cr|crore)\b"

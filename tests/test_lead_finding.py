@@ -103,9 +103,9 @@ def test_a_guessed_site_must_say_what_the_lead_says(monkeypatch):
     monkeypatch.setattr(enrichment, "fetch_with_safe_redirects", fake_fetch)
     lead = Lead(title="Nootie raises Rs 11 Cr", url="https://entrackr.com/a", company_name="Nootie",
                 raw_context="The brand sells grooming products and shampoo for pets.")
-    assert asyncio.run(enrichment._guess_site(None, lead)) == "https://nootie.in"
+    assert asyncio.run(enrichment._guess_sites(None, lead)) == ["https://nootie.in"]
     lead.raw_context = "Quarterly satellite telemetry"
-    assert asyncio.run(enrichment._guess_site(None, lead)) is None
+    assert asyncio.run(enrichment._guess_sites(None, lead)) == []
 
 
 def test_a_namesake_found_by_search_is_refused(monkeypatch):
@@ -121,9 +121,9 @@ def test_a_namesake_found_by_search_is_refused(monkeypatch):
     monkeypatch.setattr(enrichment, "_step_c_search_company_web", fake_search)
     lead = Lead(title="Cherrypick", url="https://www.producthunt.com/products/cherrypick-2", company_name="Cherrypick",
                 raw_context="Pick interface variations your design agent draws")
-    assert asyncio.run(enrichment._search_site(None, lead)) is None
+    assert asyncio.run(enrichment._search_sites(None, lead)) == []
     page = b"<title>Cherrypick</title><p>Interface variations from a design agent</p>"
-    assert asyncio.run(enrichment._search_site(None, lead)) == "https://cherrypick.com"
+    assert asyncio.run(enrichment._search_sites(None, lead)) == ["https://cherrypick.com"]
 
 
 def test_someone_elses_github_is_not_the_companys():
@@ -336,3 +336,25 @@ def test_scans_store_a_company_with_a_short_name_once(session_factory, first, se
         return count
 
     assert asyncio.run(scenario()) == stored
+
+
+def test_a_story_about_a_net_loss_is_no_raise():
+    assert parse_funding_title("Sarvam\u2019s FY26 Net Loss Widens To \u20b9366 Cr As GPU Costs Surge") is None
+    assert parse_funding_title("Metafin Nets \u20b9150 Cr From Lightrock To Expand Rural Solar Financing")[0] == "Metafin"
+
+
+def test_one_round_in_two_news_sites_is_one_lead(session_factory):
+    def news(n, company, source="VC Funding", tags=("vc_funding", "funded")):
+        return LeadCreate(title=f"{company} raises", url=f"https://news.example.org/{n}", source=source, tech_stack=list(tags), company_name=company)
+
+    async def run():
+        async with session_factory() as db:
+            counts = [len(await save_new_leads(db, [news(1, "Hocco"), news(2, "HOCCO"), news(3, "Zouk")]))]
+            counts.append(len(await save_new_leads(db, [news(4, "Zouk"), news(5, "Traya"), news(6, "Zouk", "Product Hunt", ("launch",))])))
+            for row in (await db.execute(sa.select(Lead))).scalars():
+                row.created_at -= timedelta(days=61)
+            await db.commit()
+            counts.append(len(await save_new_leads(db, [news(7, "Zouk")])))
+            return counts
+
+    assert asyncio.run(run()) == [2, 2, 1]
