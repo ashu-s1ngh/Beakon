@@ -52,7 +52,7 @@ WRONG_INBOXES = frozenset({
     "grievance", "grievances", "complaints", "returns", "orders",
 })
 # Also as a part of the name: a shop's only address was once "uaecustomercare@".
-CARE_INBOX_RE = re.compile(r"support|customer|service|helpdesk|(?:^|[._-])care$|no-?reply")
+CARE_INBOX_RE = re.compile(r"support|customer|service|helpdesk|(?:^|we|[._-])care$|no-?reply")
 GREETING_RE = re.compile(r"^\s*(?:hi|hey|hello|dear)\s+([^\s,.!:;]+)", re.IGNORECASE)
 GREET_ANYONE = frozenset({"there", "team", "everyone", "folks", "all", "both", "the"})
 PLACEHOLDER_RE = re.compile(r"\[[^\]\n]{1,40}\]|\{[^}\n]{1,40}\}|<[a-z][^>\n]{0,30}>", re.IGNORECASE)

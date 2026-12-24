@@ -157,18 +157,19 @@ def strip_html(value: str) -> str:
     return " ".join(cleaned.split())
 
 
-async def read_limited_body(response: aiohttp.ClientResponse, max_bytes: int = MAX_ANSWER_BYTES) -> bytes:
+async def read_limited_body(response: aiohttp.ClientResponse, max_bytes: int = MAX_ANSWER_BYTES, *, clip: bool = False) -> bytes:
+    """The body, never more than `max_bytes` of it. A larger one is refused, or with `clip` cut there."""
     limit = str(max_bytes)
     declared = response.headers.get("Content-Length", "").lstrip("0")
-    if declared.isascii() and declared.isdigit() and (len(declared), declared) > (len(limit), limit):
+    if not clip and declared.isascii() and declared.isdigit() and (len(declared), declared) > (len(limit), limit):
         raise ProviderError(TOO_LARGE)
     pieces, room = [], max_bytes + 1
     while room and (piece := await response.content.read(min(room, READ_BYTES))):
         pieces.append(piece)
         room -= len(piece)
-    if not room:
+    if not room and not clip:
         raise ProviderError(TOO_LARGE)
-    return b"".join(pieces)
+    return b"".join(pieces)[:max_bytes]
 
 
 def parse_safe_xml(body: bytes) -> ET.Element:
@@ -195,9 +196,10 @@ async def fetch_with_safe_redirects(
     max_redirects: int = MAX_REDIRECTS,
     max_bytes: int = MAX_ANSWER_BYTES,
     trace: list[str] | None = None,
+    clip: bool = False,
 ) -> bytes | None:
     """GET a public HTTPS URL while following up to `max_redirects` safe public HTTPS redirects. `trace` gets the address
-    that answered, for a caller that has to know where it ended up."""
+    that answered, for a caller that has to know where it ended up. `clip`: of a page over `max_bytes`, its start."""
     current_url = url
     current_params = params
     for _ in range(max_redirects + 1):
@@ -220,6 +222,6 @@ async def fetch_with_safe_redirects(
                 return None
             if trace is not None:
                 trace.append(current_url)
-            return await read_limited_body(response, max_bytes)
+            return await read_limited_body(response, max_bytes, clip=clip)
     return None
 

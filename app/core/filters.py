@@ -166,6 +166,8 @@ def host_matches_company(host: str | None, company: str | None) -> bool:
     name's first word). A search for "Bicycle" once gave trekbikes.com, and the pitch would have gone to Trek."""
     words = re.findall(r"[a-z0-9]+", (company or "").lower())
     labels = (host or "").lower().removeprefix("www.").split(".")
+    if len(labels) >= 3 and labels[-2] in _SHARED_ENDINGS and len(labels[-1]) == 2:
+        labels = [*labels[:-2], ".".join(labels[-2:])]  # zouk.co.in is Zouk's, not a company called "co"
     if not words or len(labels) < 2:
         return False
     names = {"".join(words)}
@@ -247,6 +249,10 @@ LOW_PRIORITY_EMAIL_PREFIXES: tuple[str, ...] = (
     "careers@",
     "hr@",
     "office@",
+    "care@",
+    "wecare@",
+    "customercare@",
+    "grievance@",
 )
 
 LEADERSHIP_EMAIL_PREFIXES: tuple[str, ...] = (

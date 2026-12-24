@@ -215,6 +215,7 @@ NOT_NAME_WORDS = frozenset({
     # Departments and other companies, which team pages print under a title.
     "operations", "factory", "finance", "procurement", "logistics", "restaurants", "industries", "foods", "holdings",
     "capital", "ventures", "partners", "group", "technologies", "technology", "solutions", "systems", "services", "limited",
+    "iit", "iim", "nit", "bits", "university", "institute", "college", "school", "academy", "alumni", "alumnus",
     "corp", "europe", "asia", "america", "global",
 })
 SENIORITY: tuple[tuple[str, int], ...] = (
