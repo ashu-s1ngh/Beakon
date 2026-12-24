@@ -358,3 +358,20 @@ def set_lead_score(lead: Lead, score_100: int, rationale: list[str], ai_note: st
     notes = [ai_note[:120]] if ai_note else [r for r in rationale if r.startswith(AI_NOTE_PREFIXES)]
     rest = [r for r in rationale if not r.startswith("Radar score:") and not r.startswith(AI_NOTE_PREFIXES)]
     lead.score_rationale = [f"Radar score: {score_100}/100", *notes, *rest][:8]
+
+
+def rescore_lead(lead: Lead, config: RadarConfig, engine: ProgressionEngine, prior_rationale: list[str] | None = None) -> None:
+    """Score a lead again and keep the AI's verdict on it, if it has one. `prior_rationale` is where that verdict is
+    read: a caller that has just rewritten the lead's own list passes the old one."""
+    prior = list(lead.score_rationale or []) if prior_rationale is None else prior_rationale
+    ai_note = next((r for r in prior if r.startswith(AI_NOTE_PREFIXES)), None)
+    base_100, rationale = calculate_radar_score(lead, config, engine)
+    if any(r.startswith(LOW_INTENT_NOTES) for r in prior):
+        buyer: bool | None = False
+    elif lead.ai_score is not None and lead.icp_fit is not None:
+        buyer = True
+    else:
+        buyer = None
+    final_100 = blend_with_ai(base_100, buyer=buyer, ai_score=lead.ai_score, icp_fit=lead.icp_fit,
+                              paid_request=PAID_REQUEST_TAG in (lead.tech_stack or []))
+    set_lead_score(lead, final_100, rationale, ai_note)

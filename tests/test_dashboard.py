@@ -154,7 +154,7 @@ def test_dashboard_and_server_agree_on_what_reveals_the_source(text):
 def test_a_saved_pitch_that_names_the_source_is_not_shown():
     helpers = "".join(extract(n) for n in ("SOURCE_TERMS", "SOURCE_TERM_RE", "revealsSource", "NON_COMPANY_HOSTS", "SOURCE_LABELS",
                                            "SOURCE_KIND", "STATUS_LABELS", "PINNED"))
-    helpers += "".join(extract(n) for n in ("safeUrl", "hostLabel", "normalizeSourceSlug", "isCaution", "mapBackendLead"))
+    helpers += "".join(extract(n) for n in ("safeUrl", "hostLabel", "normalizeSourceSlug", "isCaution", "kindFromTags", "withAddedPerson", "mapBackendLead"))
     row = {"id": 1, "title": "Hiring: AREO", "url": "https://news.ycombinator.com/item?id=1", "source": "hn_hiring",
            "company_name": "AREO", "score_rationale": ["Radar score: 71/100", "Old signal (>30d)", "Demo/content gap"],
            "enrichment_json": json.dumps({"outreach_pitch": "Hey, saw your HN hiring post for AREO."})}
@@ -254,3 +254,31 @@ def test_theme_js_applies_only_a_known_choice():
 def test_a_toggles_highlight_follows_its_button_when_the_count_or_font_arrives():
     # "Active" became "Active 512" after the first paint and the highlight kept the old width until a click.
     assert "qsa('.seg button').forEach((button) => segSizes.observe(button))" in JS
+
+
+@needs_node
+def test_csv_import_reads_quotes_headers_and_splits_into_requests_the_server_takes():
+    names = ["BULK_ROWS", "BULK_BYTES", "parseCsv", "csvLeads", "bulkBatches"]
+    columns = re.search(r"^    const CSV_COLUMNS = \{.*?^    \};\n", JS, re.S | re.M).group(0)
+    script = columns + "".join(extract(n) for n in names) + r"""
+const text = '\uFEFFCompany,Website,Email,Tags,Notes,Ignored\r\n"Foo, Inc",foo.ai,,"needs_film;no_video","He said ""hi""\nthen left",x\r\n\r\nBar,,jo@bar.ai,,,\r\n';
+const many = Array.from({ length: 120 }, (_, i) => ({ company_name: 'Co ' + i }));
+const big = Array.from({ length: 40 }, (_, i) => ({ company_name: 'Co ' + i, notes: '\u20ac'.repeat(2000) }));
+console.log(JSON.stringify({ leads: csvLeads(text), semi: csvLeads('name;site\nFoo;foo.ai'), none: csvLeads('Title,Score\na,1'), empty: csvLeads(''),
+  many: bulkBatches(many).map((b) => b.length), big: bulkBatches(big).map((b) => new TextEncoder().encode(JSON.stringify({ leads: b })).length), kept: bulkBatches(big).flat().length }));
+"""
+    out = json.loads(run_node(script))
+    assert out["leads"] == [
+        {"company_name": "Foo, Inc", "website_url": "foo.ai", "tags": ["needs_film", "no_video"], "notes": 'He said "hi"\nthen left'},
+        {"company_name": "Bar", "contact_email": "jo@bar.ai"},
+    ]
+    assert out["semi"] == [{"company_name": "Foo", "website_url": "foo.ai"}]
+    assert out["none"] is None and out["empty"] is None
+    assert out["many"] == [50, 50, 20] and out["kept"] == 40 and max(out["big"]) < 65536
+
+
+def test_every_csv_column_is_a_field_the_server_takes():
+    from app.schemas.lead import AddedLeadCreate
+
+    block = re.search(r"const CSV_COLUMNS = \{(.*?)^    \};", JS, re.S | re.M).group(1)
+    assert set(re.findall(r"^        ([a-z_]+): \[", block, re.M)) <= set(AddedLeadCreate.model_fields)

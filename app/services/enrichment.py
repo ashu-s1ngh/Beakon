@@ -333,6 +333,10 @@ async def check_domain_mx(session: aiohttp.ClientSession, domain: str) -> bool:
     return False
 
 
+# `leads.url` of a lead somebody added without any public page to link to (app/services/added_leads.py).
+ADDED_URL_PREFIX = "added:"
+
+
 async def _step_a_resolve_from_post(
     session: aiohttp.ClientSession,
     lead: Lead,
@@ -341,7 +345,9 @@ async def _step_a_resolve_from_post(
     if _is_candidate_company_url(lead.website_url, excluded_domains):
         return lead.website_url
 
-    if _is_candidate_company_url(lead.url, excluded_domains):
+    # A lead somebody added links to the page they read about it on, which can be any news site: not the company's.
+    read_on = (getattr(lead, "added_details", None) or {}).get("source_url")
+    if lead.url != read_on and _is_candidate_company_url(lead.url, excluded_domains):
         return lead.url
 
     for match in URL_RE.findall(lead.raw_context or ""):
@@ -606,7 +612,7 @@ async def research_lead_website(
     """
     4-step waterfall company discovery + contact extraction + cached AI dossier audit.
     """
-    if not is_public_https_url(lead.url):
+    if not is_public_https_url(lead.url) and not lead.url.startswith(ADDED_URL_PREFIX):
         raise ValueError("Lead URL must be a public HTTPS URL")
     if lead.enrichment_json and not force:
         try:

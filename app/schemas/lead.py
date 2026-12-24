@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.core.url_security import is_public_https_url
@@ -50,7 +50,7 @@ def refuse_control_characters(text: str) -> str:
     return text
 
 
-def _sanitize_context_text(value: object) -> str | None:
+def clean_context(value: object) -> str | None:
     if value is None:
         return None
     text = " ".join(str(value).split())
@@ -120,7 +120,7 @@ class LeadCreate(BaseModel):
     @field_validator("raw_context", mode="before")
     @classmethod
     def clean_raw_context(cls, value: object) -> str | None:
-        return _sanitize_context_text(value)
+        return clean_context(value)
 
     @field_validator("website_url", mode="before")
     @classmethod
@@ -223,6 +223,8 @@ class LeadResponse(BaseModel):
     email_checked_for: Optional[str] = None
     email_checked_at: Optional[datetime] = None
     enrichment_json: Optional[str] = None
+    added_details: Optional[dict] = None
+    research_requested_at: Optional[datetime] = None
     ai_score: Optional[int] = None
     icp_fit: Optional[int] = None
     radar_score: Optional[int] = None
@@ -289,6 +291,118 @@ class LeadUpdate(BaseModel):
         if value > datetime.now(timezone.utc) + MANUAL_LOG_MAX_AGE:
             raise PydanticCustomError("follow_up_too_far", "Follow-up should be within a year")
         return value
+
+
+SIGNAL_TYPES = Literal["funding", "launch", "hiring", "accelerator", "press", "other"]
+MAX_BULK_LEADS = 50
+OneLine = Annotated[str, StringConstraints(max_length=120), PLAIN]
+Detail = Annotated[str, StringConstraints(max_length=500), PLAIN]
+
+
+class DmDraft(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    channel: OUTREACH_CHANNELS
+    text: Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), MULTILINE]
+
+
+def _typed_url(value: object) -> str | None:
+    """A link as people type it: "Foo.ai" and "http://foo.ai" are taken as https."""
+    text = "" if value is None else str(value).strip()
+    if text.lower().startswith("http://"):
+        text = "https://" + text[7:]
+    elif text and "://" not in text:
+        text = "https://" + text
+    return _optional_public_url(text) or None
+
+
+class AddedLeadCreate(BaseModel):
+    """A lead somebody found themselves: Claude, the Add lead form or a CSV row."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    company_name: Text
+    website_url: Optional[str] = None
+    contact_email: Optional[Annotated[str, StringConstraints(max_length=255), PLAIN]] = None
+    contact_social_url: Optional[str] = None
+    contact_name: Optional[OneLine] = None
+    contact_role: Optional[OneLine] = None
+    signal_type: Optional[SIGNAL_TYPES] = None
+    signal_summary: Optional[Detail] = None
+    signal_date: Optional[datetime] = None
+    source_url: Optional[str] = None
+    source: Annotated[str, StringConstraints(min_length=1, max_length=64), PLAIN] = "Manual research"
+    country: Optional[OneLine] = None
+    city: Optional[OneLine] = None
+    gap: Optional[Detail] = None
+    pitch_opener: Optional[Annotated[str, StringConstraints(max_length=1000), MULTILINE]] = None
+    dm_drafts: list[DmDraft] = Field(default_factory=list, max_length=5)
+    notes: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
+    status: LEAD_STATUSES = "new"
+    tags: list[Tag] = Field(default_factory=list, max_length=TAGS_MAX_COUNT)
+    research: bool = False
+    merge: bool = False
+
+    @field_validator("website_url", "contact_social_url", "source_url", mode="before")
+    @classmethod
+    def links_are_public(cls, value: object) -> str | None:
+        return _typed_url(value)
+
+    @field_validator("contact_email")
+    @classmethod
+    def email_is_sendable(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if not is_sendable_email(value):
+            raise PydanticCustomError("invalid_email", "Enter an email address like name@company.com")
+        return value.lower()
+
+    @field_validator("signal_date")
+    @classmethod
+    def signal_date_is_not_ahead(cls, value: datetime | None) -> datetime | None:
+        if value is not None and _utc(value) > datetime.now(timezone.utc) + timedelta(days=1):
+            raise PydanticCustomError("signal_date_ahead", "The signal can't be dated in the future")
+        # Today's date somewhere east of here is still a few hours ahead.
+        return None if value is None else min(_utc(value), datetime.now(timezone.utc))
+
+    @field_validator("tags")
+    @classmethod
+    def tags_are_written_one_way(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(re.sub(r"[\s-]+", "_", tag.lower()) for tag in value))
+
+    @model_validator(mode="after")
+    def can_be_found_again(self) -> "AddedLeadCreate":
+        if not (self.website_url or self.contact_email or self.contact_social_url):
+            raise PydanticCustomError("contact_missing", "Give a website_url, a contact_email or a contact_social_url")
+        return self
+
+
+class AddedLeadsBulk(BaseModel):
+    """Each lead is checked on its own, so one bad row doesn't cost the others."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    leads: list[dict] = Field(min_length=1, max_length=MAX_BULK_LEADS)
+
+
+class AddedLeadResponse(BaseModel):
+    outcome: Literal["created", "existing", "merged"]
+    matched_on: Optional[Literal["domain", "email", "social_url", "company_name"]] = None
+    merged_fields: list[str] = []
+    research_queued: bool = False
+    warnings: list[str] = []
+    lead: LeadResponse
+
+
+class AddedLeadBulkItem(BaseModel):
+    index: int
+    outcome: Literal["created", "existing", "merged", "invalid"]
+    matched_on: Optional[Literal["domain", "email", "social_url", "company_name"]] = None
+    merged_fields: list[str] = []
+    research_queued: bool = False
+    warnings: list[str] = []
+    errors: list[str] = []
+    lead: Optional[LeadResponse] = None
 
 
 class TeamMemberCreate(BaseModel):

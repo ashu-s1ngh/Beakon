@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 import app.db.models  # noqa: F401
-from app.api import agency, leads, mcp
+from app.api import added, agency, leads, mcp
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.host_check import HostCheckMiddleware
@@ -48,6 +48,8 @@ NEW_LEAD_COLUMNS: tuple[tuple[str, str], ...] = (
     ("email_status", "VARCHAR(32)"),
     ("email_checked_for", "VARCHAR(320)"),
     ("email_checked_at", "TIMESTAMP"),
+    ("added_details", "JSON"),
+    ("research_requested_at", "TIMESTAMP"),
 )
 
 NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -105,6 +107,8 @@ def add_hosted_jobs(scheduler: AsyncIOScheduler) -> None:
             catch_up_scan, "date", run_date=datetime.now(timezone.utc) + CATCH_UP_AFTER,
             args=[timedelta(minutes=settings.SYNC_INTERVAL_MINUTES)], misfire_grace_time=600, id="catch_up_scan",
         )
+    # Research that was waiting when the host put the app to sleep goes on.
+    scheduler.add_job(added.resume_research, "date", id="resume_research", misfire_grace_time=600)
 
 
 def docs_urls() -> dict[str, str | None]:
@@ -248,7 +252,7 @@ PLAIN_ERROR_TYPES = frozenset({
     "missing", "extra_forbidden", "model_attributes_type", "json_invalid",
     "string_type", "string_too_short", "string_too_long", "list_type", "too_long",
     "url_type", "url_parsing", "url_scheme", "url_too_long", "url_not_https", "url_has_credentials", "url_not_public",
-    "literal_error",
+    "literal_error", "contact_missing", "invalid_email", "signal_date_ahead",
     "text_has_control_characters", "source_not_manual", "greater_than_equal", "less_than_equal",
 })
 
@@ -276,6 +280,7 @@ async def hide_input_in_validation_errors(request: Request, exc: RequestValidati
 
 
 app.include_router(leads.router)
+app.include_router(added.router)
 app.include_router(agency.router)
 app.include_router(mcp.router)
 

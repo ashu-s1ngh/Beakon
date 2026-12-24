@@ -278,7 +278,7 @@ def test_hosted_jobs_are_added_only_on_a_host(monkeypatch):
     assert scheduler.get_jobs() == []
     monkeypatch.setattr(settings, "RENDER_EXTERNAL_URL", "https://leads.example.com")
     main.add_hosted_jobs(scheduler)
-    assert {job.id for job in scheduler.get_jobs()} == {"catch_up_scan"}  # nothing that keeps a free host awake
+    assert {job.id for job in scheduler.get_jobs()} == {"catch_up_scan", "resume_research"}  # nothing that keeps a free host awake
 
 
 @pytest.mark.parametrize(("minutes_ago", "scans"), [(None, 1), (180, 1), (10, 0)])

@@ -389,6 +389,15 @@ button.row:active, .row[aria-current="true"] { background: var(--accent-soft); }
 .dialog[open] { animation: pop 220ms var(--ease-out); }
 .dialog.wide { width: min(560px, calc(100% - 32px)); }
 .dialog .fields { margin-top: 0; }
+.tick { display: flex; gap: 9px; align-items: center; font-size: 14px; cursor: pointer; }
+.tick input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--accent); }
+.dialog .acts .csv { margin-right: auto; }
+.add-result { padding: 11px 13px; border-radius: 12px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--rule); font-size: 14px; display: grid; gap: 8px; justify-items: start; overflow-wrap: anywhere; }
+.add-result[hidden] { display: none; }
+.add-result.warn { background: var(--warn-soft); box-shadow: none; }
+.add-result span:has(.btn) { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-result ul { margin: 0; padding-left: 18px; color: var(--slate); }
+#source-filter { max-width: 180px; text-overflow: ellipsis; }
 .dialog small.hint, .card h3 small.hint { font-weight: 400; margin-left: 4px; }
 .samples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 8px; }
 pre.sig { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--paper); color: var(--slate); font: inherit; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -444,7 +453,7 @@ pre.sig:empty::before { content: "Nothing yet. Add your name or a link above."; 
   .tab[aria-current="page"] svg { stroke-width: 2.4; }
   .tab:focus-visible { outline: 2px solid var(--accent); }
   .tab .badge { position: absolute; top: 1px; left: 55%; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--hot); color: #1B1300; font-size: 10.5px; line-height: 17px; }
-  .head .right .btn.quiet { display: none; }
+  .head .right .btn.quiet:not(.add-lead) { display: none; }
   .head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "sub" "actions"; }
   .head .right { justify-content: flex-start; }
   .head .right:has(.btn:not(.quiet)) { margin-top: 14px; }

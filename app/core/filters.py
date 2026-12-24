@@ -154,6 +154,19 @@ def site_key(website_url: str | None) -> str | None:
     return host if "." in host and not is_excluded_host(host) else None
 
 
+_SHARED_ENDINGS = frozenset({"co", "com", "org", "net", "ac", "gov", "edu", "gob", "ne", "or", "in"})
+
+
+def company_domain(website_url: str | None) -> str | None:
+    """`site_key`, also right for short names: that one keeps the front of `www.foo.ai`, taking `foo.ai` for an ending
+    like `co.uk`. The scans still use `site_key` as it is; this is for leads people add."""
+    labels = (site_key(website_url) or "").split(".")
+    if len(labels) == 3 and labels[0] in _SECTION_LABELS and labels[1] not in _SHARED_ENDINGS:
+        labels = labels[1:]
+    host = ".".join(labels)
+    return host if host and not is_excluded_host(host) else None
+
+
 _SITE_AFFIXES = ("get", "try", "use", "join", "hey", "with", "hello", "app", "hq", "labs", "ai", "io")
 
 

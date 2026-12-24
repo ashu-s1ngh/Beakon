@@ -323,7 +323,7 @@
         github: 'GitHub', show_hn: 'Show HN', launch_hn: 'Launch HN', hn_hiring: 'HN Hiring',
         product_hunt: 'Product Hunt', vc_funding: 'Funding news', reddit: 'Reddit', youtube: 'YouTube',
         yc_directory: 'YC Directory', github_launches: 'GitHub Launches', creative_jobs: 'Paid projects', hn_freelance: 'HN Freelance',
-        rss: 'RSS', greenhouse: 'Greenhouse', manual: 'Added by hand',
+        rss: 'RSS', greenhouse: 'Greenhouse', manual: 'Added by hand', manual_research: 'Manual research', csv_import: 'CSV import',
     };
     const SOURCE_KIND = {
         product_hunt: 'launch', show_hn: 'launch', launch_hn: 'launch',
@@ -331,6 +331,10 @@
         vc_funding: 'funding', hn_hiring: 'hiring', creative_jobs: 'hiring', hn_freelance: 'hiring', greenhouse: 'hiring',
         reddit: 'talk', github: 'talk',
     };
+
+    // A source somebody typed themselves has no kind of its own: the lead's tags say what happened.
+    const kindFromTags = (tags) => (tags.includes('vc_funding') || tags.includes('accelerator') ? 'funding'
+        : tags.includes('launch') ? 'launch' : tags.includes('hiring') || tags.includes('paid_request') ? 'hiring' : 'other');
 
     function normalizeSourceSlug(raw) {
         const key = String(raw || 'github').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -342,6 +346,13 @@
         proposal: 'Proposal', won: 'Won', lost: 'Not a fit', archived: 'Archived',
     };
     const PINNED = new Set(['contacted', 'replied', 'booked', 'proposal', 'won']);
+
+    // The contact given with an added lead comes first, unless research found the same person.
+    function withAddedPerson(people, added) {
+        const name = typeof added?.contact_name === 'string' ? added.contact_name.trim() : '';
+        if (!name || people.some((p) => p.name.trim().toLowerCase() === name.toLowerCase())) return people;
+        return [{ name, role: added.contact_role || '' }, ...people];
+    }
 
     function mapBackendLead(row, prev = null) {
         const comfort = Number(row.comfort_score ?? 0);
@@ -368,13 +379,15 @@
                 enr = null;
             }
         }
+        // What came with a lead somebody added themselves; null for one a scan found.
+        const added = row.added_details && typeof row.added_details === 'object' && !Array.isArray(row.added_details) ? row.added_details : null;
         const list = (v, fallback) => (Array.isArray(v) ? v : fallback || []);
         // A pitch saved before the source rule existed can still name the source: drop it, as the server does.
         const savedPitch = typeof enr?.outreach_pitch === 'string' ? enr.outreach_pitch.trim() : '';
         const pitch = savedPitch && !revealsSource(savedPitch) ? savedPitch : (prev?.aiPitch || null);
         const savedDm = typeof enr?.outreach_dm === 'string' ? enr.outreach_dm.trim() : '';
         const dm = savedDm && !revealsSource(savedDm) ? savedDm : null;
-        const greetName = String(enr?.founder_name || '').trim().split(' ')[0] || 'there';
+        const greetName = String(enr?.founder_name || added?.contact_name || '').trim().split(' ')[0] || 'there';
         const target = companyName || 'your product';
 
         return {
@@ -388,9 +401,10 @@
             websiteUrl: resolvedSite,
             category: row.category || '',
             confidenceTier: row.confidence_tier || '',
-            source: SOURCE_LABELS[slug] || slug,
+            source: SOURCE_LABELS[slug] || String(row.source || slug),
             sourceSlug: slug,
-            kind: SOURCE_KIND[slug] || 'other',
+            kind: SOURCE_KIND[slug] || kindFromTags(stack),
+            added,
             comfortScore: comfort,
             score,
             statusKey,
@@ -402,7 +416,7 @@
             contactEmails: list(enr?.contact_emails, prev?.contactEmails).filter((e) => e && typeof e.email === 'string'),
             contactSocialUrl: row.contact_social_url ? safeUrl(row.contact_social_url) : null,
             socials: list(enr?.socials, prev?.socials).filter((s) => s && typeof s.url === 'string'),
-            people: list(enr?.people, prev?.people).filter((p) => p && typeof p.name === 'string'),
+            people: withAddedPerson(list(enr?.people, prev?.people).filter((p) => p && typeof p.name === 'string'), added),
             founderName: enr?.founder_name || prev?.founderName || null,
             founderRole: enr?.founder_role || prev?.founderRole || null,
             emailSource: row.email_source || null,
@@ -450,6 +464,7 @@
         route: 'leads',
         leadTab: 'active',
         kind: 'all',
+        source: '',
         search: '',
         sort: 'score',
         shown: 20,
@@ -601,6 +616,7 @@
         const q = state.search.trim().toLowerCase();
         const out = pool.filter((l) => {
             if (state.kind !== 'all' && l.kind !== state.kind) return false;
+            if (state.source && l.source !== state.source) return false;
             if (!q) return true;
             return [l.company, l.author, l.signal, l.source, l.websiteUrl, ...l.techStack, ...l.people.map((p) => p.name)]
                 .some((f) => String(f ?? '').toLowerCase().includes(q));
@@ -611,8 +627,22 @@
         return out;
     }
 
+    // Every source the stored leads came from, scans and people alike.
+    function renderSourceFilter() {
+        const names = [...new Set(state.leads.map((l) => l.source))].sort((a, b) => a.localeCompare(b));
+        if (state.source && !names.includes(state.source)) state.source = '';
+        const box = $('source-filter');
+        const key = names.join('\n');
+        if (box.dataset.names !== key) {
+            box.dataset.names = key;
+            box.innerHTML = '<option value="">All sources</option>' + names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+        }
+        box.value = state.source;
+    }
+
     function renderLeads(fresh = new Set()) {
         renderCounts();
+        renderSourceFilter();
         const active = state.leads.filter((l) => !l.archived);
         const newToday = active.filter((l) => l.createdAt && Date.now() - new Date(l.createdAt).getTime() < 86400000).length;
         const hour = new Date().getHours();
@@ -624,7 +654,7 @@
             : 'Sorted by how ready they are to hear from you.';
 
         const all = filteredLeads();
-        const browsing = state.leadTab === 'active' && state.kind === 'all' && !state.search.trim() && state.sort === 'score';
+        const browsing = state.leadTab === 'active' && state.kind === 'all' && !state.source && !state.search.trim() && state.sort === 'score';
         const best = browsing ? all.slice(0, BEST) : [];
         renderBest(best);
         const rest = all.slice(best.length);
@@ -836,7 +866,7 @@
             ${researchBox(l)}
             <div class="facts">
                 <div><small>Website</small>${l.websiteUrl ? `<a href="${escapeHtml(safeUrl(l.websiteUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(hostLabel(l.websiteUrl))}</a>` : '<b>Not found yet</b>'}</div>
-                <div><small>Found on</small><a href="${escapeHtml(safeUrl(l.sourceUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.source)}, ${escapeHtml(timeAgo(l.createdAt))} ago</a></div>
+                <div><small>${l.added ? 'Added from' : 'Found on'}</small>${foundLink(l)}</div>
                 <div><small>Fit</small><b>${escapeHtml((l.confidenceTier || 'unrated').replace(/_/g, ' '))}</b></div>
                 <div><small>Stage</small><label class="select"><span class="visually-hidden">Stage</span><select id="stage-select">${STAGES.map((k) => `<option value="${k}"${k === l.statusKey ? ' selected' : ''}>${escapeHtml(STATUS_LABELS[k])}</option>`).join('')}</select></label></div>
             </div>
@@ -851,6 +881,7 @@
                             : '<p class="hint">Research reads their site and lists what\'s missing, like a demo video or a clear launch page.</p>'}
                         ${l.techStack.length ? `<div class="chips mt">${l.techStack.slice(0, 12).map((t) => `<span>${escapeHtml(t)}</span>`).join('')}</div>` : ''}
                     </div>
+                    ${addedCard(l)}
                     <div class="card"><h2>Activity</h2>
                         <div class="track">
                             <label class="field">Next follow-up<input type="date" id="follow-date" value="${escapeHtml(l.nextFollowUpAt ? dateInputValue(l.nextFollowUpAt) : '')}"></label>
@@ -906,6 +937,25 @@
         if (state.researchResult && state.researchResult.id === l.id) tickResearch();
         loadSimilar(l);
         loadHistory(l);
+    }
+
+    function foundLink(l) {
+        const text = `${l.source}, ${timeAgo(l.createdAt)} ago`;
+        const url = safeUrl(l.added?.source_url || l.sourceUrl);
+        return url === '#' ? `<b>${escapeHtml(text)}</b>` : `<a href="${escapeHtml(safeUrl(url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
+    }
+
+    // What came with a lead somebody added: the reason, the gap, an opener and DM drafts to copy. Beakon never sends these.
+    function addedCard(l) {
+        const a = l.added;
+        if (!a) return '';
+        const place = [a.city, a.country].filter(Boolean).join(', ');
+        const facts = [['What happened', a.signal_summary], ['What they\'re missing', a.gap], ['Where', place], ['Pitch opener', a.pitch_opener]].filter(([, v]) => v);
+        const drafts = (Array.isArray(a.dm_drafts) ? a.dm_drafts : []).filter((d) => d && typeof d.text === 'string');
+        if (!facts.length && !drafts.length) return '';
+        return `<div class="card"><h2>Added with this lead</h2>
+            ${facts.map(([k, v]) => `<div class="blk"><h3>${escapeHtml(k)}</h3><p class="hint">${escapeHtml(v)}</p></div>`).join('')}
+            ${drafts.map((d, i) => `<div class="blk"><h3>${escapeHtml(CHANNEL_LABELS[d.channel] || 'Message')} draft <button class="btn quiet sm" type="button" data-copy-dm="${i}">Copy</button></h3><div class="pitch">${escapeHtml(d.text)}</div></div>`).join('')}</div>`;
     }
 
     function historyItems(l) {
@@ -1308,6 +1358,195 @@
             body: JSON.stringify(payload),
             signal: AbortSignal.timeout(timeout),
         });
+    }
+
+    // ---------- adding leads found elsewhere ----------
+    const MATCH_LABELS = { domain: 'same website', email: 'same email', social_url: 'same profile link', company_name: 'same name' };
+    const BULK_ROWS = 50;
+    const BULK_BYTES = 50000;
+    const IMPORT_MAX_ROWS = 1000;
+
+    // The text of a CSV file as rows of cells: quotes, line breaks inside them, and , ; or tab between.
+    function parseCsv(text) {
+        const src = String(text).replace(/^\uFEFF/, '');
+        const head = src.split(/\r?\n/, 1)[0];
+        const sep = [',', ';', '\t'].sort((a, b) => head.split(b).length - head.split(a).length)[0];
+        const rows = [];
+        let row = [];
+        let cell = '';
+        let quoted = false;
+        for (let i = 0; i < src.length; i++) {
+            const ch = src[i];
+            if (quoted) {
+                if (ch !== '"') cell += ch;
+                else if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+            } else if (ch === '"' && !cell) quoted = true;
+            else if (ch === sep) { row.push(cell); cell = ''; } else if (ch === '\n' || ch === '\r') {
+                if (ch === '\r' && src[i + 1] === '\n') i++;
+                row.push(cell); rows.push(row); row = []; cell = '';
+            } else cell += ch;
+        }
+        if (cell || row.length) { row.push(cell); rows.push(row); }
+        return rows.map((r) => r.map((c) => c.trim())).filter((r) => r.some(Boolean));
+    }
+
+    // Column names people use, as the fields the server knows. Other columns are left out.
+    const CSV_COLUMNS = {
+        company_name: ['company_name', 'company', 'name', 'startup', 'business'],
+        website_url: ['website_url', 'website', 'site', 'domain', 'url'],
+        contact_email: ['contact_email', 'email', 'email_address'],
+        contact_social_url: ['contact_social_url', 'linkedin', 'linkedin_url', 'social', 'profile', 'profile_link', 'twitter', 'x', 'instagram'],
+        contact_name: ['contact_name', 'contact', 'founder', 'person'],
+        contact_role: ['contact_role', 'role', 'job_title'],
+        signal_type: ['signal_type', 'signal'],
+        signal_summary: ['signal_summary', 'summary', 'why_now', 'what_happened'],
+        signal_date: ['signal_date', 'date'],
+        source_url: ['source_url', 'found_at'],
+        source: ['source'],
+        country: ['country'],
+        city: ['city'],
+        gap: ['gap', 'missing'],
+        pitch_opener: ['pitch_opener', 'opener'],
+        notes: ['notes', 'note'],
+        status: ['status', 'stage'],
+        tags: ['tags'],
+    };
+    function csvLeads(text) {
+        const [header, ...body] = parseCsv(text);
+        const names = (header || []).map((h) => h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
+        const at = {};
+        for (const [fieldName, aliases] of Object.entries(CSV_COLUMNS)) {
+            const hit = aliases.find((a) => names.includes(a));
+            if (hit) at[fieldName] = names.indexOf(hit);
+        }
+        if (at.company_name === undefined) return null;
+        return body.map((cells) => {
+            const lead = {};
+            for (const [fieldName, i] of Object.entries(at)) if (cells[i]) lead[fieldName] = cells[i];
+            if (lead.tags) lead.tags = lead.tags.split(/[;,|]/).map((t) => t.trim()).filter(Boolean);
+            for (const k of ['signal_type', 'status']) if (lead[k]) lead[k] = lead[k].toLowerCase();
+            return lead;
+        });
+    }
+
+    // Requests the server takes: at most 50 leads, and under its limit on a request's size.
+    function bulkBatches(leads) {
+        const size = (x) => new TextEncoder().encode(JSON.stringify(x)).length + 1;
+        const out = [];
+        let bytes = Infinity;
+        for (const lead of leads) {
+            const n = size(lead);
+            if (bytes + n > BULK_BYTES || out[out.length - 1].length >= BULK_ROWS) { out.push([]); bytes = 0; }
+            out[out.length - 1].push(lead);
+            bytes += n;
+        }
+        return out;
+    }
+
+    function addResult(html, warn = false) {
+        const box = $('add-result');
+        box.hidden = !html;
+        box.classList.toggle('warn', warn);
+        box.innerHTML = html;
+        if (html) box.scrollIntoView({ block: 'nearest' });
+    }
+
+    function openAddDialog() {
+        $('add-form').reset();
+        $('add-date').max = dateInputValue();
+        addResult('');
+        $('add-dialog').showModal();
+        $('add-company').focus();
+    }
+
+    // The server's reasons, by field, in words.
+    async function addErrors(resp) {
+        const body = await resp.json().catch(() => ({}));
+        if (typeof body.detail === 'string') return body.detail;
+        const types = (Array.isArray(body.detail) ? body.detail : []).map((d) => d.type);
+        const field = String(body.detail?.[0]?.loc?.[1] || '').replace(/_/g, ' ');
+        if (types.includes('contact_missing')) return 'Add a website, an email or a profile link too.';
+        if (types.includes('invalid_email')) return 'That email doesn\'t look right. Use name@company.com.';
+        if (types.some((t) => String(t).startsWith('url_'))) return `Check the ${field || 'link'}: it should be a public web address.`;
+        return field ? `Check the ${field}.` : `Couldn't add it (${resp.status}).`;
+    }
+
+    async function submitLead(merge = false) {
+        const val = (id) => $(id).value.trim() || undefined;
+        const payload = {
+            company_name: val('add-company'), website_url: val('add-website'), contact_email: val('add-email'),
+            contact_social_url: val('add-social'), contact_name: val('add-name'), contact_role: val('add-role'),
+            signal_type: val('add-signal'), signal_date: val('add-date'), signal_summary: val('add-summary'),
+            gap: val('add-gap'), notes: val('add-notes'), research: $('add-research').checked, merge: merge || $('add-merge').checked,
+        };
+        if (!payload.company_name) { addResult('Add the company\'s name.', true); $('add-company').focus(); return; }
+        if (!payload.website_url && !payload.contact_email && !payload.contact_social_url) {
+            addResult('Add a website, an email or a profile link too.', true);
+            $('add-website').focus();
+            return;
+        }
+        busy($('add-ok'), true, 'Adding');
+        try {
+            const resp = await postJson('/api/leads', payload, 20000);
+            if (!resp.ok) { addResult(escapeHtml(await addErrors(resp)), true); return; }
+            const data = await resp.json();
+            const name = `<b>${escapeHtml(data.lead.company_name || data.lead.title)}</b>`;
+            const why = MATCH_LABELS[data.matched_on] || 'same company';
+            const warnings = (data.warnings || []).map((w) => `<span>${escapeHtml(w)}</span>`).join('');
+            const open = `<button class="btn quiet sm" type="button" data-added-open="${escapeHtml(data.lead.id)}">Open lead</button>`;
+            await loadLeads();
+            if (data.outcome === 'created') {
+                $('add-form').reset();
+                addResult(`<span>${name} is added, score ${Number(data.lead.radar_score) || 0}.${data.research_queued ? ' Research runs in the background.' : ''}</span>${warnings}${open}`);
+            } else if (data.outcome === 'merged') {
+                addResult(`<span>${name} was already in Beakon (${why}). Filled in: ${escapeHtml(data.merged_fields.join(', ').replace(/_/g, ' '))}.</span>${warnings}${open}`);
+            } else {
+                const fill = payload.merge ? '' : ' <button class="btn sm" type="button" data-added-merge>Fill its empty fields</button>';
+                addResult(`<span>${name} is already in Beakon (${why}). ${payload.merge ? 'There was nothing new to fill in.' : 'Nothing was changed.'}</span>${warnings}<span>${open}${fill}</span>`, true);
+            }
+        } catch {
+            addResult('Couldn\'t reach the server.', true);
+        } finally {
+            busy($('add-ok'), false, 'Add lead');
+        }
+    }
+
+    async function importCsv(file) {
+        if (!file) return;
+        if (file.size > 5000000) { addResult('That file is over 5 MB. Split it first.', true); return; }
+        const leads = csvLeads(await file.text());
+        if (!leads) { addResult('The first row needs column names, with one called company_name. Beakon also reads website, email, linkedin, contact_name, role, signal_type, summary, date, source, country, city, gap and notes.', true); return; }
+        if (!leads.length) { addResult('There are no leads in that file.', true); return; }
+        if (leads.length > IMPORT_MAX_ROWS) { addResult(`That file has ${leads.length} leads. Import up to ${IMPORT_MAX_ROWS} at a time.`, true); return; }
+        const extras = { research: $('add-research').checked, merge: $('add-merge').checked };
+        const ready = leads.map((l) => ({ source: 'CSV import', ...l, ...extras }));
+        const count = { created: 0, merged: 0, existing: 0, invalid: 0 };
+        const problems = [];
+        let done = 0;
+        let stopped = '';
+        busy($('add-csv'), true, 'Importing');
+        try {
+            for (const batch of bulkBatches(ready)) {
+                const resp = await postJson('/api/leads/bulk', { leads: batch }, 60000);
+                if (!resp.ok) { stopped = await readError(resp, `The server answered ${resp.status}.`); break; }
+                for (const row of await resp.json()) {
+                    count[row.outcome] += 1;
+                    // The header is row 1 of the file.
+                    if (row.outcome === 'invalid') problems.push(`Row ${done + row.index + 2}, ${batch[row.index].company_name || 'no company'}: ${(row.errors || []).join('; ')}`);
+                    for (const w of row.warnings || []) problems.push(`Row ${done + row.index + 2}, ${batch[row.index].company_name || ''}: ${w}`);
+                }
+                done += batch.length;
+                addResult(`Imported ${done} of ${ready.length}.`);
+            }
+        } catch {
+            stopped = 'Couldn\'t reach the server.';
+        } finally {
+            busy($('add-csv'), false, 'Import CSV');
+        }
+        const parts = [`${count.created} added`, count.merged && `${count.merged} filled in`, count.existing && `${count.existing} already in Beakon`, count.invalid && `${count.invalid} skipped`].filter(Boolean);
+        const more = problems.length > 8 ? `<li>and ${problems.length - 8} more</li>` : '';
+        addResult(`<b>${escapeHtml(parts.join(', '))}</b>${stopped ? `<span>Stopped after ${done} of ${ready.length}: ${escapeHtml(stopped)} You can import the file again: leads already added are not added twice.</span>` : ''}${problems.length ? `<ul>${problems.slice(0, 8).map((p) => `<li>${escapeHtml(p)}</li>`).join('')}${more}</ul>` : ''}`, Boolean(stopped));
+        await loadLeads();
     }
 
     // They answered, on any channel. The server marks the message replied, moves the lead and clears the reminder.
@@ -1873,6 +2112,18 @@
         }
 
         if (t.closest('[data-run]')) { findLeads(); return; }
+        if (t.closest('[data-add-lead]')) { openAddDialog(); return; }
+        if (t === $('add-close')) { $('add-dialog').close(); return; }
+        if (t === $('add-csv')) { $('add-file').click(); return; }
+        if (t.closest('[data-added-merge]')) { submitLead(true); return; }
+        const addedOpen = t.closest('[data-added-open]');
+        if (addedOpen) { $('add-dialog').close(); go('dossier', addedOpen.dataset.addedOpen); return; }
+        const copyDm = t.closest('[data-copy-dm]');
+        if (copyDm) {
+            const draft = leadById(state.currentLeadId)?.added?.dm_drafts?.[Number(copyDm.dataset.copyDm)];
+            try { await navigator.clipboard.writeText(draft?.text || ''); showToast('Copied'); } catch { showToast('Couldn\'t copy. Select the text instead.'); }
+            return;
+        }
         if (t.closest('[data-export]') || t === $('export-btn')) { exportCsv(); return; }
 
         const bestStep = t.closest('[data-best-step]');
@@ -2141,6 +2392,9 @@
         clearTimeout(searchTimer);
         searchTimer = setTimeout(() => { state.search = e.target.value; state.shown = 20; renderLeads(); }, 120);
     });
+    $('source-filter').addEventListener('change', (e) => { state.source = e.target.value; state.shown = 20; renderLeads(); });
+    $('add-form').addEventListener('submit', (e) => { e.preventDefault(); submitLead(); });
+    $('add-file').addEventListener('change', async (e) => { const file = e.target.files[0]; await importCsv(file); e.target.value = ''; });
     $('sort').addEventListener('change', (e) => { state.sort = e.target.value; renderLeads(); });
     WEIGHTS.forEach((w) => $(`weight-${w}`).addEventListener('input', (e) => { $(`weight-${w}-val`).textContent = `${e.target.value}%`; }));
 
