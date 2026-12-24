@@ -405,6 +405,10 @@ button.row:active, .row[aria-current="true"] { background: var(--accent-soft); }
 .dialog .fields { margin-top: 0; }
 .tick { display: flex; gap: 9px; align-items: center; font-size: 14px; cursor: pointer; }
 .tick input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--accent); }
+.clean-groups { display: grid; gap: 10px; }
+.clean-groups .tick { align-items: flex-start; }
+.clean-groups .tick input { margin-top: 2px; }
+.clean-groups small { display: block; color: var(--slate); overflow-wrap: anywhere; }
 .dialog .acts .csv { margin-right: auto; }
 .add-result { padding: 11px 13px; border-radius: 12px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--rule); font-size: 14px; display: grid; gap: 8px; justify-items: start; overflow-wrap: anywhere; }
 .add-result[hidden] { display: none; }

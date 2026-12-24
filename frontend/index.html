@@ -37,6 +37,7 @@
                 <h1 id="leads-title">Your leads</h1>
                 <div class="right">
                     <button class="btn quiet sm" type="button" id="export-btn">Export CSV</button>
+                    <button class="btn quiet sm" type="button" data-cleanup>Clean up</button>
                     <button class="btn quiet sm add-lead" type="button" data-add-lead>Add lead</button>
                     <button class="btn" type="button" data-run>Find leads</button>
                 </div>
@@ -70,7 +71,7 @@
             </div>
             <ul class="list" id="lead-list" aria-label="Leads"></ul>
             <div class="list-foot"><span id="list-info"></span><button class="btn quiet sm" type="button" id="more-btn" hidden>Show more</button></div>
-            <div class="note" id="archive-note"><span>Untouched leads leave Active after 14 days (30 for YouTube). Leads you're talking to never expire.</span><button class="btn quiet sm" type="button" data-tabjump="archive">Open archive</button></div>
+            <div class="note" id="archive-note"><span>Untouched leads leave Active after 14 days (30 for YouTube). Leads you're talking to never expire.</span><span class="acts"><button class="btn quiet sm" type="button" data-cleanup>Clean up leads</button><button class="btn quiet sm" type="button" data-tabjump="archive">Open archive</button></span></div>
         </section>
 
         <!-- DOSSIER -->
@@ -282,6 +283,16 @@
         <div class="add-result" id="add-result" role="status" aria-live="polite" hidden></div>
         <div class="acts"><button class="btn quiet csv" type="button" id="add-csv">Import CSV</button><button class="btn quiet" type="button" id="add-close">Close</button><button class="btn" type="submit" id="add-ok">Add lead</button></div>
         <input class="visually-hidden" type="file" id="add-file" accept=".csv,text/csv" aria-label="CSV file with leads" tabindex="-1">
+    </form>
+</dialog>
+<dialog class="dialog wide" id="clean-dialog" aria-labelledby="clean-title">
+    <form id="clean-form" novalidate>
+        <h2 id="clean-title">Clean up leads</h2>
+        <p id="clean-sub">Checking your leads.</p>
+        <label class="field">Weak means a score under<select id="clean-below"><option value="30">30, only what the AI turned down</option><option value="40" selected>40, also the poor fits</option><option value="50">50, keep the promising ones only</option></select></label>
+        <div class="clean-groups" id="clean-groups"></div>
+        <p class="hint">Deleting can't be undone. Export a CSV first if you want a copy. Scans won't bring these back.</p>
+        <div class="acts"><button class="btn quiet csv" type="button" id="clean-export">Export CSV</button><button class="btn quiet" type="button" id="clean-close">Cancel</button><button class="btn" type="submit" id="clean-ok" disabled>Delete</button></div>
     </form>
 </dialog>
 <dialog class="dialog" id="key-dialog" aria-labelledby="key-title">

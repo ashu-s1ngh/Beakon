@@ -279,6 +279,25 @@ class ShortlistResponse(BaseModel):
     missed: dict[str, int]
 
 
+class CleanupLead(BaseModel):
+    id: int
+    reason: str
+    name: str
+    source: str
+    radar_score: Optional[int] = None
+
+
+class CleanupPreview(BaseModel):
+    leads: list[CleanupLead]
+    worked_on: int
+
+
+class CleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[Annotated[int, Field(ge=1, le=2_147_483_647)]] = Field(min_length=1, max_length=2000)
+
+
 def _utc(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         value = value.replace(tzinfo=timezone.utc)

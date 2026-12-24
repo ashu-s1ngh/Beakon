@@ -466,6 +466,7 @@
         kind: 'all',
         source: '',
         shortlist: null,
+        cleanup: null,
         search: '',
         sort: 'score',
         shown: 20,
@@ -926,6 +927,7 @@
                     ${l.archived
                         ? `<button class="btn quiet sm" type="button" data-restore="${escapeHtml(l.id)}">Restore</button>`
                         : `<button class="btn quiet sm" type="button" data-skip>Not a fit</button>`}
+                    <button class="btn quiet sm" type="button" data-delete-lead>Delete</button>
                     <button class="btn quiet sm" type="button" data-log>Log contact</button>
                     <button class="btn sm${booked ? ' quiet' : ''}" type="button" data-book aria-pressed="${booked}">${booked ? '✓ Booked' : 'Mark booked'}</button>
                 </div></div>
@@ -1424,6 +1426,99 @@
             body: JSON.stringify(payload),
             signal: AbortSignal.timeout(timeout),
         });
+    }
+
+    // ---------- clearing out useless leads ----------
+    const CLEAN_GROUPS = [
+        ['low', 'Weak leads', true], ['duplicate', 'Second copies of a company', true],
+        ['dismissed', 'Archived or marked not a fit', false], ['stale', 'Older than 14 days and never touched (30 for YouTube)', false],
+    ];
+    const CLEAN_BATCH = 1000;
+
+    function renderCleanup() {
+        const found = state.cleanup ? state.cleanup.leads : [];
+        const groups = CLEAN_GROUPS.map(([key, label, on]) => [key, label, on, found.filter((l) => l.reason === key)]).filter(([, , , rows]) => rows.length);
+        $('clean-groups').innerHTML = groups.map(([key, label, on, rows]) => `<label class="tick"><input type="checkbox" data-clean="${key}"${on ? ' checked' : ''}><span>${escapeHtml(label)}: <b>${rows.length}</b><small>${escapeHtml(rows.slice(0, 4).map((l) => l.name.slice(0, 50)).join(', '))}${rows.length > 4 ? ' and more' : ''}</small></span></label>`).join('');
+        $('clean-sub').textContent = !state.cleanup ? 'Checking your leads.'
+            : found.length ? `Choose what goes. ${state.cleanup.worked_on} you've worked on, noted or added yourself always stay.`
+                : 'Nothing to clean up. Every lead is worth keeping.';
+        syncCleanup();
+    }
+    function cleanupIds() {
+        const chosen = new Set(qsa('[data-clean]').filter((b) => b.checked).map((b) => b.dataset.clean));
+        return (state.cleanup ? state.cleanup.leads : []).filter((l) => chosen.has(l.reason)).map((l) => l.id);
+    }
+    function syncCleanup() {
+        const n = cleanupIds().length;
+        $('clean-ok').disabled = !n;
+        $('clean-ok').textContent = n ? `Delete ${n} lead${n === 1 ? '' : 's'}` : 'Delete';
+    }
+    let cleanupTurn = 0;
+    async function loadCleanup() {
+        const turn = ++cleanupTurn;
+        state.cleanup = null;
+        renderCleanup();
+        let problem = 'Couldn\'t reach the server.';
+        try {
+            const resp = await apiFetch(`${API_BASE}/api/leads/cleanup?below=${encodeURIComponent($('clean-below').value)}`, { signal: AbortSignal.timeout(20000) });
+            if (resp.ok) {
+                const body = await resp.json();
+                if (turn !== cleanupTurn) return; // another score was picked meanwhile
+                state.cleanup = body;
+                renderCleanup();
+                return;
+            }
+            problem = await readError(resp, `Couldn't check (${resp.status}).`);
+        } catch {
+            // said below
+        }
+        if (turn === cleanupTurn) $('clean-sub').textContent = problem;
+    }
+    function openCleanup() {
+        $('clean-form').reset();
+        $('clean-dialog').showModal();
+        loadCleanup();
+    }
+    async function runCleanup() {
+        const ids = cleanupIds();
+        if (!ids.length) return;
+        busy($('clean-ok'), true, 'Deleting');
+        let deleted = 0;
+        let problem = '';
+        try {
+            for (let i = 0; i < ids.length && !problem; i += CLEAN_BATCH) {
+                const resp = await postJson('/api/leads/cleanup', { ids: ids.slice(i, i + CLEAN_BATCH) }, 60000);
+                if (resp.ok) deleted += (await resp.json()).deleted;
+                else problem = await readError(resp, `Couldn't delete (${resp.status}).`);
+            }
+        } catch {
+            problem = 'Couldn\'t reach the server.';
+        } finally {
+            busy($('clean-ok'), false);
+        }
+        await loadLeads();
+        if (problem) { showToast(`${deleted} deleted, then it stopped. ${problem}`); loadCleanup(); return; }
+        $('clean-dialog').close();
+        showToast(`${deleted} lead${deleted === 1 ? '' : 's'} deleted`);
+    }
+    async function deleteLead(l) {
+        const talked = l.pinned || (state.history.get(l.id) || []).length > 0;
+        const ok = await confirmAction({
+            title: `Delete ${l.company}?`,
+            body: `${talked ? 'Its messages and replies go too. ' : ''}This can't be undone. Scans won't bring it back.`, ok: 'Delete',
+        });
+        if (!ok) return;
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}`, { method: 'DELETE', signal: AbortSignal.timeout(10000) });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't delete (${resp.status})`)); return; }
+        } catch {
+            showToast('Couldn\'t reach the server.');
+            return;
+        }
+        state.leads = state.leads.filter((x) => x.id !== l.id);
+        go('leads');
+        showToast(`${l.company} deleted`);
+        loadDue();
     }
 
     // ---------- adding leads found elsewhere ----------
@@ -2182,6 +2277,10 @@
         const shortOpen = t.closest('[data-short-open]');
         if (shortOpen) { go('dossier', shortOpen.dataset.shortOpen); return; }
         if (t.closest('[data-add-lead]')) { openAddDialog(); return; }
+        if (t.closest('[data-cleanup]')) { openCleanup(); return; }
+        if (t === $('clean-close')) { $('clean-dialog').close(); return; }
+        if (t === $('clean-export')) { $('export-btn').click(); return; }
+        if (t.closest('[data-delete-lead]')) { const l = leadById(state.currentLeadId); if (l) deleteLead(l); return; }
         if (t === $('add-close')) { $('add-dialog').close(); return; }
         if (t === $('add-csv')) { $('add-file').click(); return; }
         if (t.closest('[data-added-merge]')) { submitLead(true); return; }
@@ -2462,6 +2561,9 @@
         searchTimer = setTimeout(() => { state.search = e.target.value; state.shown = 20; renderLeads(); }, 120);
     });
     $('source-filter').addEventListener('change', (e) => { state.source = e.target.value; state.shown = 20; renderLeads(); });
+    $('clean-form').addEventListener('submit', (e) => { e.preventDefault(); runCleanup(); });
+    $('clean-below').addEventListener('change', loadCleanup);
+    $('clean-groups').addEventListener('change', syncCleanup);
     $('add-form').addEventListener('submit', (e) => { e.preventDefault(); submitLead(); });
     $('add-file').addEventListener('change', async (e) => { const file = e.target.files[0]; await importCsv(file); e.target.value = ''; });
     $('sort').addEventListener('change', (e) => { state.sort = e.target.value; renderLeads(); });

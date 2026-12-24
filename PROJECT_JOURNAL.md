@@ -4,6 +4,13 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-24: cleaning up leads
+
+- A sample of 443 stored leads: the AI had turned down about 275, nearly all under 30 points; of plain GitHub issues 77 of 78. The default cut is 40.
+- Deleting alone would not have lasted: scans only skip what is stored. `removed_leads` keeps the address and site of what was deleted.
+- The preview and the delete are two requests: only the ids that were shown go, and each is checked again for work done on it.
+- The shortlist no longer takes customer-care inboxes for a contact.
+
 ## 2026-12-24: the daily shortlist
 
 - Scans scored leads and stopped, so most of the best ones never had a contact. Beakon now researches them itself after a scan (`app/services/shortlist.py`) and shows up to five that are ready.

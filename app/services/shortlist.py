@@ -50,6 +50,8 @@ WRONG_INBOXES = frozenset({
     "support", "help", "billing", "legal", "privacy", "security", "abuse", "press", "media", "careers", "jobs", "hr",
     "recruiting", "talent", "dpo", "gdpr", "compliance", "accounts", "invoices", "webmaster", "postmaster",
 })
+# Also as a part of the name: a shop's only address was once "uaecustomercare@".
+CARE_INBOX_RE = re.compile(r"support|customer|service|helpdesk|(?:^|[._-])care$|no-?reply")
 GREETING_RE = re.compile(r"^\s*(?:hi|hey|hello|dear)\s+([^\s,.!:;]+)", re.IGNORECASE)
 GREET_ANYONE = frozenset({"there", "team", "everyone", "folks", "all", "both", "the"})
 PLACEHOLDER_RE = re.compile(r"\[[^\]\n]{1,40}\]|\{[^}\n]{1,40}\}|<[a-z][^>\n]{0,30}>", re.IGNORECASE)
@@ -133,7 +135,7 @@ def pick_contact(lead: Lead, dossier: dict, suppressed: frozenset[str] = frozens
         email = str(entry.get("email") or "").lower()
         local, _, domain = email.rpartition("@")
         if (
-            not local or not entry.get("page") or local in WRONG_INBOXES or email in suppressed
+            not local or not entry.get("page") or local in WRONG_INBOXES or CARE_INBOX_RE.search(local) or email in suppressed
             or domain in DISPOSABLE_DOMAINS or not _is_theirs(domain, site_host, lead.company_name)
             or not dossier.get("mx_verified") or dossier.get("mx_domain") != domain
             or (lead.email_checked_for == email and lead.email_status in BLOCKED)
