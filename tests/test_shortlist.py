@@ -57,6 +57,7 @@ NOBODY = {"people": [], "founder_name": None}
     ({**NOBODY, "contact_emails": [{"email": "service@atom.com", "source": "mailto", "page": "https://fernhill.com"}], "mx_domain": "atom.com"}, "contact"),
     ({**NOBODY, "contact_emails": [{"email": "maya@fernhill.com", "source": "mailto"}]}, "contact"),  # no page to show for it
     ({**NOBODY, "contact_emails": [{"email": "privacy@fernhill.com", "source": "mailto", "page": "https://fernhill.com"}]}, "contact"),
+    ({**NOBODY, "contact_emails": [{"email": "uaecustomercare@fernhill.com", "source": "mailto", "page": "https://fernhill.com"}]}, "contact"),
     ({**NOBODY, "mx_verified": False}, "contact"),
     ({**NOBODY, "mx_domain": "other.com"}, "contact"),
     ({"outreach_pitch": safe_fallback_pitch("Maya", "Fernhill", "a video")}, "pitch"),

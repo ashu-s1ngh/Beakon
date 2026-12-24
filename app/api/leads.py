@@ -27,6 +27,7 @@ from app.schemas.lead import (
     TAGS_MAX_COUNT,
 )
 from app.services.automation import scan_finished
+from app.services.cleanup import remember_removed
 from app.services.enrichment import WRONG_SITES, regenerate_outreach_pitch, research_lead_website
 from app.services.outreach_profile import load_profile
 from app.services.export import leads_to_csv
@@ -488,6 +489,7 @@ async def delete_lead(
     if db_lead is None:
         raise HTTPException(status_code=404, detail="Lead not found")
 
+    await remember_removed(db, [db_lead])
     await db.delete(db_lead)
     await db.commit()
     return Response(status_code=204)

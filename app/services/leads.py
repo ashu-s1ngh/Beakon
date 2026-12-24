@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.filters import site_key
-from app.db.models import Lead
+from app.db.models import Lead, RemovedLead
 from app.schemas.lead import TAGS_MAX_COUNT, LeadCreate
 from app.services.scorer import ProgressionEngine, extract_skill_tags
 
@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 
 # A company already stored that now asks for paid work is news; the same company on a second launch site is not.
 DEMAND_TAGS = frozenset({"paid_request", "hiring"})
+# News that brings a deleted company back; another launch post of it does not.
+NEWS_TAGS = DEMAND_TAGS | {"vc_funding", "funded"}
 
 
 def build_lead(lead_in: LeadCreate, engine: ProgressionEngine) -> Lead:
@@ -34,18 +36,24 @@ async def save_new_leads(db: AsyncSession, fetched: list[LeadCreate]) -> list[Le
         return []
 
     known = set((await db.execute(select(Lead.url).where(Lead.url.in_(by_url)))).scalars())
+    known |= set((await db.execute(select(RemovedLead.url).where(RemovedLead.url.in_(by_url)))).scalars())
     engine = ProgressionEngine()
     fresh = [lead_in for url, lead_in in by_url.items() if url not in known]
     # One company, one lead: the same product on Show HN, Product Hunt and GitHub was stored three times, and could
     # have been emailed three times.
     sites: set[str | None] = set()
+    removed: set[str | None] = set()
     if any(site_key(lead_in.website_url) for lead_in in fresh):
         stored = (await db.execute(select(Lead.website_url).where(Lead.website_url.is_not(None)))).scalars()
         sites = {site_key(url) for url in stored}
+        wanted = {site_key(lead_in.website_url) for lead_in in fresh} - {None}
+        removed = set((await db.execute(select(RemovedLead.site).where(RemovedLead.site.in_(wanted)))).scalars())
     new_leads = []
     for lead_in in fresh:
         site = site_key(lead_in.website_url)
         if site and site in sites and not DEMAND_TAGS & set(lead_in.tech_stack):
+            continue
+        if site and site in removed and not NEWS_TAGS & set(lead_in.tech_stack):
             continue
         sites.add(site)
         new_leads.append(build_lead(lead_in, engine))

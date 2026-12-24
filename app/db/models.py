@@ -104,6 +104,17 @@ class Lead(Base):
     outreach_logs: Mapped[list["OutreachLog"]] = relationship(back_populates="lead", cascade="all, delete-orphan")
 
 
+class RemovedLead(Base):
+    """Where a deleted lead was found, and its site: scans pass over both (app/services/leads.py)."""
+
+    __tablename__ = "removed_leads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    url: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    site: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    removed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
+
+
 class OutreachLog(Base):
     __tablename__ = "outreach_logs"
 
