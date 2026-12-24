@@ -175,6 +175,15 @@ def test_a_funding_article_says_what_the_headline_does_not(web):
     assert "vegan handbags" in asked[0]
 
 
+@pytest.mark.parametrize(("match", "read_again"), [(None, True), ("unanswered", True), ("same", False), ("unclear", False)])
+def test_research_from_before_the_check_is_not_served_again(web, match, read_again):
+    old = {"website_url": "https://cape.co", "pages_checked": ["https://cape.co"], **({"company_match": match} if match else {})}
+    lead, site, pages = make("cape", enrichment_json=json.dumps(old))
+    asked = web(pages, {site: "different"})
+    result = asyncio.run(research_lead_website(lead))
+    assert (result.get("cached") is not True, bool(asked)) == (read_again, read_again)
+
+
 def test_research_clears_the_namesake_from_the_stored_lead(client, session_factory, web):
     profile = "https://www.linkedin.com/company/capecellular"
     lead, site, pages = make("cape", contact_email="info@cape.co", email_source="mailto", contact_social_url=profile,

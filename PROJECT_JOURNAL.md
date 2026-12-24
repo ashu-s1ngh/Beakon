@@ -9,6 +9,8 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 - Matching by name took namesakes: an AI design tool got a phone carrier's site, a bag brand an investment firm's. Both pages say the name, so `check_site` passed them.
 - The AI now compares the two businesses. No answer from any model is not a yes: a looked-up site is not saved, a stored one stays but is kept off the shortlist, and the question is asked again after 6 hours.
 - A funding headline often tells only the sum. The article is read too, from the first paragraph that names the company.
+- Seen on the live app: a plain research request still gave back the saved result from before the check. Such results are now read again.
+- The SaaS News and Tech.eu were looked at as funding sources and left out: the terms of the first ban bots and commercial data products, the second allows only non-commercial use and closes its feed to robots.
 - A site somebody entered themselves is not questioned, and a link in the lead's own post is never deleted on the AI's word.
 
 ## 2026-12-24: cleaning up leads

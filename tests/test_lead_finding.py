@@ -152,7 +152,7 @@ def test_research_that_read_no_site_is_tried_again(monkeypatch):
     monkeypatch.setattr(enrichment, "public_session", no_session)
     with pytest.raises(Tried):
         asyncio.run(enrichment.research_lead_website(lead))
-    lead.enrichment_json = '{"pages_checked": ["https://nootie.in"]}'
+    lead.enrichment_json = '{"pages_checked": ["https://nootie.in"], "company_match": "same"}'
     assert asyncio.run(enrichment.research_lead_website(lead))["cached"] is True
 
 
