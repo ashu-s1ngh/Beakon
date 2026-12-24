@@ -669,7 +669,8 @@ async def research_lead_website(
         try:
             cached = json.loads(lead.enrichment_json)
             # Research that never got to read a site is tried again: keeping it meant one bad minute lasted for good.
-            if cached.get("pages_checked"):
+            # So is research from before sites were matched with their company, or while no model answered.
+            if cached.get("pages_checked") and cached.get("company_match") not in (None, "unanswered"):
                 cached["cached"] = True
                 return cached
         except Exception:
