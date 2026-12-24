@@ -73,6 +73,7 @@ def client(session_factory, monkeypatch):
         "app.api.leads.manual_lead_rate_limiter",
         RateLimiter(settings.MANUAL_LEADS_PER_MINUTE, 60),
     )
+    monkeypatch.setattr("app.api.added.added_lead_rate_limiter", RateLimiter(settings.MANUAL_LEADS_PER_MINUTE, 60))
 
     async def override_get_db():
         async with session_factory() as session:

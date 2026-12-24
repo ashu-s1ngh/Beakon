@@ -37,6 +37,7 @@
                 <h1 id="leads-title">Your leads</h1>
                 <div class="right">
                     <button class="btn quiet sm" type="button" id="export-btn">Export CSV</button>
+                    <button class="btn quiet sm add-lead" type="button" data-add-lead>Add lead</button>
                     <button class="btn" type="button" data-run>Find leads</button>
                 </div>
                 <p id="leads-sub">Sorted by how ready they are to hear from you.</p>
@@ -58,6 +59,7 @@
                 <div class="seg" id="lead-tabs" role="group" aria-label="Which leads"><span class="ind"></span><button type="button" aria-pressed="true" data-tab="active">Active<span class="n" id="active-n"></span></button><button type="button" aria-pressed="false" data-tab="archive">Archive<span class="n" id="archive-n"></span></button></div>
                 <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" id="search" placeholder="Search companies, people, tech" aria-label="Search leads" autocomplete="off"></label>
                 <div class="seg" id="kind-filter" role="group" aria-label="Kind of signal"><span class="ind"></span><button type="button" aria-pressed="true" data-kind="all">All</button><button type="button" aria-pressed="false" data-kind="launch">Launches</button><button type="button" aria-pressed="false" data-kind="funding">Funding</button><button type="button" aria-pressed="false" data-kind="hiring">Hiring</button><button type="button" aria-pressed="false" data-kind="talk">Asking</button></div>
+                <label class="select"><span class="visually-hidden">Source</span><select id="source-filter"><option value="">All sources</option></select></label>
                 <label class="select"><span class="visually-hidden">Sort</span><select id="sort"><option value="score">Best first</option><option value="newest">Newest first</option></select></label>
             </div>
             <ul class="list" id="lead-list" aria-label="Leads"></ul>
@@ -250,6 +252,30 @@
         <label class="field"><span>What you sent <small class="hint">optional</small></span><textarea id="log-body" rows="4" maxlength="2000"></textarea></label>
         <label class="field"><span>Note <small class="hint">optional, only you see it</small></span><input id="log-note" maxlength="2000" autocomplete="off"></label>
         <div class="acts"><button class="btn quiet" value="cancel" type="submit" formnovalidate>Cancel</button><button class="btn" value="ok" type="submit" id="log-ok">Log it</button></div>
+    </form>
+</dialog>
+<dialog class="dialog wide" id="add-dialog" aria-labelledby="add-title">
+    <form id="add-form" novalidate>
+        <h2 id="add-title">Add a lead</h2>
+        <p>A company you found yourself. Beakon checks it isn't stored already, then scores it. Nothing is sent.</p>
+        <div class="fields">
+            <label class="field">Company<input id="add-company" maxlength="255" autocomplete="off" required></label>
+            <label class="field">Website<input id="add-website" maxlength="512" placeholder="company.com" autocomplete="off" inputmode="url"></label>
+            <label class="field">Email<input id="add-email" type="email" maxlength="255" autocomplete="off"></label>
+            <label class="field">Profile link<input id="add-social" maxlength="512" placeholder="LinkedIn, X or Instagram" autocomplete="off" inputmode="url"></label>
+            <label class="field">Contact name<input id="add-name" maxlength="120" autocomplete="off"></label>
+            <label class="field">Their role<input id="add-role" maxlength="120" autocomplete="off"></label>
+            <label class="field">Why now<select id="add-signal"><option value="">Not sure</option><option value="funding">Raised money</option><option value="launch">Launched something</option><option value="hiring">Hiring</option><option value="accelerator">Joined an accelerator</option><option value="press">In the press</option><option value="other">Something else</option></select></label>
+            <label class="field">When<input id="add-date" type="date"></label>
+        </div>
+        <label class="field"><span>What happened <small class="hint">optional</small></span><input id="add-summary" maxlength="500" placeholder="e.g. raised $4M for its invoicing app" autocomplete="off"></label>
+        <label class="field"><span>What they're missing <small class="hint">optional</small></span><input id="add-gap" maxlength="500" placeholder="e.g. no product video on the homepage" autocomplete="off"></label>
+        <label class="field"><span>Notes <small class="hint">optional, only you see them</small></span><textarea id="add-notes" rows="2" maxlength="2000"></textarea></label>
+        <label class="tick"><input type="checkbox" id="add-research"><span>Research new leads in the background</span></label>
+        <label class="tick"><input type="checkbox" id="add-merge"><span>If a lead is already stored, fill its empty fields</span></label>
+        <div class="add-result" id="add-result" role="status" aria-live="polite" hidden></div>
+        <div class="acts"><button class="btn quiet csv" type="button" id="add-csv">Import CSV</button><button class="btn quiet" type="button" id="add-close">Close</button><button class="btn" type="submit" id="add-ok">Add lead</button></div>
+        <input class="visually-hidden" type="file" id="add-file" accept=".csv,text/csv" aria-label="CSV file with leads" tabindex="-1">
     </form>
 </dialog>
 <dialog class="dialog" id="key-dialog" aria-labelledby="key-title">

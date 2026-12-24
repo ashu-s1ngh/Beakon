@@ -4,6 +4,14 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-24: leads people and Claude find themselves
+
+- New `POST /api/leads` and `/api/leads/bulk`, connector tools `add_lead` and `add_leads_bulk`, an Add lead form, CSV import and a source filter.
+- Dedupe order: domain, email, profile link, name. A match by name alone with a different website is returned but never merged: two companies can share a name.
+- DM drafts, contact, gap and opener are kept in `leads.added_details`, not in the outreach queue, so nothing can send them.
+- Research asked for on adding waits in `leads.research_requested_at` and runs one lead at a time; after a host sleep it goes on.
+- Found on the way, not changed (the scans were out of scope): `filters.site_key` keeps `www.` on short names such as `www.foo.ai`, so a scan can store such a company twice. Added leads use `company_domain`, which handles it.
+
 ## 2026-12-23: renamed to Beakon
 
 **Asked:** Change the branding from LeadSense to Beakon everywhere.

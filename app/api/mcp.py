@@ -27,7 +27,7 @@ MAX_REQUEST_BYTES = 256 * 1024
 MAX_TOOL_TEXT = 60_000
 LEAD_FIELDS = (
     "id", "title", "company_name", "source", "status", "radar_score", "website_url", "url", "contact_email",
-    "email_status", "contact_social_url", "next_follow_up_at", "created_at", "tech_stack", "score_rationale", "notes",
+    "email_status", "contact_social_url", "next_follow_up_at", "created_at", "tech_stack", "score_rationale", "notes", "added_details",
 )
 CHANNELS = ["email", "linkedin", "x_dm", "instagram", "whatsapp", "phone", "in_person", "other"]
 STATUSES = ["new", "qualified", "contacted", "replied", "booked", "proposal", "won", "lost", "archived"]
@@ -38,7 +38,7 @@ SOURCES = [
 
 INSTRUCTIONS = (
     "Beakon finds startups that just launched, raised or are hiring, researches them, and sends outreach for "
-    "the owner's agency. Typical loop: find_leads or scan_for_leads, research_lead, write a short email with "
+    "the owner's agency. Typical loop: find_leads or scan_for_leads (or add_lead for one you found yourself), research_lead, write a short email with "
     "draft_email, check_inbox, then send_email once the owner approves. Log replies you see in the owner's mail with "
     "log_reply, and contact made elsewhere (LinkedIn, X) with log_contact. Never say in a message where a lead was "
     "found. get_sender_profile gives the owner's name, signature and outreach style."
@@ -47,6 +47,38 @@ INSTRUCTIONS = (
 
 def _int(n: int = 1, maximum: int = 10_000_000) -> dict:
     return {"type": "integer", "minimum": n, "maximum": maximum}
+
+
+# One lead as add_lead and add_leads_bulk take it. The route behind them (app/api/added.py) checks every value.
+ADD_LEAD_FIELDS: dict[str, dict] = {
+    "company_name": {"type": "string", "maxLength": 255},
+    "website_url": {"type": "string", "maxLength": 512},
+    "contact_email": {"type": "string", "maxLength": 255},
+    "contact_social_url": {"type": "string", "maxLength": 512, "description": "A person's or the company's profile: LinkedIn, X, Instagram."},
+    "contact_name": {"type": "string", "maxLength": 120},
+    "contact_role": {"type": "string", "maxLength": 120},
+    "signal_type": {"type": "string", "enum": ["funding", "launch", "hiring", "accelerator", "press", "other"]},
+    "signal_summary": {"type": "string", "maxLength": 500, "description": "What happened and what they make, in one sentence, without the company's name: 'raised $4M seed for its B2B invoicing app'. The score matches these words with the owner's ideal customer."},
+    "signal_date": {"type": "string", "maxLength": 40, "description": "When it happened, YYYY-MM-DD. A dated signal scores as fresh or old; an undated one in between."},
+    "source_url": {"type": "string", "maxLength": 512, "description": "The page you read it on."},
+    "source": {"type": "string", "maxLength": 64, "description": "Where leads like this come from. Left out: Manual research."},
+    "country": {"type": "string", "maxLength": 120},
+    "city": {"type": "string", "maxLength": 120},
+    "gap": {"type": "string", "maxLength": 500, "description": "What they lack that the owner could make for them."},
+    "pitch_opener": {"type": "string", "maxLength": 1000, "description": "A first line for the email. Never says where the lead was found."},
+    "dm_drafts": {"type": "array", "maxItems": 5, "description": "Messages for the owner to send themselves. Only stored.", "items": {
+        "type": "object", "additionalProperties": False, "required": ["channel", "text"], "properties": {
+            "channel": {"type": "string", "enum": CHANNELS}, "text": {"type": "string", "maxLength": 2000},
+        }}},
+    "notes": {"type": "string", "maxLength": 2000},
+    "status": {"type": "string", "enum": STATUSES},
+    "tags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 50}, "description": (
+        "needs_film, needs_web or needs_software for work they need, no_video when their homepage has none, "
+        "paid_request only when they are asking to pay for it now. These raise the score, so only when you saw it.")},
+    "research": {"type": "boolean", "description": "true also queues research_lead for it: find people, emails and gaps in the background."},
+    "merge": {"type": "boolean", "description": "true fills the empty fields of a lead already stored and appends notes and DM drafts."},
+}
+ADD_LEAD_SCHEMA: dict = {"type": "object", "additionalProperties": False, "required": ["company_name"], "properties": ADD_LEAD_FIELDS}
 
 
 TOOLS: list[dict] = [
@@ -88,6 +120,28 @@ TOOLS: list[dict] = [
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["source"],
                         "properties": {"source": {"type": "string", "enum": SOURCES}}},
         "annotations": {"title": "Scan for leads", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+    },
+    {
+        "name": "add_lead",
+        "description": (
+            "Add a lead you found yourself. Needs company_name and one of website_url, contact_email or contact_social_url. "
+            "Dedupes by domain, email, social link and name: if it is already stored you get that lead back with matched_on, "
+            "unchanged unless merge is true. Nothing is sent."
+        ),
+        "inputSchema": ADD_LEAD_SCHEMA,
+        "annotations": {"title": "Add lead", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "add_leads_bulk",
+        "description": (
+            "Add up to 50 leads you found yourself, each with the fields of add_lead. Dedupes by domain, email, social link and "
+            "name, also within the list. One result per lead, in order; a lead that can't be read is reported and the rest are "
+            "stored. Keep one call under 60 KB. Nothing is sent."
+        ),
+        "inputSchema": {"type": "object", "additionalProperties": False, "required": ["leads"], "properties": {
+            "leads": {"type": "array", "minItems": 1, "maxItems": 50, "items": ADD_LEAD_SCHEMA},
+        }},
+        "annotations": {"title": "Add leads in bulk", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
     {
         "name": "outreach_due",
@@ -214,6 +268,15 @@ def _check_args(name: str, args: dict) -> dict:
                 raise ToolInputError(f"{key} must be a whole number")
             if not spec["minimum"] <= value <= spec["maximum"]:
                 raise ToolInputError(f"{key} must be between {spec['minimum']} and {spec['maximum']}")
+        elif spec["type"] == "boolean":
+            if not isinstance(value, bool):
+                raise ToolInputError(f"{key} must be true or false")
+        elif spec["type"] == "array":
+            kind = dict if spec["items"]["type"] == "object" else str
+            if not isinstance(value, list) or not all(isinstance(item, kind) for item in value):
+                raise ToolInputError(f"{key} must be a list of {'objects' if kind is dict else 'texts'}")
+            if not spec.get("minItems", 0) <= len(value) <= spec["maxItems"]:
+                raise ToolInputError(f"{key} takes {spec.get('minItems', 0)} to {spec['maxItems']} items")
         else:
             if not isinstance(value, str):
                 raise ToolInputError(f"{key} must be text")
@@ -273,6 +336,13 @@ def _slim(lead: dict) -> dict:
     return {key: lead.get(key) for key in LEAD_FIELDS if key in lead}
 
 
+def _added_row(row: dict) -> dict:
+    """One line of a bulk answer: fifty full leads would not fit in one reply."""
+    lead = row.pop("lead", None) or {}
+    row |= {"lead_id": lead.get("id"), "company_name": lead.get("company_name"), "status": lead.get("status"), "radar_score": lead.get("radar_score")}
+    return {key: value for key, value in row.items() if value not in (None, [], False)}
+
+
 async def _run_tool(request: Request, name: str, args: dict) -> tuple[bool, object]:
     """(ok, result) for one tool call."""
     a = _check_args(name, args)
@@ -303,6 +373,12 @@ async def _run_tool(request: Request, name: str, args: dict) -> tuple[bool, obje
     if name == "scan_for_leads":
         status, data = await call("POST", "/leads/sync", {"keyword": "radar", "source": a["source"], "triage": "true"})
         return status == 200, ({"new_leads": [_slim(x) for x in data]} if status == 200 else data)
+    if name == "add_lead":
+        status, data = await call("POST", "/api/leads", body=a)
+        return status == 200, {**data, "lead": _slim(data["lead"])} if status == 200 else data
+    if name == "add_leads_bulk":
+        status, data = await call("POST", "/api/leads/bulk", body={"leads": a["leads"]})
+        return status == 200, [_added_row(row) for row in data] if status == 200 else data
     if name == "outreach_due":
         status, data = await call("GET", "/outreach/due")
         return status == 200, data

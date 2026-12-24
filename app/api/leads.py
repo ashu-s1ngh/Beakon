@@ -42,14 +42,11 @@ from app.services.providers import (
 from app.services.radar import (
     AGENCY_MODE_PRESETS,
     apply_radar_scoring,
-    LOW_INTENT_NOTES,
-    blend_with_ai,
     build_radar_search_keywords,
-    calculate_radar_score,
+    rescore_lead,
     search_plan,
-    set_lead_score,
 )
-from app.services.scorer import PAID_REQUEST_TAG, ProgressionEngine
+from app.services.scorer import ProgressionEngine
 from app.services.triage import auto_triage_new_leads, triage_backlog
 
 logger = logging.getLogger(__name__)
@@ -291,7 +288,18 @@ async def research_lead(
     lead = (await db.execute(select(Lead).where(Lead.id == lead_id))).scalar_one_or_none()
     if lead is None:
         raise HTTPException(status_code=404, detail="Lead not found")
+    try:
+        return await research_and_store(db, lead, force=force)
+    except ResearchRefused as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
 
+
+class ResearchRefused(Exception):
+    """The lead can't be researched; the text says why and is safe to show."""
+
+
+async def research_and_store(db: AsyncSession, lead: Lead, *, force: bool = False) -> dict:
+    """Research one lead and save what was found; also what the queue of added leads runs."""
     radar_cfg = (await db.execute(select(RadarConfig).order_by(RadarConfig.id.asc()).limit(1))).scalar_one_or_none()
 
     profile = await load_profile(db)
@@ -299,7 +307,7 @@ async def research_lead(
     try:
         result = await research_lead_website(lead, radar_cfg, force=force, profile=profile)
     except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from None
+        raise ResearchRefused(str(error)) from None
 
     if result.get("website_url"):
         lead.website_url = result["website_url"][:512]
@@ -323,9 +331,6 @@ async def research_lead(
         lead.mx_checked_at = datetime.now(timezone.utc)
 
     prior_rationale = list(lead.score_rationale or [])
-    ai_notes = [r for r in prior_rationale if r.startswith("AI fit:") or r.startswith("AI triage:")]
-    low_intent_flagged = any(r.startswith(LOW_INTENT_NOTES) for r in prior_rationale)
-
     existing_rationale = list(prior_rationale)
     for gap in result.get("detected_gaps", []):
         if gap not in existing_rationale:
@@ -343,16 +348,7 @@ async def research_lead(
 
     if radar_cfg is not None:
         # Scored from the full 0-100 value: rebuilding it from the 1-5 `comfort_score` was off by up to 10 points.
-        base_100, rationale = calculate_radar_score(lead, radar_cfg, ProgressionEngine())
-        if low_intent_flagged:
-            buyer: bool | None = False
-        elif lead.ai_score is not None and lead.icp_fit is not None:
-            buyer = True
-        else:
-            buyer = None
-        final_100 = blend_with_ai(base_100, buyer=buyer, ai_score=lead.ai_score, icp_fit=lead.icp_fit,
-                                  paid_request=PAID_REQUEST_TAG in (lead.tech_stack or []))
-        set_lead_score(lead, final_100, rationale, ai_notes[0] if ai_notes else None)
+        rescore_lead(lead, radar_cfg, ProgressionEngine(), prior_rationale)
 
     cache_payload = dict(result)
     cache_payload.pop("cached", None)

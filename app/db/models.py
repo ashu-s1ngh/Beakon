@@ -75,6 +75,10 @@ class Lead(Base):
     email_checked_for: Mapped[str | None] = mapped_column(String(320), nullable=True)
     email_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     enrichment_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What came with a lead somebody added themselves (contact, signal, gap, pitch opener, DM drafts); research never writes here.
+    added_details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # Set while the lead waits for research in the background (app/services/added_leads.py).
+    research_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
     ai_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     icp_fit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
