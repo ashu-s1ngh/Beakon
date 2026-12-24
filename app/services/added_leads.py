@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.filters import company_domain
+from app.core.filters import site_key
 from app.db.models import Lead, RadarConfig
 from app.schemas.lead import NOTES_MAX_LENGTH, TAGS_MAX_COUNT, TEXT_MAX_LENGTH, URL_MAX_LENGTH, AddedLeadCreate, clean_context
 from app.services.enrichment import ADDED_URL_PREFIX
@@ -71,7 +71,7 @@ def company_key(name: str | None) -> str | None:
 def lead_keys(website_url: str | None, email: str | None, social: str | None, company: str | None) -> dict[str, str | None]:
     """What a lead is recognised by, in the order it is asked."""
     return {
-        "domain": company_domain(website_url),
+        "domain": site_key(website_url),
         "email": (email or "").strip().lower() or None,
         "social_url": social_key(social),
         "company_name": company_key(company),
@@ -168,7 +168,7 @@ def _score(lead: Lead, config: RadarConfig, summary: str | None) -> None:
 
 
 def _different_sites(lead: Lead, lead_in: AddedLeadCreate) -> bool:
-    ours, theirs = company_domain(lead.website_url), company_domain(lead_in.website_url)
+    ours, theirs = site_key(lead.website_url), site_key(lead_in.website_url)
     return bool(ours and theirs and ours != theirs)
 
 

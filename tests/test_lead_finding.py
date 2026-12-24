@@ -319,3 +319,20 @@ def test_migration_moves_saved_settings_and_back(monkeypatch):
         migration.downgrade()
         row = conn.execute(sa.select(migration.configs)).one()
         assert row.agency_mode == "video_creative" and "creative_jobs" not in row.enabled_sources
+
+
+@pytest.mark.parametrize(("first", "second", "stored"), [
+    ("https://www.foo.ai/", "https://foo.ai/launch", 1),
+    ("https://foo.ai/", "https://app.foo.ai/", 1),
+    ("https://www.foo.co.uk/", "https://foo.co.uk/", 1),
+    ("https://app.co.uk/", "https://jobs.co.uk/", 2),
+])
+def test_scans_store_a_company_with_a_short_name_once(session_factory, first, second, stored):
+    async def scenario():
+        count = 0
+        for n, site in enumerate((first, second)):
+            async with session_factory() as db:
+                count += len(await save_new_leads(db, [lead_in(f"https://news.ycombinator.com/item?id={n}", website=site)]))
+        return count
+
+    assert asyncio.run(scenario()) == stored

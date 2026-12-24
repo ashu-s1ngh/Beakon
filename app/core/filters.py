@@ -137,12 +137,16 @@ def is_large_company(website_url: str | None = None, slug: str | None = None) ->
 
 
 _SECTION_LABELS = frozenset({"www", "careers", "jobs", "docs", "blog", "app", "console", "research", "help", "status", "go"})
+# The first half of endings like `co.uk` and `com.au`: `app.co.uk` is a company, `app.foo.ai` a part of `foo.ai`.
+_SHARED_ENDINGS = frozenset({"co", "com", "org", "net", "ac", "gov", "edu", "gob", "ne", "or", "in"})
 
 
 def main_host(host: str | None) -> str:
     """The company's own front door: `careers.acme.io` and `docs.acme.io` are parts of `acme.io`."""
     labels = (host or "").strip().lower().rstrip(".").split(".")
-    while len(labels) > 2 and labels[0] in _SECTION_LABELS and not (len(labels) == 3 and len(labels[1]) <= 3 and len(labels[2]) == 2):
+    while len(labels) > 2 and labels[0] in _SECTION_LABELS and not (
+        len(labels) == 3 and labels[1] in _SHARED_ENDINGS and len(labels[2]) == 2
+    ):
         labels = labels[1:]
     return ".".join(labels)
 
@@ -152,19 +156,6 @@ def site_key(website_url: str | None) -> str | None:
     host = re.sub(r"^https?://", "", (website_url or "").strip().lower()).split("/")[0].split("?")[0].split(":")[0]
     host = main_host(host)
     return host if "." in host and not is_excluded_host(host) else None
-
-
-_SHARED_ENDINGS = frozenset({"co", "com", "org", "net", "ac", "gov", "edu", "gob", "ne", "or", "in"})
-
-
-def company_domain(website_url: str | None) -> str | None:
-    """`site_key`, also right for short names: that one keeps the front of `www.foo.ai`, taking `foo.ai` for an ending
-    like `co.uk`. The scans still use `site_key` as it is; this is for leads people add."""
-    labels = (site_key(website_url) or "").split(".")
-    if len(labels) == 3 and labels[0] in _SECTION_LABELS and labels[1] not in _SHARED_ENDINGS:
-        labels = labels[1:]
-    host = ".".join(labels)
-    return host if host and not is_excluded_host(host) else None
 
 
 _SITE_AFFIXES = ("get", "try", "use", "join", "hey", "with", "hello", "app", "hq", "labs", "ai", "io")

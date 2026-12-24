@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.api import added
 from app.core.config import settings
-from app.core.filters import company_domain
+from app.core.filters import site_key
 from app.db.models import Lead, OutreachLog
 from app.schemas.lead import NOTES_MAX_LENGTH, LeadCreate
 from app.services.added_leads import ADDED_NOTE, company_key, drain_research, social_key
@@ -101,9 +101,9 @@ def test_five_leads_can_come_from_one_article(add):
 
 
 def test_country_endings_are_not_taken_for_a_name():
-    assert company_domain("https://www.foo.co.uk/") == company_domain("https://foo.co.uk") == "foo.co.uk"
-    assert company_domain("https://app.co.uk") != company_domain("https://jobs.co.uk")
-    assert company_domain("https://www.x.com/foo") is None
+    assert site_key("https://www.foo.co.uk/") == site_key("https://foo.co.uk") == "foo.co.uk"
+    assert site_key("https://app.co.uk") != site_key("https://jobs.co.uk")
+    assert site_key("https://www.x.com/foo") is None
 
 
 # ---------- merge ----------
