@@ -338,3 +338,33 @@ def test_extract_socials_keeps_one_per_platform_preferring_company_pages():
     # Accumulating across pages keeps the rule.
     again = _extract_socials("https://www.linkedin.com/in/someone-else", socials)
     assert [s["url"] for s in again if s["platform"] == "linkedin"] == ["https://www.linkedin.com/company/acme"]
+
+
+def test_a_department_under_a_title_is_not_the_next_person():
+    """Hocco's team page, 24 December 2026: "Factory Operations" and "Chona Capital" were shown as CEO and CMO."""
+    lines = ["Ankit Chona", "Managing Director", "Management Team", "Japesh Jayadhevan", "CEO", "Hocco Ice Cream", "Nitesh Mathur",
+             "Director", "Cold Storage", "Anuj Shah", "CEO", "Hocco Restaurants", "Nirali Solani", "Head Family Office", "Chona Capital",
+             "Roli Shrivastava", "Chief Marketing Officer"]
+    people = c.people_from_page("".join(f"<p>{line}</p>" for line in lines), "")
+    assert [(p["name"], p["role"]) for p in people] == [
+        ("Ankit Chona", "Managing Director"), ("Japesh Jayadhevan", "CEO"), ("Anuj Shah", "CEO"),
+        ("Roli Shrivastava", "Chief Marketing Officer"),
+    ]
+
+
+def test_a_line_between_a_name_and_its_title_is_still_stepped_over():
+    people = c.people_from_page("<h2>Our story so far</h2><p>Jane Doe</p><p>Berlin</p><p>Co-founder</p>", "")
+    assert [(p["name"], p["role"]) for p in people] == [("Jane Doe", "Co-founder")]
+
+
+def test_a_word_before_a_known_name_makes_no_second_person():
+    found = [{"name": "Nima Salami", "role": "Co-founder", "source": "team page"}, {"name": "Delft Nima Salami", "role": "CEO", "source": "website"}]
+    assert [p["name"] for p in c.build_people(found, [], [], "oasysnow.com")] == ["Nima Salami"]
+
+
+@pytest.mark.parametrize(("role", "elsewhere"), [
+    ("Co-Founder of Crowdstrike", True), ("CEO of Rewardful", True), ("Founder of Cape", False), ("Head of Growth", False),
+    ("VP of Sales, Europe", False), ("Co-founder & CEO", False),
+])
+def test_a_founder_of_another_company_works_elsewhere(role, elsewhere):
+    assert c.works_elsewhere(role, "Cape", "cape.co") is elsewhere

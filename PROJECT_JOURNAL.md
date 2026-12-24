@@ -4,6 +4,12 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-24: who is a person
+
+- Hocco's team page prints name, title and department; the departments before the next title were taken for people ("Factory Operations, CEO"). After a title line a name-like line is now its department.
+- Also dropped: "Europe Nima Salami" beside Nima Salami, and founders "of" another company (an investor on Cape's page).
+- Grievance, returns and order inboxes are no contact for a pitch.
+
 ## 2026-12-24: is it the same company?
 
 - Matching by name took namesakes: an AI design tool got a phone carrier's site, a bag brand an investment firm's. Both pages say the name, so `check_site` passed them.
