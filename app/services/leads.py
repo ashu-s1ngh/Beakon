@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.filters import site_key
 from app.db.models import Lead, RemovedLead
 from app.schemas.lead import TAGS_MAX_COUNT, LeadCreate
+from app.services.added_leads import company_key
 from app.services.scorer import ProgressionEngine, extract_skill_tags
 
 logger = logging.getLogger(__name__)
@@ -15,6 +17,8 @@ logger = logging.getLogger(__name__)
 DEMAND_TAGS = frozenset({"paid_request", "hiring"})
 # News that brings a deleted company back; another launch post of it does not.
 NEWS_TAGS = DEMAND_TAGS | {"vc_funding", "funded"}
+# Several news sites write about one round, for days. A company's next round is months away.
+SAME_ROUND = timedelta(days=60)
 
 
 def build_lead(lead_in: LeadCreate, engine: ProgressionEngine) -> Lead:
@@ -48,6 +52,11 @@ async def save_new_leads(db: AsyncSession, fetched: list[LeadCreate]) -> list[Le
         sites = {site_key(url) for url in stored}
         wanted = {site_key(lead_in.website_url) for lead_in in fresh} - {None}
         removed = set((await db.execute(select(RemovedLead.site).where(RemovedLead.site.in_(wanted)))).scalars())
+    funded: set[str] = set()
+    if any("vc_funding" in lead_in.tech_stack for lead_in in fresh):
+        since = datetime.now(timezone.utc) - SAME_ROUND
+        names = await db.execute(select(Lead.company_name).where(Lead.source == "VC Funding", Lead.created_at >= since))
+        funded = {company_key(name) for name in names.scalars()} - {None}
     new_leads = []
     for lead_in in fresh:
         site = site_key(lead_in.website_url)
@@ -55,6 +64,11 @@ async def save_new_leads(db: AsyncSession, fetched: list[LeadCreate]) -> list[Le
             continue
         if site and site in removed and not NEWS_TAGS & set(lead_in.tech_stack):
             continue
+        # Hocco, Zouk, Metafin and Traya were each stored twice, from two news sites.
+        if "vc_funding" in lead_in.tech_stack and (company := company_key(lead_in.company_name)):
+            if company in funded:
+                continue
+            funded.add(company)
         sites.add(site)
         new_leads.append(build_lead(lead_in, engine))
     if not new_leads:

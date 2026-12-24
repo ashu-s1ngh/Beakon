@@ -203,3 +203,41 @@ def test_research_clears_the_namesake_from_the_stored_lead(client, session_facto
     asyncio.run(store())
     assert client.post("/leads/1/research?force=true").status_code == 200
     assert asyncio.run(read()) == (None, None, None)
+
+
+ZOUK_ARTICLE = ("<p><b>Zouk</b> has raised Rs 75 crore in its Series C round led by Tata Capital, filings show.</p>"
+                "<p>The Mumbai-based brand sells vegan handbags, wallets and travel bags with Indian prints.</p>")
+
+
+def test_the_articles_words_find_the_site_and_each_likely_address_gets_its_turn(web):
+    lead, wrong, pages = make("zouk", website_url=None, raw_context=None)
+    own, other = "https://zouk.co.in", "https://zouk.io"
+    pages |= {lead.url: ZOUK_ARTICLE, own: "<title>Zouk</title> Vegan handbags and wallets",
+              other: "<title>Zouk</title> Vegan handbags, wallets, travel and Indian prints of another shop"}
+    web(pages, {other: "different", own: "same"})
+    result = asyncio.run(research_lead_website(lead))
+    assert (result["website_url"], [r["url"] for r in result["sites_rejected"]]) == (own, [other])
+
+
+def test_an_address_with_a_word_added_to_the_name_is_tried(web):
+    lead, wrong, pages = make("tracex")
+    own = "https://tracexpro.com"
+    pages[own] = "<title>TraceX</title> Record a bug and get the root cause"
+    web(pages, {wrong: "different", own: "same"})
+    assert asyncio.run(research_lead_website(lead))["website_url"] == own
+
+
+def test_only_a_few_looked_up_sites_are_put_to_the_model(web):
+    lead, wrong, pages = make("tracex", website_url=None)
+    sites = [f"https://tracex.{end}" for end in ("com", "ai", "io", "app", "dev")]
+    pages = {site: "<title>TraceX</title> Record a bug and get the root cause" for site in sites}
+    asked = web(pages, {site: "different" for site in sites})
+    result = asyncio.run(research_lead_website(lead))
+    assert (result["website_url"], len(asked)) == (None, 3)
+
+
+def test_no_email_means_no_email_source(web):
+    lead, site, pages = make("cape", contact_email="info@cape.co", email_source="mailto")
+    web(pages, {site: "different"})
+    result = asyncio.run(research_lead_website(lead))
+    assert (result["contact_email"], result["email_source"]) == (None, None)
