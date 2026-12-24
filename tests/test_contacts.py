@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from app.services.company_match import SiteMatch
 from app.services import contacts as c
 from app.services.enrichment import _extract_socials
 
@@ -277,6 +278,8 @@ def test_research_finds_decision_maker_from_team_page_and_prefers_their_email(cl
         return None
 
     async def fake_llm(prompt, schema, **kwargs):
+        if schema is SiteMatch:
+            return schema(lead_makes="x", page_makes="x", agrees="z", only_for="none", verdict="same")
         assert "Jane Doe" in prompt  # the model sees the people found
         return schema(company_summary="Acme", founder_name="Jane Doe", founder_role="CEO",
                       best_contact_email="hello@acme.io", detected_gaps=[], outreach_pitch="Hi Jane")
@@ -310,6 +313,8 @@ def test_research_drops_a_founder_the_model_invented(client, monkeypatch):
         return None
 
     async def fake_llm(prompt, schema, **kwargs):
+        if schema is SiteMatch:
+            return schema(lead_makes="x", page_makes="x", agrees="z", only_for="none", verdict="same")
         return schema(company_summary="Beta", founder_name="Sarah Connor", founder_role="CEO",
                       best_contact_email=None, detected_gaps=[], outreach_pitch="Hi")
 

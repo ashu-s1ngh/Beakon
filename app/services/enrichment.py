@@ -24,6 +24,7 @@ from app.core.filters import (
 )
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, OutreachProfile, RadarConfig
+from app.services.company_match import article_says, is_linked, match_site
 from app.services.contacts import (
     LINKEDIN_PERSON_RE,
     X_LINK_RE,
@@ -161,7 +162,7 @@ FOR_SALE_RE = re.compile(
 )
 
 
-WRONG_SITES = frozenset({"for_sale", "moved"})
+WRONG_SITES = frozenset({"for_sale", "moved", "other_company"})
 
 
 def _is_market(host: str) -> bool:
@@ -567,7 +568,15 @@ async def _page_score(session: aiohttp.ClientSession, site: str, name: str, word
     return sum(1 for word in words if re.search(rf"\b{word}\b", text))
 
 
-async def _guess_site(session: aiohttp.ClientSession, lead: Lead) -> str | None:
+def _page_text(page: str) -> str:
+    """What a page says of itself: its title, its meta texts and the text shown."""
+    page = SCRIPT_STYLE_RE.sub(" ", page[:400_000])
+    metas = " ".join(re.findall(r'<meta[^>]+(?:description|title)["\'][^>]*content=["\']([^"\']{20,})', page, re.IGNORECASE)[:4])
+    title = TITLE_RE.search(page)
+    return " ".join(f"{strip_html(title.group(1)) if title else ''} {metas[:800]} {strip_html(page)}".split())
+
+
+async def _guess_site(session: aiohttp.ClientSession, lead: Lead, skip: frozenset[str] = frozenset()) -> str | None:
     """The company's site at the obvious address, taken only when the page there says what the lead says: its name and
     at least two telling words of its tagline. A parked page, or another company with that name, says neither."""
     name = (lead.company_name or "").strip()
@@ -578,6 +587,7 @@ async def _guess_site(session: aiohttp.ClientSession, lead: Lead) -> str | None:
     # "Plutas.ai" is its own address.
     own = [name.lower()] if re.fullmatch(r"[a-z0-9-]+\.[a-z]{2,6}", name.lower()) else []
     sites = [f"https://{host}" for host in [*own, *(label + end for end in GUESS_ENDINGS), f"get{label}.com"]]
+    sites = [site for site in sites if site not in skip]
     scores = await asyncio.gather(*(_page_score(session, site, name, words) for site in sites))
     best = max(range(len(sites)), key=lambda i: scores[i])
     return sites[best] if scores[best] >= 2 else None
@@ -702,47 +712,106 @@ async def research_lead_website(
         if lead.contact_social_url:
             discovered_socials = _extract_socials(lead.contact_social_url, discovered_socials)
 
-        if not website:
-            website = await _guess_site(session, lead) or await _search_site(session, lead)
 
         site_host = ""
         site_mx_verified = False
         site_check = "none"
         email_pages: dict[str, str] = {}  # where each address was seen, the proof shown with a contact
         link_pages: dict[str, str] = {}
-        rejected: list[str] = []
+        rejected: list[dict[str, str]] = []  # sites that turned out not to be the company's, and why
+        company_match = "none"
+        given = getattr(lead, "added_details", None) is not None  # their own word on whose site it is
+        reader_texts: dict[str, str] = {}
 
-        async def _open_site(address: str) -> tuple[str, bytes | None, str]:
-            """The front page's address, content and what `check_site` says of it. A company that moved to a new
-            domain and says so there is followed to it."""
+        async def _reader(page_url: str) -> str:
+            """A page as the reader service shows it, for one that needs a browser or turns programs away."""
+            if page_url not in reader_texts:
+                reader_texts[page_url] = ""
+                try:
+                    jina_raw = await fetch_with_safe_redirects(
+                        session, "https://" + f"r.jina.ai/{page_url}", rate_limit_message="Jina Reader rate limit reached"
+                    )
+                    reader_texts[page_url] = " ".join(jina_raw.decode("utf-8", errors="ignore").split()) if jina_raw else ""
+                except Exception:
+                    pass
+            return reader_texts[page_url]
+
+        article: str | None = None
+
+        async def _article() -> str:
+            nonlocal article
+            if article is None:
+                article = ""
+                if (lead.source or "").lower() == "vc funding":
+                    try:
+                        raw = await fetch_with_safe_redirects(session, lead.url)
+                        article = article_says(raw.decode("utf-8", errors="ignore"), lead.company_name) if raw else ""
+                    except Exception:
+                        pass
+            return article
+
+        async def _open_site(address: str, *, found: bool) -> tuple[str, bytes | None, str, str]:
+            """The front page's address, content, what `check_site` says of it and whether it is this company's
+            (company_match.py). A company that moved to a new domain and says so there is followed to it. `found`:
+            Beakon looked the address up itself, so without a clear yes it is not used."""
             front = _normalize_root(address)
             trace: list[str] = []
             try:
                 raw = await fetch_with_safe_redirects(session, front, trace=trace)
             except Exception:
                 raw = None
-            if not raw:
-                return front, None, "unread"
-            verdict = check_site(front, trace[0] if trace else front, raw.decode("utf-8", errors="ignore")[:400_000], lead)
+            html = raw.decode("utf-8", errors="ignore")[:400_000] if raw else ""
+            text = _page_text(html)
+            if len(strip_html(SCRIPT_STYLE_RE.sub(" ", html))) < 400:
+                text = f"{text} {await _reader(front)}".strip()
+            if not text and not html:
+                return front, None, "unread", "none"
+            verdict = check_site(front, trace[0] if trace else front, html or text, lead)
             if verdict == "ok" and trace and main_host(urlsplit(trace[0]).hostname) != main_host(urlsplit(front).hostname):
                 front = _normalize_root(trace[0])
-            return front, raw, verdict
+            if verdict in WRONG_SITES:
+                rejected.append({"url": front, "why": verdict, "about": ""})
+                return front, raw, verdict, "none"
+            if given and not found:
+                return front, raw, verdict, "same"
+            name = next(iter(_company_names(lead)), "")
+            match, about = await match_site(
+                lead, front, text, _telling_words(lead, name), await _article(), generate_structured_json
+            )
+            # Product Hunt never says a product's site, so one stored for its lead was looked up as well.
+            looked_up = found or ((lead.source or "").lower() == "product hunt" and not is_linked(lead, front))
+            if match == "different" or (match == "unclear" and looked_up) or (match == "unanswered" and found):
+                verdict = "other_company"
+                rejected.append({"url": front, "why": "other_company" if match == "different" else "unconfirmed", "about": about})
+            return front, raw, verdict, match
 
         root, root_raw = "", None
+        stored = bool(website)
         if website and is_public_https_url(website):
-            root, root_raw, site_check = await _open_site(website)
-            if site_check in WRONG_SITES:
-                logger.info("Site of lead %s is not the company's: %s", lead.id, site_check)
-                rejected.append(site_check)
-                other = await _guess_site(session, lead) or await _search_site(session, lead)
-                website = None
-                if other and _normalize_root(other) != root:
-                    root, root_raw, site_check = await _open_site(other)
-                    website = None if site_check in WRONG_SITES else other
-                if website is None and lead.email_source != "manual":
-                    # An address an earlier research took from that page is somebody else's too.
-                    email_candidates = [c for c in email_candidates if c[0] != lead.contact_email or c[1] == "post"]
-        kept_email = lead.contact_email if not rejected or lead.email_source == "manual" else None
+            root, root_raw, site_check, company_match = await _open_site(website, found=False)
+        # Look it up when the post gave none, or a wrong one. Two tries, and none once no model answers.
+        for look_up in (_guess_site, _search_site):
+            if (website and not rejected) or company_match == "unanswered":
+                break
+            tried = frozenset(r["url"] for r in rejected)
+            other = await (_guess_site(session, lead, tried) if look_up is _guess_site else _search_site(session, lead))
+            website = None
+            if not other or not is_public_https_url(other) or _normalize_root(other) in tried:
+                continue
+            root, root_raw, site_check, company_match = await _open_site(other, found=True)
+            if site_check not in WRONG_SITES:
+                website = other
+                break
+        if rejected:
+            logger.info("Sites of lead %s that are not the company's: %d", lead.id, len(rejected))
+        lost_site = stored and bool(rejected)
+        if lost_site and lead.email_source != "manual":
+            # An address or profile an earlier research took from that page is somebody else's too.
+            email_candidates = [c for c in email_candidates if c[0] != lead.contact_email or c[1] == "post"]
+        if lost_site:
+            discovered_socials = _extract_socials(prof_social, []) if prof_social else []
+        kept_email = lead.contact_email if not lost_site or lead.email_source == "manual" else None
+        kept_social = lead.contact_social_url if not lost_site else None
 
         if website and is_public_https_url(website):
             website = root
@@ -763,19 +832,9 @@ async def research_lead_website(
 
                 # Fallback to Jina Reader for JS-rendered SPAs (React/Next.js/Framer) or 403s
                 if (page_url == root or "contact" in page_url.lower()) and len(cleaned_page) < 400:
-                    try:
-                        jina_prefix = "https://" + "r.jina.ai/"
-                        jina_raw = await fetch_with_safe_redirects(
-                            session,
-                            f"{jina_prefix}{page_url}",
-                            rate_limit_message="Jina Reader rate limit reached",
-                        )
-                        if jina_raw:
-                            jina_text = " ".join(jina_raw.decode("utf-8", errors="ignore").split())
-                            if len(jina_text) > len(cleaned_page):
-                                cleaned_page = jina_text
-                    except Exception:
-                        pass
+                    jina_text = await _reader(page_url)
+                    if len(jina_text) > len(cleaned_page):
+                        cleaned_page = jina_text
 
                 if not html and not cleaned_page:
                     return ""
@@ -823,8 +882,6 @@ async def research_lead_website(
             # The homepage first: its own links show where the team, about and contact pages are.
             site_mx_verified = await check_domain_mx(session, site_host)
             root_html = await _read_page(root, root_raw)
-            if site_check == "unread" and root in pages_checked:  # read by the reader service instead
-                site_check = check_site(root, root, homepage_html, lead)
             pages_to_check = discover_pages(root_html, root)
             for path in ("/about", "/team", "/contact"):
                 fallback = urljoin(root, path)
@@ -848,7 +905,7 @@ async def research_lead_website(
         if top_found:
             contact_email, email_source = top_found["email"], "decision maker"
         discovered_socials = [s for s in discovered_socials if _is_own_github(s, lead, site_host, people)]
-        discovered_social = discovered_socials[0]["url"] if discovered_socials else (lead.contact_social_url or prof_social)
+        discovered_social = discovered_socials[0]["url"] if discovered_socials else (kept_social or prof_social)
 
         mx_domain = contact_email.split("@", 1)[1] if (contact_email and "@" in contact_email) else site_host
         if mx_domain and mx_domain == site_host and website:
@@ -984,6 +1041,8 @@ async def research_lead_website(
         "contact_social_url": discovered_social,
         "socials": discovered_socials,
         "site_check": site_check,
+        "company_match": company_match,
+        "sites_rejected": rejected,
         "ai_answered": audit is not None,
         "mx_verified": mx_verified,
         "mx_domain": mx_domain or None,

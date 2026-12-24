@@ -428,6 +428,8 @@
             cautions: rationale.filter((r) => isCaution(r)),
             createdAt: row.created_at || null,
             companySummary: (typeof enr?.company_summary === 'string' && enr.company_summary) || prev?.companySummary || null,
+            companyMatch: enr ? enr.company_match : prev?.companyMatch,
+            siteRejected: enr ? (Array.isArray(enr.sites_rejected) ? enr.sites_rejected : []).find((s) => s && typeof s.url === 'string') || null : prev?.siteRejected || null,
             detectedGaps: list(enr?.detected_gaps, prev?.detectedGaps).filter((g) => typeof g === 'string'),
             pagesChecked: list(enr?.pages_checked, prev?.pagesChecked),
             researched: Boolean(enr || prev?.researched),
@@ -702,7 +704,7 @@
         $('archive-note').hidden = state.leadTab === 'archive';
     }
 
-    const MISSED = { site: ['had no working site of its own', 'had no working site of their own'], contact: ['had no contact we could prove', 'had no contact we could prove'], pitch: ['got no pitch worth sending', 'got no pitch worth sending'], reason: ['had no fresh reason to write', 'had no fresh reason to write'], score: ['turned out a weak fit', 'turned out weak fits'] };
+    const MISSED = { company: ['had a site we couldn\'t match to the company', 'had a site we couldn\'t match to the company'], site: ['had no working site of its own', 'had no working site of their own'], contact: ['had no contact we could prove', 'had no contact we could prove'], pitch: ['got no pitch worth sending', 'got no pitch worth sending'], reason: ['had no fresh reason to write', 'had no fresh reason to write'], score: ['turned out a weak fit', 'turned out weak fits'] };
     // One or two sentences on where the list stands: what is ready, and what the others lacked.
     function shortlistNote(s) {
         const n = s.leads.length;
@@ -943,6 +945,7 @@
                     <div class="card"><div class="score-row">${dial(l.score, '', 0)}<div><h2>Why now</h2><ul class="checks mt-s">${(l.reasons.length ? l.reasons : [`Seen on ${l.source}`]).slice(0, 6).map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div></div>
                         ${l.cautions.length ? `<div class="blk"><h3>Holding it back</h3><ul class="checks minus">${l.cautions.slice(0, 4).map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div>` : ''}</div>
                     <div class="card"><h2>What we noticed</h2>
+                        ${siteDoubt(l) ? `<p class="hint">${escapeHtml(siteDoubt(l))}</p>` : ''}
                         ${l.researched
                             ? `${l.companySummary ? `<p class="hint">${escapeHtml(l.companySummary)}</p>` : ''}
                                ${l.detectedGaps.length ? `<div class="gaps">${l.detectedGaps.map((g) => `<div class="gap">${escapeHtml(g)}</div>`).join('')}</div>` : '<p class="hint">No obvious gaps on their site.</p>'}`
@@ -1047,6 +1050,15 @@
                 ${removable ? `<button class="btn quiet sm" type="button" data-del-log="${escapeHtml(o.id)}" aria-label="Remove this entry">Remove</button>` : '<span></span>'}
                 ${o.note ? `<p class="h-note">${escapeHtml(o.note)}</p>` : ''}</li>`;
         }).join('');
+    }
+
+    function siteDoubt(l) {
+        if (l.siteRejected && !l.websiteUrl) {
+            const why = { for_sale: 'the address is for sale', moved: 'it leads to another company', other_company: 'it belongs to another company' }[l.siteRejected.why] || 'we couldn\'t confirm it\'s theirs';
+            return `We left out ${hostLabel(l.siteRejected.url)}: ${why}.`;
+        }
+        if (l.websiteUrl && ['unclear', 'unanswered'].includes(l.companyMatch)) return `We couldn't confirm that ${hostLabel(l.websiteUrl)} is this company's site. Check it before you write.`;
+        return '';
     }
 
     async function loadHistory(l) {

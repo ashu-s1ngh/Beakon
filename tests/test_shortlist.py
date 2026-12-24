@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.db.models import Lead, OutreachLog, SuppressedEmail
 from app.services import automation, shortlist
+from app.services.company_match import SiteMatch
 from app.services.enrichment import DossierAudit, check_site, research_lead_website
 from app.services.pitch_rules import paid_request_pitch, safe_fallback_dm, safe_fallback_pitch
 
@@ -20,7 +21,7 @@ PITCH = "Hi Maya,\n\nFernhill plans bike deliveries, and that is easier to get o
 
 def dossier(**changes) -> dict:
     return {
-        "website_url": "https://fernhill.com", "site_check": "ok", "ai_answered": True, "founder_name": "Maya Lind",
+        "website_url": "https://fernhill.com", "site_check": "ok", "company_match": "same", "ai_answered": True, "founder_name": "Maya Lind",
         "people": [{"name": "Maya Lind", "role": "Co-founder", "email": "maya@fernhill.com", "email_status": "found",
                     "linkedin": "https://www.linkedin.com/in/maya-lind", "x": None, "profile_page": "https://fernhill.com/team"}],
         "contact_email": "maya@fernhill.com", "mx_verified": True, "mx_domain": "fernhill.com",
@@ -54,6 +55,10 @@ NOBODY = {"people": [], "founder_name": None}
     ({"site_check": "for_sale"}, "site"),
     ({"site_check": "unsure"}, "site"),
     ({"site_check": "unread"}, "site"),
+    ({"company_match": "different"}, "company"),
+    ({"company_match": "unclear"}, "company"),
+    ({"company_match": "unanswered"}, "company"),
+    ({"company_match": None}, "site"),  # read before sites were matched with their company
     ({**NOBODY, "contact_emails": [{"email": "service@atom.com", "source": "mailto", "page": "https://fernhill.com"}], "mx_domain": "atom.com"}, "contact"),
     ({**NOBODY, "contact_emails": [{"email": "maya@fernhill.com", "source": "mailto"}]}, "contact"),  # no page to show for it
     ({**NOBODY, "contact_emails": [{"email": "privacy@fernhill.com", "source": "mailto", "page": "https://fernhill.com"}]}, "contact"),
@@ -126,6 +131,8 @@ def serve(monkeypatch, pages: dict[str, str], audit: DossierAudit | None = None)
         return page.encode() if page is not None else None
 
     async def answer(**kwargs):
+        if kwargs["schema"] is SiteMatch:
+            return SiteMatch(lead_makes="x", page_makes="x", agrees="z", only_for="none", verdict="same")
         return audit
 
     monkeypatch.setattr("app.services.enrichment.fetch_with_safe_redirects", fetch)
@@ -162,7 +169,7 @@ def test_researched_from_end_to_end_a_lead_becomes_ready(monkeypatch):
         "https://fernhill.com": '<h1>Fernhill</h1> bike deliveries <a href="/team">Team</a>',
         "https://fernhill.com/team": '<p>Maya Lind, Co-founder</p><a href="mailto:maya@fernhill.com">Mail</a><a href="https://www.linkedin.com/in/maya-lind">in</a>',
     }, DossierAudit(company_summary="Bike deliveries.", detected_gaps=[], outreach_pitch=PITCH, dm_pitch=PITCH))
-    stored = lead()
+    stored = lead(raw_context="Fernhill plans city deliveries by cargo bike.")
     result = asyncio.run(research_lead_website(stored))
     stored.enrichment_json = json.dumps(result)
     pick = shortlist.judge(stored, NOW)
@@ -262,6 +269,8 @@ def test_retries_wait():
     assert not shortlist._due(old, NOW)
     unread = company(1, found=dossier(site_check="unread"), shortlist_checked_at=NOW - timedelta(days=4))
     assert shortlist._due(unread, NOW)
+    for match, due in ((None, True), ("unanswered", True), ("unclear", False), ("different", False)):
+        assert shortlist._due(company(1, found=dossier(company_match=match), shortlist_checked_at=NOW - timedelta(hours=7)), NOW) is due
     unread.enrichment_json = json.dumps(dossier(site_check="for_sale"))
     assert not shortlist._due(unread, NOW)
 

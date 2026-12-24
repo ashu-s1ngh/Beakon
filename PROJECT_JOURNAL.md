@@ -4,6 +4,13 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-24: is it the same company?
+
+- Matching by name took namesakes: an AI design tool got a phone carrier's site, a bag brand an investment firm's. Both pages say the name, so `check_site` passed them.
+- The AI now compares the two businesses. No answer from any model is not a yes: a looked-up site is not saved, a stored one stays but is kept off the shortlist, and the question is asked again after 6 hours.
+- A funding headline often tells only the sum. The article is read too, from the first paragraph that names the company.
+- A site somebody entered themselves is not questioned, and a link in the lead's own post is never deleted on the AI's word.
+
 ## 2026-12-24: cleaning up leads
 
 - A sample of 443 stored leads: the AI had turned down about 275, nearly all under 30 points; of plain GitHub issues 77 of 78. The default cut is 40.
