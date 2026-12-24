@@ -7,9 +7,12 @@ import json
 import pytest
 from sqlalchemy import select
 
+from app.core.filters import host_matches_company
 from app.db.models import Lead
+from app.services import enrichment
 from app.services.company_match import SiteMatch, article_says
 from app.services.enrichment import research_lead_website
+from app.services.providers.base import MAX_ANSWER_BYTES, ProviderError, read_limited_body
 
 CASES = {
     "cape": ({"company_name": "Cape", "title": "Cape", "source": "Product Hunt", "raw_context": "An infinite canvas for designing with AI agents"},
@@ -241,3 +244,43 @@ def test_no_email_means_no_email_source(web):
     web(pages, {site: "different"})
     result = asyncio.run(research_lead_website(lead))
     assert (result["contact_email"], result["email_source"]) == (None, None)
+
+
+@pytest.mark.parametrize(("host", "company", "theirs"), [
+    ("zouk.co.in", "Zouk", True), ("www.tryacme.co.uk", "Acme", True), ("shop.zouk.co.in", "Zouk", True),
+    ("zouk.co.in", "Co", False), ("cape.co", "Cape", True), ("plutas.ai", "Plutas.ai", True), ("trek.co.uk", "Bicycle", False),
+])
+def test_an_ending_in_two_parts_is_not_the_companys_name(host, company, theirs):
+    assert host_matches_company(host, company) is theirs
+
+
+class Body:
+    """An answer of `size` bytes, as aiohttp gives it."""
+
+    def __init__(self, size, declared=True):
+        self.left, self.content = size, self
+        self.headers = {"Content-Length": str(size)} if declared else {}
+
+    async def read(self, n):
+        n = min(n, self.left)
+        self.left -= n
+        return b"x" * n
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_a_big_page_is_read_from_its_start_only_when_asked(declared):
+    assert len(asyncio.run(read_limited_body(Body(5000, declared), 1000, clip=True))) == 1000
+    assert len(asyncio.run(read_limited_body(Body(900, declared), 1000, clip=True))) == 900
+    with pytest.raises(ProviderError):
+        asyncio.run(read_limited_body(Body(5000, declared), 1000))
+
+
+def test_a_script_cut_in_half_is_dropped(monkeypatch):
+    page = (b"<p>Bags</p><script>a()</script><p>Wallets</p><script>" + b"b" * MAX_ANSWER_BYTES)[:MAX_ANSWER_BYTES]
+
+    async def fetch(session, url, *, trace=None, clip=False):
+        assert clip
+        return page
+
+    monkeypatch.setattr(enrichment, "fetch_with_safe_redirects", fetch)
+    assert asyncio.run(enrichment._fetch_page(None, "https://zouk.co.in")) == b"<p>Bags</p><script>a()</script><p>Wallets</p>"

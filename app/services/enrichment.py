@@ -21,6 +21,7 @@ from app.core.filters import (
     is_excluded_host,
     is_placeholder_email,
     main_host,
+    site_key,
 )
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, OutreachProfile, RadarConfig
@@ -48,7 +49,7 @@ from app.services.pitch_rules import (
     safe_fallback_pitch,
     tidy_pitch,
 )
-from app.services.providers.base import TIMEOUT_SECONDS, fetch_with_safe_redirects, public_session, strip_html
+from app.services.providers.base import MAX_ANSWER_BYTES, TIMEOUT_SECONDS, fetch_with_safe_redirects, public_session, strip_html
 
 logger = logging.getLogger(__name__)
 _last_web_search_at: float = 0.0
@@ -557,10 +558,21 @@ def _telling_words(lead: Lead, name: str, article: str = "") -> set[str]:
     return words - GUESS_COMMON_WORDS - set(re.findall(r"[a-z]+", name.lower())) - {re.sub(r"[^a-z0-9]", "", name.lower())}
 
 
+async def _fetch_page(session: aiohttp.ClientSession, url: str, trace: list[str] | None = None) -> bytes | None:
+    """A company's page, of a very large one the start: zouk.co.in is 1.9 MB, and was refused whole."""
+    raw = await fetch_with_safe_redirects(session, url, trace=trace, clip=True)
+    if raw and len(raw) >= MAX_ANSWER_BYTES:
+        # A script or style cut in half has no end, and would be read as text.
+        opened = max(raw.rfind(b"<script"), raw.rfind(b"<style"))
+        if opened > max(raw.rfind(b"</script"), raw.rfind(b"</style")):
+            raw = raw[:opened]
+    return raw
+
+
 async def _page_score(session: aiohttp.ClientSession, site: str, name: str, words: set[str]) -> int:
     """How many of the telling words the page at `site` says; 0 when it doesn't say the name."""
     try:
-        raw = await fetch_with_safe_redirects(session, site)
+        raw = await _fetch_page(session, site)
     except Exception:
         return 0
     if not raw:
@@ -772,7 +784,7 @@ async def research_lead_website(
             front = _normalize_root(address)
             trace: list[str] = []
             try:
-                raw = await fetch_with_safe_redirects(session, front, trace=trace)
+                raw = await _fetch_page(session, front, trace)
             except Exception:
                 raw = None
             html = raw.decode("utf-8", errors="ignore")[:400_000] if raw else ""
@@ -814,7 +826,7 @@ async def research_lead_website(
             for other in await look_up(session, lead, await _article(), frozenset(r["url"] for r in rejected)):
                 if company_match == "unanswered" or looked_up >= MAX_LOOKED_UP:
                     break
-                if not is_public_https_url(other) or _normalize_root(other) in {r["url"] for r in rejected}:
+                if not is_public_https_url(other) or site_key(other) in {site_key(r["url"]) for r in rejected}:
                     continue
                 looked_up += 1
                 root, root_raw, site_check, company_match = await _open_site(other, found=True)
@@ -838,7 +850,7 @@ async def research_lead_website(
 
             async def _fetch_page_safe(target_url: str) -> bytes | None:
                 try:
-                    return await fetch_with_safe_redirects(session, target_url)
+                    return await _fetch_page(session, target_url)
                 except Exception:
                     return None
 

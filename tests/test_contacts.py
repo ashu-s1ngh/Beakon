@@ -368,3 +368,9 @@ def test_a_word_before_a_known_name_makes_no_second_person():
 ])
 def test_a_founder_of_another_company_works_elsewhere(role, elsewhere):
     assert c.works_elsewhere(role, "Cape", "cape.co") is elsewhere
+
+
+@pytest.mark.parametrize("line", ["IIT Guwahati", "Stanford University", "London Business School"])
+def test_a_university_in_a_bio_is_no_founder(line):
+    people = c.people_from_page(f"<p>Anmol Sinha</p><p>Co-founder</p><div><p>{line}</p><p>Co-founder</p></div>", "")
+    assert [p["name"] for p in people] == ["Anmol Sinha"]

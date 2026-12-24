@@ -8,6 +8,8 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 - The wrong sites were gone, but Cape, Zouk and TraceX had none. Beakon now tries more spellings of the address, judges a page by the words of the news article too, and puts up to three likely sites to the same-company check instead of one.
 - Hocco, Zouk, Metafin and Traya were stored twice, from two news sites. The same company's funding news within 60 days is now one lead.
+- After the deploy TraceX, Nootie, Sugar.fit and WealthQ got their real sites on the live app; Zouk did not. Its home page is 1.9 MB and was refused for size, and no `.co.in` or `.co.uk` address ever matched a company's name. Both fixed.
+- A university in a founder's bio ("IIT Guwahati") was taken for a co-founder; a care inbox (wecare@) for a person.
 - "FY26 Net Loss Widens" was read as a raise by a company called FY26.
 - Open: the terms of TechCrunch, Inc42 and Entrackr allow no automated or commercial use. To be decided before Beakon is sold.
 
