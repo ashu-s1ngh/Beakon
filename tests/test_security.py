@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
@@ -1790,6 +1791,8 @@ DASHBOARD_TABLE = {
     **TABLE,
     b"content-security-policy": DASHBOARD_SECURITY_HEADERS["Content-Security-Policy"].encode(),
 }
+# The page itself, which holds no lead, may be kept (2026-12-25, tests/test_speed.py).
+PAGE_TABLE = {**DASHBOARD_TABLE, b"cache-control": b"no-cache"}
 
 
 def carried(raw):
@@ -1883,6 +1886,7 @@ def test_layers_are_in_their_order_and_the_host_check_has_no_www_redirect(client
         (BaseHTTPMiddleware, (), {"dispatch": reject_foreign_origin_writes}),
         (CORSMiddleware, (), app.user_middleware[3].kwargs),
         (BodyLimitMiddleware, (), {}),
+        (GZipMiddleware, (), {"minimum_size": 1000, "compresslevel": 1}),
         (UncaughtErrorMiddleware, (), {}),
     ]
     # Seen from outside: CORS has added nothing to the refusal, and the origin check has not answered in its place.
@@ -2249,7 +2253,7 @@ def test_dashboard_page_is_served_as_html_with_the_security_headers(path):
     assert (got.status, got.body, got.headers[b"content-type"]) == (200, page, b"text/html; charset=utf-8")
     head = call_app([], method="HEAD", path=path)
     assert (head.status, head.body, head.headers[b"content-length"]) == (200, b"", str(len(page)).encode())
-    assert carried(got.raw) == carried(head.raw) == sorted(DASHBOARD_TABLE.items())
+    assert carried(got.raw) == carried(head.raw) == sorted(PAGE_TABLE.items())
 
 
 # The router sends `/dashboard` on to `/dashboard/`, at the name that was asked for: one the host check has let in.
@@ -2260,12 +2264,11 @@ def test_dashboard_without_its_slash_is_sent_on_at_the_allowed_host_that_was_ask
     assert carried(answer.raw) == sorted(DASHBOARD_TABLE.items())
 
 
-# What is, pinned and not changed: Starlette's file answer offers an `ETag`, a `Last-Modified` and byte ranges. Beside
-# our `Cache-Control: no-store` the first two are idle: a browser keeps no copy, so it has nothing to ask about. A
-# client that asks all the same gets Starlette's answer, with the table and without one byte too many.
+# Starlette's file answer offers an `ETag`, a `Last-Modified` and byte ranges. A browser that keeps the page asks with
+# the first two whether its copy still holds. It gets Starlette's answer, with the table and without one byte too many.
 def test_dashboard_answers_about_a_kept_copy_or_a_part_carry_the_table(client):
     first = client.get("/dashboard/")
-    assert (first.status_code, first.content, carried(first.headers.raw)) == (200, PAGE.read_bytes(), sorted(DASHBOARD_TABLE.items()))
+    assert (first.status_code, first.content, carried(first.headers.raw)) == (200, PAGE.read_bytes(), sorted(PAGE_TABLE.items()))
     for asked, status, body in [
         ({"If-None-Match": first.headers["etag"]}, 304, b""),
         ({"If-None-Match": "*"}, 304, b""),
@@ -2275,7 +2278,7 @@ def test_dashboard_answers_about_a_kept_copy_or_a_part_carry_the_table(client):
         ({"Range": "bytes=999999999-"}, 416, b""),
     ]:
         again = client.get("/dashboard/", headers=asked)
-        assert (again.status_code, again.content, carried(again.headers.raw)) == (status, body, sorted(DASHBOARD_TABLE.items())), asked
+        assert (again.status_code, again.content, carried(again.headers.raw)) == (status, body, sorted((PAGE_TABLE if status in (200, 304) else DASHBOARD_TABLE).items())), asked
 
 
 # Files of the repo that a request must never get, each there today, so that a 404 says something.
@@ -2378,7 +2381,7 @@ def test_dashboard_files_need_their_folder_and_follow_no_link_out_of_it(tmp_path
 # read from the disk, not from Git, which is told to overlook just such files. The test guards at test time only: a
 # file dropped into a running deployment is not seen by it.
 PUBLISHED = [
-    "app.js", "beakon.svg", "fonts", "fonts/BricolageGrotesque.ttf", "fonts/InstrumentSans.ttf", "fonts/OFL-Bricolage.txt",
+    "app.js", "beakon.svg", "fonts", "fonts/BricolageGrotesque.woff2", "fonts/InstrumentSans.woff2", "fonts/OFL-Bricolage.txt",
     "fonts/OFL-Instrument.txt", "index.html", "styles.css", "theme.js",
 ]
 
@@ -2610,6 +2613,7 @@ def test_job_read_anew_with_an_hour_in_the_cooldown_setting_still_runs_twice_in_
 # and `asyncio`, only to name CancelledError so a shutdown mid-scan is logged in one line (TODO P4.1).
 # 2026-12-23: `Lead` (scoring leads stored without a score), `timedelta` (how often each source is read),
 # `RateLimitError` (stop asking a source that refused), `search_plan` and `triage_backlog`.
+# 2026-12-25: `rescore_lead` (open leads are scored again once a day).
 def test_job_module_imports_only_these_five_wherever_an_import_stands():
     tree = ast.parse((ROOT / "app" / "services" / "automation.py").read_text(encoding="utf-8"))
     imports = [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
@@ -2617,7 +2621,7 @@ def test_job_module_imports_only_these_five_wherever_an_import_stands():
         "import asyncio",
         "from datetime import datetime, timedelta, timezone",
         "import logging",
-        "from sqlalchemy import select",
+        "from sqlalchemy import or_, select",
         "from sqlalchemy.exc import SQLAlchemyError",
         "from app.db.models import Lead, RadarConfig, ScanRun",
         "from app.db.session import AsyncSessionLocal as session_factory",
@@ -2625,7 +2629,7 @@ def test_job_module_imports_only_these_five_wherever_an_import_stands():
         "from app.services.github import GitHubProvider, ProviderError",
         "from app.services.leads import save_new_leads",
         "from app.services.providers import ProviderError as SourceProviderError, RateLimitError as SourceRateLimitError, get_provider",
-        "from app.services.radar import apply_radar_scoring, build_radar_search_keywords, search_plan",
+        "from app.services.radar import apply_radar_scoring, build_radar_search_keywords, rescore_lead, search_plan",
         "from app.services.scorer import ProgressionEngine",
         "from app.services.triage import triage_backlog",
     ])
@@ -2668,7 +2672,7 @@ def test_app_names_cooldown_on_these_three_lines_and_nowhere_else():
 # test until the list is changed, openly. What it cannot see: a module that no import names by its own first name:
 # `__import__(...)`, a module that is an attribute of an imported one (`logging.sys`, also written
 # `from logging import sys`), `exec` of a text.
-def test_app_imports_these_27_top_level_modules_and_none_relatively():
+def test_app_imports_these_28_top_level_modules_and_none_relatively():
     imports = [
         node for path in sorted((ROOT / "app").rglob("*.py"))
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
@@ -2678,7 +2682,7 @@ def test_app_imports_these_27_top_level_modules_and_none_relatively():
     named = [[node.module] if isinstance(node, ast.ImportFrom) else [alias.name for alias in node.names] for node in imports]
     assert sorted({name.split(".")[0] for names in named for name in names}) == [
         "aiohttp", "app", "apscheduler", "asyncio", "base64", "collections", "contextlib", "csv", "dataclasses", "datetime",
-        "email", "errno", "fastapi", "hmac", "html", "io", "ipaddress", "itertools", "json", "logging", "math", "os", "pathlib",
+        "email", "errno", "fastapi", "hashlib", "hmac", "html", "io", "ipaddress", "itertools", "json", "logging", "math", "os", "pathlib",
         "pydantic", "pydantic_core", "pydantic_settings", "re", "smtplib", "sqlalchemy", "ssl", "starlette", "time", "typing",
         "unicodedata", "urllib", "xml",
     ]

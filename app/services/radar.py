@@ -208,6 +208,15 @@ def _contact_subscore(lead: Lead) -> tuple[float, str | None]:
     return 0.1, None
 
 
+# How every line starts that `calculate_radar_score` writes.
+SCORER_NOTES = (
+    "Radar score:", "Filtered:", "Paid request:", "Needs film", "Needs web", "Needs software", "Launch signal", "Funding signal",
+    "Demo/content gap", "Hiring/growth signal", "Intent phrase:", "Fresh signal", "Recent signal", "Funded within", "Old signal",
+    "Industry match:", "Location match:", "Offer match:", "Verified contact email", "Public contact email", "Website known",
+    "Author handle available",
+)
+
+
 def calculate_radar_score(
     lead: Lead,
     config: RadarConfig,
@@ -306,7 +315,8 @@ def calculate_radar_score(
 
     reasons.insert(0, f"Radar score: {score_100}/100")
 
-    existing = [r for r in (lead.score_rationale or []) if not r.startswith("Radar score:")]
+    # What this function said last time is said anew above, or no longer true: a lead read "Fresh" and "Recent" at once.
+    existing = [r for r in (lead.score_rationale or []) if not r.startswith(SCORER_NOTES)]
     combined = [item[:120] for item in dict.fromkeys(reasons + existing)]
     return score_100, combined[:8]
 

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
+from urllib.parse import urlsplit
 
 import aiohttp
 from pydantic import ValidationError
@@ -27,7 +28,7 @@ from app.services.providers.base import (
     strip_html,
 )
 from app.services.providers.links import first_company_url
-from app.core.filters import is_large_company
+from app.core.filters import is_large_company, main_host
 from app.services.scorer import needed_services
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,11 @@ ROLE_RE = re.compile(
     r"content (?:creator|producer)|social media|web ?(?:designer|developer)|webflow|framer|wordpress|shopify|landing page|"
     r"automation (?:specialist|expert|consultant)|no-?code|zapier|n8n)\b", re.IGNORECASE)
 CONTRACT_RE = re.compile(r"\b(?:freelanc\w+|contract\w*|part[- ]time|project[- ]based|per project)\b", re.IGNORECASE)
+
+
+def _front_door(url: str | None) -> str | None:
+    """A job ad links to its careers or privacy page; the company's site starts at the front."""
+    return f"https://{main_host(urlsplit(url).hostname)}" if url else None
 
 
 def _job_lead(*, title: str, company: str, url: str, text: str, kind: str, published: object) -> LeadCreate | None:
@@ -67,7 +73,7 @@ def _job_lead(*, title: str, company: str, url: str, text: str, kind: str, publi
             source="Creative Jobs",
             company_name=clip_text(company),
             tech_stack=tags,
-            website_url=first_company_url(text),
+            website_url=_front_door(first_company_url(text)),
             raw_context=plain or None,
             published_at=when,
         )

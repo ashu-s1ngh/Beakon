@@ -475,6 +475,7 @@
         leads: [],
         loaded: false,
         loadFailed: false,
+        waking: false,
         due: [],
         team: [],
         conversion: null,
@@ -496,6 +497,7 @@
         editContact: false,
     };
     const BEST = 3;
+    const WAKING = 'Waking the server. This can take a minute.';
     const leadById = (id) => state.leads.find((l) => l.id === String(id));
 
     // ---------- routing: the address says where you are, so Back (and the iOS back swipe) work ----------
@@ -667,7 +669,7 @@
 
         if (!state.loaded) {
             list.innerHTML = '<li class="skeleton"></li><li class="skeleton"></li><li class="skeleton"></li>';
-            $('list-info').textContent = 'Loading';
+            $('list-info').textContent = state.waking ? WAKING : 'Loading';
             $('more-btn').hidden = true;
             return;
         }
@@ -1880,7 +1882,11 @@
             let anyOk = false;
             let saved = 0;
             let firstError = '';
-            for (const src of sources) {
+            // Three at a time: one after the other, ten sources took minutes.
+            const waiting = [...sources];
+            const scanNext = async () => {
+                const src = waiting.shift();
+                if (!src) return;
                 try {
                     const resp = await apiFetch(`${API_BASE}/leads/sync?source=${encodeURIComponent(src)}&keyword=radar&triage=false`, {
                         method: 'POST', signal: AbortSignal.timeout(20000),
@@ -1895,7 +1901,9 @@
                 } catch {
                     // one slow source doesn't stop the others
                 }
-            }
+                await scanNext();
+            };
+            await Promise.all([scanNext(), scanNext(), scanNext()]);
             if (!anyOk) { showToast(firstError || 'Couldn\'t reach the server.'); return; }
             if (saved) {
                 try {
@@ -2091,24 +2099,39 @@
     }
 
     // ---------- loading ----------
+    // A free host sleeps when nobody visits and takes about a minute to wake. Until it answers, keep asking.
+    const WAKE_MS = 100000;
+    async function fetchLeads() {
+        const started = Date.now();
+        const slow = setTimeout(() => {
+            if (state.loaded) return;
+            state.waking = true;
+            $('health-text').textContent = 'Waking the server';
+            $('list-info').textContent = WAKING;
+        }, 4000);
+        try {
+            for (;;) {
+                try {
+                    const resp = await apiFetch(`${API_BASE}/leads/board`, { signal: AbortSignal.timeout(60000) });
+                    if (!resp.ok) throw Object.assign(new Error(`HTTP ${resp.status}`), { final: resp.status < 500 });
+                    const rows = await resp.json();
+                    if (!Array.isArray(rows)) throw new Error('not a list');
+                    return rows.filter((row) => row && typeof row === 'object' && row.id !== undefined);
+                } catch (err) {
+                    // Leads already on screen stay there; only the first load waits for the server.
+                    if (state.loaded || err.final || Date.now() - started > WAKE_MS) throw err;
+                    await new Promise((resolve) => { setTimeout(resolve, 3000); });
+                }
+            }
+        } finally {
+            clearTimeout(slow);
+            state.waking = false;
+        }
+    }
+
     async function loadLeads(silent = false) {
         try {
-            const pageSize = 500;
-            const rows = [];
-            const seen = new Set();
-            for (let page = 0; page < 10; page++) {
-                const resp = await apiFetch(`${API_BASE}/leads/?limit=${pageSize}&offset=${page * pageSize}`, { signal: AbortSignal.timeout(10000) });
-                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                const batch = await resp.json();
-                if (!Array.isArray(batch)) throw new Error('not a list');
-                for (const row of batch) {
-                    if (row && typeof row === 'object' && row.id !== undefined && !seen.has(String(row.id))) {
-                        seen.add(String(row.id));
-                        rows.push(row);
-                    }
-                }
-                if (batch.length < pageSize) break;
-            }
+            const rows = await fetchLeads();
             const prev = new Map(state.leads.map((l) => [l.id, l]));
             state.leads = rows.map((row) => mapBackendLead(row, prev.get(String(row.id)) || null));
             state.loaded = true;
@@ -2673,14 +2696,9 @@
     renderKeyState();
     renderThemeButtons();
     show();
-    loadLeads();
-    loadShortlist();
-    loadRadarConfig();
-    loadRuns();
-    loadDue();
-    loadTeam();
-    loadSuppressions();
-    loadProfile();
-    loadUsage();
-    loadSenders();
+    const firstLoads = [loadShortlist, loadRadarConfig, loadRuns, loadDue, loadTeam, loadSuppressions, loadProfile, loadUsage, loadSenders];
+    const opened = Date.now();
+    firstLoads.forEach((load) => load());
+    // The small requests give up after six seconds. When the server was asleep they all did, so they are asked again.
+    loadLeads().then(() => { if (state.leads.length && Date.now() - opened > 5500) firstLoads.forEach((load) => load()); });
 })();

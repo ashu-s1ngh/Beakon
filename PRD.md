@@ -18,7 +18,7 @@ Beakon is a signal-based B2B lead generation, scoring, contact research, and out
 ### Backend (`app/`)
 - **Core & Security (`app/core/`):**
   - `config.py`: `Settings` (`pydantic-settings`, `hide_input_in_errors=True`, bounded limits, `SecretStr` tokens).
-  - `security_headers.py`: `SecurityHeadersMiddleware` (`nosniff`, `DENY`, `frame-ancestors 'none'`, `no-referrer`, `no-store`).
+  - `security_headers.py`: `SecurityHeadersMiddleware` (`nosniff`, `DENY`, `frame-ancestors 'none'`, `no-referrer`, `no-store`; `asset_cache.py` lets a browser keep the dashboard's own files, which hold no lead).
   - `host_check.py`: `HostCheckMiddleware` (exact `ALLOWED_HOSTS`, `400` + `Connection: close`).
   - `body_limit.py`: `BodyLimitMiddleware` (`413` size cap, `408` slow-body timeout).
   - `uncaught_errors.py`: `UncaughtErrorMiddleware` (fixed JSON `500` without leaking tracebacks).

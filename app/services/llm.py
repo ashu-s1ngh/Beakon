@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from typing import TypeVar
 
 import aiohttp
@@ -19,6 +20,18 @@ GROQ_BACKUP_MODELS = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b")
 
 def _chain(*names: str | None) -> list[str]:
     return list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
+
+
+# A model that just failed goes to the back of the line for a while. Every call used to try the dead ones first, up to
+# ten seconds each, so research took a minute while a working model stood last. None is left out: if all of them
+# failed lately, all are still tried.
+REST_SECONDS = 120.0
+_failed_at: dict[tuple[str, str], float] = {}
+
+
+def _in_order(models: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    now = time.monotonic()
+    return sorted(models, key=lambda m: m in _failed_at and now - _failed_at[m] < REST_SECONDS)
 
 
 def _read_key(value: str | SecretStr | None) -> str | None:
@@ -41,37 +54,23 @@ async def generate_structured_json(
     Tries Gemini free tier first, falls back to Groq free tier,
     and returns validated Pydantic output (or None on quota/network failure).
     """
-    gemini_key = _read_key(getattr(settings, "GEMINI_API_KEY", None))
-    if gemini_key:
-        triage_model = getattr(settings, "GEMINI_TRIAGE_MODEL", "gemini-3.5-flash-lite")
-        research_model = getattr(settings, "GEMINI_RESEARCH_MODEL", "gemini-3.8-flash")
-        first = [research_model, triage_model] if use_research_model else [triage_model]
-        for model_name in _chain(*first, *GEMINI_BACKUP_MODELS):
-            result = await _call_gemini(
-                api_key=gemini_key,
-                prompt=prompt,
-                schema=schema,
-                system_instruction=system_instruction,
-                model=model_name,
-                timeout=timeout,
-            )
-            if result is not None:
-                return result
-
-    groq_key = _read_key(getattr(settings, "GROQ_API_KEY", None))
-    if groq_key:
-        for model_name in _chain(getattr(settings, "GROQ_MODEL", None), *GROQ_BACKUP_MODELS):
-            result = await _call_groq(
-                api_key=groq_key,
-                prompt=prompt,
-                schema=schema,
-                system_instruction=system_instruction,
-                timeout=timeout,
-                model=model_name,
-            )
-            if result is not None:
-                return result
-
+    keys = {"gemini": _read_key(settings.GEMINI_API_KEY), "groq": _read_key(settings.GROQ_API_KEY)}
+    research = [settings.GEMINI_RESEARCH_MODEL] if use_research_model else []
+    chains = {
+        "gemini": _chain(*research, settings.GEMINI_TRIAGE_MODEL, *GEMINI_BACKUP_MODELS),
+        "groq": _chain(settings.GROQ_MODEL, *GROQ_BACKUP_MODELS),
+    }
+    models = [(provider, name) for provider, names in chains.items() if keys[provider] for name in names]
+    for provider, name in _in_order(models):
+        call = _call_gemini if provider == "gemini" else _call_groq
+        result = await call(
+            api_key=keys[provider], prompt=prompt, schema=schema, system_instruction=system_instruction,
+            timeout=timeout, model=name,
+        )
+        if result is not None:
+            _failed_at.pop((provider, name), None)
+            return result
+        _failed_at[provider, name] = time.monotonic()
     return None
 
 

@@ -912,7 +912,6 @@ async def research_lead_website(
                 return html
 
             # The homepage first: its own links show where the team, about and contact pages are.
-            site_mx_verified = await check_domain_mx(session, site_host)
             root_html = await _read_page(root, root_raw)
             pages_to_check = discover_pages(root_html, root)
             for path in ("/about", "/team", "/contact"):
@@ -922,7 +921,9 @@ async def research_lead_website(
                 if fallback not in pages_to_check and not any(path[1:] in p.lower() for p in pages_to_check):
                     pages_to_check.append(fallback)
             pages_to_check = pages_to_check[:MAX_EXTRA_PAGES]
-            raw_pages = await asyncio.gather(*(_fetch_page_safe(u) for u in pages_to_check))
+            site_mx_verified, *raw_pages = await asyncio.gather(
+                check_domain_mx(session, site_host), *(_fetch_page_safe(u) for u in pages_to_check)
+            )
             for page_url, raw in zip(pages_to_check, raw_pages):
                 await _read_page(page_url, raw)
             site_mx_verified = bool(site_mx_verified)

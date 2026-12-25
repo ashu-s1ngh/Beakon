@@ -1,3 +1,4 @@
+from app.core.asset_cache import cache_rule
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # What every answer tells the browser that gets it, whatever the answer is. One table, set in this one place:
@@ -7,7 +8,7 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",  # no page may show an answer in a frame; for browsers older than the next line
     "Content-Security-Policy": "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
     "Referrer-Policy": "no-referrer",  # a followed link tells the other site nothing about this address
-    "Cache-Control": "no-store",  # leads are kept in no browser or proxy cache
+    "Cache-Control": "no-store",  # leads are kept in no browser or proxy cache; the dashboard's own files are (asset_cache.py)
 }
 DASHBOARD_SECURITY_HEADERS = {
     **SECURITY_HEADERS,
@@ -29,6 +30,7 @@ class SecurityHeadersMiddleware:
 
     A header of the table that the answer brings along is replaced, however its name is spelled and however often
     it is there: no route and no library can weaken the table. Every other header stays as it is, in its place.
+    One value differs: the dashboard's own files hold no lead and may be kept (asset_cache.py).
     The layer judges nothing, reads nothing and holds nothing back: each message goes on as it comes."""
 
     def __init__(self, app: ASGIApp) -> None:
@@ -46,7 +48,11 @@ class SecurityHeadersMiddleware:
         async def send_with_table(message: Message) -> None:
             if message["type"] in STARTS:
                 others = [(name, value) for name, value in message.get("headers", []) if name.lower() not in NAMES]
-                message = {**message, "headers": [*others, *table]}
+                rule = cache_rule(scope["path"], scope.get("query_string", b""), message["status"]) if (
+                    scope["type"] == "http" and scope.get("method") in ("GET", "HEAD") and "path" in scope
+                ) else None
+                own = [(name, rule if rule and name == b"cache-control" else value) for name, value in table]
+                message = {**message, "headers": [*others, *own]}
             await send(message)
 
         await self.app(scope, receive, send_with_table)

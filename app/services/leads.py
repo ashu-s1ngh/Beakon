@@ -19,6 +19,8 @@ DEMAND_TAGS = frozenset({"paid_request", "hiring"})
 NEWS_TAGS = DEMAND_TAGS | {"vc_funding", "funded"}
 # Several news sites write about one round, for days. A company's next round is months away.
 SAME_ROUND = timedelta(days=60)
+# One company posts a role on several boards, or three roles at once: still one company to write to.
+SAME_HIRING = timedelta(days=30)
 
 
 def build_lead(lead_in: LeadCreate, engine: ProgressionEngine) -> Lead:
@@ -57,6 +59,14 @@ async def save_new_leads(db: AsyncSession, fetched: list[LeadCreate]) -> list[Le
         since = datetime.now(timezone.utc) - SAME_ROUND
         names = await db.execute(select(Lead.company_name).where(Lead.source == "VC Funding", Lead.created_at >= since))
         funded = {company_key(name) for name in names.scalars()} - {None}
+    hiring: dict[str, bool] = {}  # company: whether a freelance or contract role of it is stored
+    if any("creative_jobs" in lead_in.tech_stack for lead_in in fresh):
+        since = datetime.now(timezone.utc) - SAME_HIRING
+        for name, tags in await db.execute(
+            select(Lead.company_name, Lead.tech_stack).where(Lead.source == "Creative Jobs", Lead.created_at >= since)
+        ):
+            if company := company_key(name):
+                hiring[company] = hiring.get(company, False) or "paid_request" in (tags or [])
     new_leads = []
     for lead_in in fresh:
         site = site_key(lead_in.website_url)
@@ -69,6 +79,11 @@ async def save_new_leads(db: AsyncSession, fetched: list[LeadCreate]) -> list[Le
             if company in funded:
                 continue
             funded.add(company)
+        if "creative_jobs" in lead_in.tech_stack and (company := company_key(lead_in.company_name)):
+            paid = "paid_request" in lead_in.tech_stack
+            if company in hiring and (hiring[company] or not paid):
+                continue
+            hiring[company] = paid
         sites.add(site)
         new_leads.append(build_lead(lead_in, engine))
     if not new_leads:
