@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.filters import host_matches_company, site_key
 from app.db.models import Lead, OutreachLog, SuppressedEmail
+from app.services.company_news import recent_news
 from app.services.added_leads import research_queue
 from app.services.contacts import seniority
 from app.services.email_check import BLOCKED, DISPOSABLE_DOMAINS
@@ -109,6 +110,10 @@ def reason_now(lead: Lead, now: datetime) -> Reason | None:
     for kind, wanted, label, days in REASONS:
         if tags & wanted and now - date <= timedelta(days=days):
             return Reason(kind, label, lead.title, date, lead.published_at is not None, lead.url)
+    if news := recent_news(lead, now):
+        item, found = news[0]
+        label = next(label for kind, _, label, _ in REASONS if kind == item["kind"])
+        return Reason(item["kind"], label, item["title"], found, True, item["url"])
     return None
 
 
@@ -223,7 +228,7 @@ async def load_shortlist(db: AsyncSession, now: datetime) -> Shortlist:
     leads = (await db.execute(
         select(Lead).where(
             Lead.status.in_(("new", "qualified")), Lead.added_details.is_(None), Lead.triaged_at.is_not(None),
-            Lead.created_at >= now - timedelta(days=LEAD_DAYS), Lead.id.not_in(contacted),
+            func.coalesce(Lead.news_at, Lead.created_at) >= now - timedelta(days=LEAD_DAYS), Lead.id.not_in(contacted),
             or_(Lead.radar_score >= MIN_SCORE, Lead.shortlist_checked_at >= now - DAY),
         )
     )).scalars().all()

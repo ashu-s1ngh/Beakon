@@ -27,7 +27,7 @@ MAX_REQUEST_BYTES = 256 * 1024
 MAX_TOOL_TEXT = 60_000
 LEAD_FIELDS = (
     "id", "title", "company_name", "source", "status", "radar_score", "website_url", "url", "contact_email",
-    "email_status", "contact_social_url", "next_follow_up_at", "created_at", "tech_stack", "score_rationale", "notes", "added_details",
+    "email_status", "contact_social_url", "next_follow_up_at", "created_at", "tech_stack", "score_rationale", "notes", "added_details", "news",
 )
 CHANNELS = ["email", "linkedin", "x_dm", "instagram", "whatsapp", "phone", "in_person", "other"]
 STATUSES = ["new", "qualified", "contacted", "replied", "booked", "proposal", "won", "lost", "archived"]

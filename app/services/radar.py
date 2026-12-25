@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 from app.db.models import Lead, RadarConfig
 from app.core.filters import is_large_company
+from app.services.company_news import NEWS_NOTES, news_reasons, recent_news
 from app.services.scorer import PAID_REQUEST_TAG, ProgressionEngine, detect_intent_cues, is_job_seeker_signal
 
 LOCATION_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -213,7 +214,7 @@ SCORER_NOTES = (
     "Radar score:", "Filtered:", "Paid request:", "Needs film", "Needs web", "Needs software", "Launch signal", "Funding signal",
     "Demo/content gap", "Hiring/growth signal", "Intent phrase:", "Fresh signal", "Recent signal", "Funded within", "Old signal",
     "Industry match:", "Location match:", "Offer match:", "Verified contact email", "Public contact email", "Website known",
-    "Author handle available",
+    "Author handle available", *NEWS_NOTES,
 )
 
 
@@ -256,9 +257,17 @@ def calculate_radar_score(
     else:
         gap_score = 0.15
 
+    # What happened since the lead was stored counts like a signal of its own, and its date is the newer one.
+    news = recent_news(lead, current_time)
+    if news and not job_seeker:
+        gap_score = min(1.0, max(gap_score, 0.4) + 0.25 * len({item["kind"] for item, _ in news}))
+        reasons.extend(news_reasons(lead, current_time))
+    signal_dates = [date for date in (lead.published_at, *(date for _, date in news)) if date]
+
     # The signal's own date. `created_at` is when Beakon stored it, which made every new lead "fresh".
     recency_score, recency_reason = _recency_subscore(
-        lead.published_at, current_time, lasting="Funding signal" in cues
+        max(signal_dates, default=None), current_time,
+        lasting="Funding signal" in cues or any(item["kind"] == "funding" for item, _ in news),
     )
     if recency_reason:
         reasons.append(recency_reason)

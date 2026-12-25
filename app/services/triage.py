@@ -6,13 +6,14 @@ from urllib.parse import urlparse
 from typing import Optional
 
 from pydantic import BaseModel, Field
-from sqlalchemy import case, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.filters import build_excluded_domains, is_excluded_host
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, OutreachLog, RadarConfig
 from app.schemas.lead import TAGS_MAX_COUNT
+from app.services.company_news import recent_news
 from app.services.llm import generate_structured_json
 from app.services.radar import LOW_INTENT_NOTES, blend_with_ai, calculate_radar_score, set_lead_score
 from app.services.scorer import PAID_REQUEST_TAG, ProgressionEngine
@@ -75,15 +76,16 @@ FUNDED_SOURCES = ("YC Directory", "VC Funding", "Launch HN")
 
 
 def _to_recheck():
-    """Open leads nobody wrote to, judged before the rule changed. Funded companies first, then the best scores."""
+    """Open leads nobody wrote to, judged before the rule changed. A company with news since
+    then comes first, then the funded ones, then the best scores."""
     contacted = select(OutreachLog.lead_id).where(OutreachLog.status != "draft", OutreachLog.lead_id.is_not(None))
     return (
         select(Lead)
         .where(
-            Lead.triaged_at < RULE_SINCE, Lead.triage_attempts < RECHECK_ATTEMPTS, Lead.status.in_(("new", "qualified")),
+            or_(Lead.triaged_at < RULE_SINCE, Lead.triaged_at < Lead.news_at), Lead.triage_attempts < RECHECK_ATTEMPTS, Lead.status.in_(("new", "qualified")),
             Lead.added_details.is_(None), Lead.id.not_in(contacted),
         )
-        .order_by(case((Lead.source.in_(FUNDED_SOURCES), 0), else_=1), Lead.radar_score.desc().nulls_last(), Lead.id.desc())
+        .order_by(case((Lead.news_at.is_not(None), 0), else_=1), case((Lead.source.in_(FUNDED_SOURCES), 0), else_=1), Lead.radar_score.desc().nulls_last(), Lead.id.desc())
     )
 
 
@@ -162,6 +164,7 @@ async def auto_triage_new_leads(
                 urls.append(cleaned)
         return urls[:6]
 
+    asked_at = datetime.now(timezone.utc)
     payload = [
         {
             "id": lead.id,
@@ -172,6 +175,7 @@ async def auto_triage_new_leads(
             "website_url": lead.website_url,
             "candidate_urls": _candidate_urls(lead),
             "context": (lead.raw_context or "")[:450],
+            **({"news": news} if (news := [item["title"] for item, _ in recent_news(lead, asked_at)]) else {}),
         }
         for lead in leads
     ]
