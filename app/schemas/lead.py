@@ -225,6 +225,8 @@ class LeadResponse(BaseModel):
     enrichment_json: Optional[str] = None
     added_details: Optional[dict] = None
     research_requested_at: Optional[datetime] = None
+    news: Optional[list[dict]] = None
+    news_at: Optional[datetime] = None
     ai_score: Optional[int] = None
     icp_fit: Optional[int] = None
     radar_score: Optional[int] = None

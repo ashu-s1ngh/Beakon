@@ -4,6 +4,14 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-25: news about a company raises its lead
+
+- Asked for: scores that move. Age and research moved them already. A stored company that launched, raised or hired later was dropped as a double, or for a job post stored a second time.
+- Now the find is kept on the lead (`leads.news`, `company_news.py`), the score counts it at once by rule, the reasons say "Also hiring: ...", and at the next scheduled scan the AI judges the lead again with the news. A lead older than 14 days is back on the Active list.
+- Only a company's website tells it apart, never its name: many share one. So news without a website, as most funding headlines, is not matched.
+- The same kind of news within its window (funding 90 days, launch and hiring 30) counts once: one launch on three sites is one launch. A paid request stays a lead of its own.
+- Learning from replies waits: one reply from 38 leads teaches nothing.
+
 ## 2026-12-25: old leads judged by the new rule
 
 - The rule "score who can pay" only reached new leads, so the list mixed two scales. Open leads judged before it went live are now judged once more, 75 a scan: funded companies first (the old rule had them too low), then the best scores.

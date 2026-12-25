@@ -427,6 +427,8 @@
             reasons: rationale.filter((r) => r !== radarEntry && !isCaution(r)),
             cautions: rationale.filter((r) => isCaution(r)),
             createdAt: row.created_at || null,
+            // News about the company brings an old lead back: its days on the Active list count from then.
+            activeSince: row.news_at || row.created_at || null,
             companySummary: (typeof enr?.company_summary === 'string' && enr.company_summary) || prev?.companySummary || null,
             companyMatch: enr ? enr.company_match : prev?.companyMatch,
             siteRejected: enr ? (Array.isArray(enr.sites_rejected) ? enr.sites_rejected : []).find((s) => s && typeof s.url === 'string') || null : prev?.siteRejected || null,
@@ -449,14 +451,14 @@
 
     // Days left before an untouched lead leaves Active: 14 days, 30 for YouTube. Leads in a conversation never expire.
     function daysLeft(lead) {
-        if (lead.pinned || lead.archived || !lead.createdAt) return null;
-        const age = (Date.now() - new Date(lead.createdAt).getTime()) / 86400000;
+        if (lead.pinned || lead.archived || !lead.activeSince) return null;
+        const age = (Date.now() - new Date(lead.activeSince).getTime()) / 86400000;
         if (Number.isNaN(age)) return null;
         return Math.max(0, Math.ceil((lead.sourceSlug === 'youtube' ? 30 : 14) - age));
     }
 
     function whyChips(lead) {
-        const chips = lead.reasons.map((r) => r.replace(/\s*\(.*\)\s*$/, '')).filter((r) => r.length <= 34).slice(0, 2);
+        const chips = lead.reasons.map((r) => r.replace(/^(Also (?:raised|hiring|launched)):.*$/, '$1').replace(/\s*\(.*\)\s*$/, '')).filter((r) => r.length <= 34).slice(0, 2);
         if (!chips.length) chips.push(`Seen on ${lead.source}`);
         return chips;
     }
@@ -628,7 +630,7 @@
                 .some((f) => String(f ?? '').toLowerCase().includes(q));
         });
         out.sort((a, b) => (state.sort === 'newest'
-            ? new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+            ? new Date(b.activeSince || 0) - new Date(a.activeSince || 0)
             : b.score - a.score));
         return out;
     }

@@ -81,6 +81,9 @@ class Lead(Base):
     research_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
     # When Beakon last researched the lead by itself for the daily shortlist (app/services/shortlist.py).
     shortlist_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
+    # What happened to the company after the lead was stored, and when Beakon last found some (app/services/company_news.py).
+    news: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    news_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     ai_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     icp_fit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     triage_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

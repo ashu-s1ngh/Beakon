@@ -91,7 +91,7 @@ async def _refresh_scores(radar_cfg: RadarConfig) -> None:
         rows = (await db.execute(
             select(Lead).where(
                 Lead.status.in_(("new", "qualified")), Lead.radar_score.is_not(None), Lead.added_details.is_(None),
-                Lead.created_at >= now - RESCORE_LEADS_FROM, or_(Lead.updated_at.is_(None), Lead.updated_at < now - RESCORE_AFTER),
+                or_(Lead.created_at >= now - RESCORE_LEADS_FROM, Lead.news_at >= now - RESCORE_LEADS_FROM), or_(Lead.updated_at.is_(None), Lead.updated_at < now - RESCORE_AFTER),
             ).order_by(Lead.updated_at).limit(RESCORE_LIMIT)
         )).scalars().all()
         engine = ProgressionEngine()

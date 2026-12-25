@@ -53,6 +53,8 @@ NEW_LEAD_COLUMNS: tuple[tuple[str, str], ...] = (
     ("added_details", "JSON"),
     ("research_requested_at", "TIMESTAMP"),
     ("shortlist_checked_at", "TIMESTAMP"),
+    ("news", "JSON"),
+    ("news_at", "TIMESTAMP"),
 )
 
 NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (

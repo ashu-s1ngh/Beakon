@@ -76,7 +76,7 @@ async def find_useless(db: AsyncSession, now: datetime, below: int) -> tuple[lis
             found.append(Candidate(lead, "low"))
         elif lead.id in doubles:
             found.append(Candidate(lead, "duplicate"))
-        elif now - lead.created_at > timedelta(days=days):
+        elif now - (lead.news_at or lead.created_at) > timedelta(days=days):
             found.append(Candidate(lead, "stale"))
     return found, len(leads) - len(free)
 
