@@ -66,7 +66,11 @@ def test_product_hunt_and_vc_funding_keep_non_matching_titles(monkeypatch):
             return ATOM_FIXTURE
         return None
 
+    async def no_articles(session):
+        return []
+
     monkeypatch.setattr(launches, "fetch_with_safe_redirects", fake_fetch)
+    monkeypatch.setattr(launches, "funding_articles", no_articles)
 
     ph_leads = asyncio.run(ProductHuntProvider().fetch_leads("india"))
     vc_leads = asyncio.run(VCFundingProvider().fetch_leads("saas, ai"))

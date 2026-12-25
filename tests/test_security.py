@@ -2672,7 +2672,7 @@ def test_app_names_cooldown_on_these_three_lines_and_nowhere_else():
 # test until the list is changed, openly. What it cannot see: a module that no import names by its own first name:
 # `__import__(...)`, a module that is an attribute of an imported one (`logging.sys`, also written
 # `from logging import sys`), `exec` of a text.
-def test_app_imports_these_28_top_level_modules_and_none_relatively():
+def test_app_imports_these_29_top_level_modules_and_none_relatively():
     imports = [
         node for path in sorted((ROOT / "app").rglob("*.py"))
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
@@ -2684,7 +2684,7 @@ def test_app_imports_these_28_top_level_modules_and_none_relatively():
         "aiohttp", "app", "apscheduler", "asyncio", "base64", "collections", "contextlib", "csv", "dataclasses", "datetime",
         "email", "errno", "fastapi", "hashlib", "hmac", "html", "io", "ipaddress", "itertools", "json", "logging", "math", "os", "pathlib",
         "pydantic", "pydantic_core", "pydantic_settings", "re", "smtplib", "sqlalchemy", "ssl", "starlette", "time", "typing",
-        "unicodedata", "urllib", "xml",
+        "unicodedata", "urllib", "xml", "zlib",
     ]
 
 

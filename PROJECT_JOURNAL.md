@@ -4,6 +4,14 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-25: funding news from GDELT
+
+- Asked for: sources that need nobody's permission. The GDELT Project allows any use of its data, commercial too, if cited with a link (the Sources page has it). It gives headline and summary, so the news sites themselves stay closed.
+- Its search service refused five of six calls, so Beakon reads its article lists: about 8 files an hour, 125 MB a day, 2.5 seconds of processor time for a day.
+- Measured on 21 and 22 December: 905,029 articles gave 16 companies that raised a round, all real, some of them consumer brands. Before Christmas is a slow time.
+- A trap found on the way: research took a lead's own address for the company's site when it was not on the list of known hosts. For news that is the newspaper. News leads no longer do this.
+- Which files were read is kept in memory, so after a sleep the last day is read again; stored articles are not stored twice.
+
 ## 2026-12-25: news about a company raises its lead
 
 - Asked for: scores that move. Age and research moved them already. A stored company that launched, raised or hired later was dropped as a double, or for a job post stored a second time.

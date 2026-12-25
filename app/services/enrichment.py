@@ -390,7 +390,8 @@ async def _step_a_resolve_from_post(
 
     # A lead somebody added links to the page they read about it on, which can be any news site: not the company's.
     read_on = (getattr(lead, "added_details", None) or {}).get("source_url")
-    if lead.url != read_on and _is_candidate_company_url(lead.url, excluded_domains):
+    is_article = "vc_funding" in (lead.tech_stack or [])  # its address is the newspaper's, not the company's
+    if not is_article and lead.url != read_on and _is_candidate_company_url(lead.url, excluded_domains):
         return lead.url
 
     for match in URL_RE.findall(lead.raw_context or ""):
@@ -770,7 +771,7 @@ async def research_lead_website(
             nonlocal article
             if article is None:
                 article = ""
-                if is_news and not is_paused(lead.url):
+                if is_news and "gdelt" not in (lead.tech_stack or []) and not is_paused(lead.url):
                     try:
                         raw = await fetch_with_safe_redirects(session, lead.url)
                         article = article_says(raw.decode("utf-8", errors="ignore"), lead.company_name) if raw else ""

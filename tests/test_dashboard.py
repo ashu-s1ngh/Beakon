@@ -48,6 +48,8 @@ def test_page_loads_only_its_own_files():
     assert re.findall(r'<link[^>]+href="([^"]+)"', HTML) == [versioned("styles.css"), versioned("beakon.svg")]
     assert re.findall(r'<script[^>]*src="([^"]+)"', HTML) == [versioned("theme.js"), versioned("app.js")]
     for text in (HTML, CSS):
+        # The one link outside is the credit GDELT asks for. A link loads nothing.
+        text = text.replace('<a href="https://www.gdeltproject.org/"', "<a")
         assert not re.search(r"(?:src|href)=\"(?:https?:)?//", text)
         assert not re.search(r"url\(\s*['\"]?(?:https?:)?//", text)
         assert "@import" not in text
