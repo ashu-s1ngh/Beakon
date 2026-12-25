@@ -172,6 +172,29 @@ async def get_leads(
     return result.scalars().all()
 
 
+BOARD_LIMIT = 5000
+BOARD_FIELDS = tuple(LeadResponse.model_fields)
+
+
+def _json_value(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat().replace("+00:00", "Z")
+    raise TypeError(type(value).__name__)
+
+
+@router.get("/board", response_class=Response)
+async def get_board(db: AsyncSession = Depends(get_db)):
+    """Every lead for the dashboard, newest first, in one answer. The same rows and fields as `GET /leads/`, read as
+    plain columns: without the post's text, which the dashboard never gets, and without building and checking an
+    object per lead, which took most of the time on a small host."""
+    rows = await db.execute(
+        select(*(getattr(Lead, name) for name in BOARD_FIELDS))
+        .order_by(Lead.created_at.desc(), Lead.id.desc()).limit(BOARD_LIMIT)
+    )
+    leads = [dict(zip(BOARD_FIELDS, row)) for row in rows]
+    return Response(json.dumps(leads, ensure_ascii=False, separators=(",", ":"), default=_json_value), media_type="application/json")
+
+
 @router.get("/usage")
 async def lead_usage(db: AsyncSession = Depends(get_db)):
     """Leads the scans found this month and last month, from the scan log: deleting or archiving a lead doesn't

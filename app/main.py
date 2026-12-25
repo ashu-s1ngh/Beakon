@@ -10,6 +10,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, select, text
@@ -210,6 +211,10 @@ app = FastAPI(
 )
 
 app.add_middleware(UncaughtErrorMiddleware)
+# The leads are over two megabytes of text and shrink to about a sixth; the lowest level is
+# twice as quick as the usual one and nearly as small. Nothing a stranger sends comes back beside a
+# secret, so packing gives nothing away.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=1)
 app.add_middleware(BodyLimitMiddleware)
 
 app.add_middleware(

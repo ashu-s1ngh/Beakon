@@ -14,6 +14,8 @@ import pytest
 
 from app.services.pitch_rules import _SOURCE_TERMS, reveals_source
 
+from app.core.asset_cache import file_version
+
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 HTML = (FRONTEND / "index.html").read_text(encoding="utf-8")
 JS = (FRONTEND / "app.js").read_text(encoding="utf-8")
@@ -38,9 +40,13 @@ def extract(name: str) -> str:
 
 # ---------- nothing from elsewhere, nothing inline ----------
 
+def versioned(name):
+    return f"./{name}?v={file_version(FRONTEND / name)}"
+
+
 def test_page_loads_only_its_own_files():
-    assert re.findall(r'<link[^>]+href="([^"]+)"', HTML) == ["./styles.css", "./beakon.svg"]
-    assert re.findall(r'<script[^>]*src="([^"]+)"', HTML) == ["./theme.js", "./app.js"]
+    assert re.findall(r'<link[^>]+href="([^"]+)"', HTML) == [versioned("styles.css"), versioned("beakon.svg")]
+    assert re.findall(r'<script[^>]*src="([^"]+)"', HTML) == [versioned("theme.js"), versioned("app.js")]
     for text in (HTML, CSS):
         assert not re.search(r"(?:src|href)=\"(?:https?:)?//", text)
         assert not re.search(r"url\(\s*['\"]?(?:https?:)?//", text)
@@ -58,8 +64,8 @@ def test_no_inline_script_style_or_handlers():
 
 
 def test_fonts_are_served_from_the_app_with_their_licences():
-    for face in re.findall(r'url\("\./fonts/([^"]+)"\)', CSS):
-        assert (FRONTEND / "fonts" / face).is_file()
+    faces = re.findall(r'url\("\./fonts/([^"?]+)\?v=\w+"\)', CSS)
+    assert len(faces) == 2 and all((FRONTEND / "fonts" / face).is_file() for face in faces)
     assert (FRONTEND / "fonts" / "OFL-Bricolage.txt").is_file()
     assert (FRONTEND / "fonts" / "OFL-Instrument.txt").is_file()
 

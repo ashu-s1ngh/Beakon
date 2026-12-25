@@ -42,6 +42,7 @@ from app.db.base import Base
 from app.core.config import settings
 from app.db.session import SESSION_OPTIONS, engine_options, get_db
 from app.main import app
+from app.services import llm
 from app.services.limits import RateLimiter
 from tests.network_guard import block_network
 
@@ -50,6 +51,12 @@ from tests.network_guard import block_network
 def no_network(monkeypatch):
     """Fail loudly if a test reaches for the network: every patch is taken back after the test."""
     block_network(monkeypatch.setattr)
+
+
+@pytest.fixture(autouse=True)
+def rested_models():
+    """Which AI models failed lately is remembered for the process, not from test to test."""
+    llm._failed_at.clear()
 
 
 @pytest.fixture

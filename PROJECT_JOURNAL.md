@@ -4,6 +4,16 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-25: quicker, and ranked by who can pay
+
+- Asked for: less waiting, better logic. Measured in a browser with 1,209 invented leads on a 10 Mbit line with 150 ms delay: leads were on screen after 3.6 s and are now after 1.0 to 1.5 s; a visit downloaded 3.1 MB and now 0.4 to 0.7 MB. Not measured: the live host, whose processor is much weaker.
+- `GET /leads/board` gives every lead in one answer, read as plain columns. Answers are packed (gzip, level 1). The dashboard's files carry their version in their address and are kept by the browser (`asset_cache.py`). After a change to one, `tests/test_speed.py` names the new version to write. The fonts are WOFF2 with Latin letters only.
+- Tried and dropped: `stale-while-revalidate` on the page, to show it while the host sleeps. Chromium does not do that for a page. A minute of waking stays; the dashboard now says so and keeps asking instead of giving up after ten seconds.
+- Three sources are read at a time, by the scheduled scan and by "Find leads". An AI model that failed in the last two minutes is asked last.
+- Triage now scores who can pay. Old and new instruction, one run each on 35 real posts: YC companies went from 20-55 to 65-75, while posts without visible money went from at most 65 to at most 45.
+- Open leads are scored again once a day without AI: a week-old post still counted as fresh, and showed "Fresh" and "Recent" at once.
+- A company hiring on two boards, or for three roles, is one lead. A job ad's link to a careers or privacy page now gives the company's front page.
+
 ## 2026-12-25: three news sites paused
 
 - TechCrunch, Inc42 and Entrackr allow automated or commercial use only with permission. They were asked on this day; until one agrees, Beakon opens none of its pages.
