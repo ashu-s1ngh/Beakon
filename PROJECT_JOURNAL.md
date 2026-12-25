@@ -4,6 +4,12 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-25: old leads judged by the new rule
+
+- The rule "score who can pay" only reached new leads, so the list mixed two scales. Open leads judged before it went live are now judged once more, 75 a scan: funded companies first (the old rule had them too low), then the best scores.
+- Not touched: contacted, archived and hand-added leads. Without an answer from the model a lead keeps its score. `RULE_SINCE` in `triage.py` is the date to move when the rule changes again.
+- The SEC source waits: whether Beakon finds the websites of those companies can't be measured from the development machine, and a lead without a site is no lead.
+
 ## 2026-12-25: quicker, and ranked by who can pay
 
 - Asked for: less waiting, better logic. Measured in a browser with 1,209 invented leads on a 10 Mbit line with 150 ms delay: leads were on screen after 3.6 s and are now after 1.0 to 1.5 s; a visit downloaded 3.1 MB and now 0.4 to 0.7 MB. Not measured: the live host, whose processor is much weaker.

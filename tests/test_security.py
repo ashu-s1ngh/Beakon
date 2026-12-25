@@ -2613,7 +2613,7 @@ def test_job_read_anew_with_an_hour_in_the_cooldown_setting_still_runs_twice_in_
 # and `asyncio`, only to name CancelledError so a shutdown mid-scan is logged in one line (TODO P4.1).
 # 2026-12-23: `Lead` (scoring leads stored without a score), `timedelta` (how often each source is read),
 # `RateLimitError` (stop asking a source that refused), `search_plan` and `triage_backlog`.
-# 2026-12-25: `rescore_lead` (open leads are scored again once a day).
+# 2026-12-25: `rescore_lead` (open leads are scored again once a day), `recheck_judged` (judged by an older rule).
 def test_job_module_imports_only_these_five_wherever_an_import_stands():
     tree = ast.parse((ROOT / "app" / "services" / "automation.py").read_text(encoding="utf-8"))
     imports = [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
@@ -2631,7 +2631,7 @@ def test_job_module_imports_only_these_five_wherever_an_import_stands():
         "from app.services.providers import ProviderError as SourceProviderError, RateLimitError as SourceRateLimitError, get_provider",
         "from app.services.radar import apply_radar_scoring, build_radar_search_keywords, rescore_lead, search_plan",
         "from app.services.scorer import ProgressionEngine",
-        "from app.services.triage import triage_backlog",
+        "from app.services.triage import recheck_judged, triage_backlog",
     ])
 
 
