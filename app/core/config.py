@@ -113,6 +113,11 @@ class Settings(BaseSettings):
     SYNC_KEYWORDS: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["fastapi"], max_length=20)
     GREENHOUSE_BOARDS: Annotated[list[str], NoDecode] = Field(default_factory=list, max_length=50)
     RSS_FEED_URLS: Annotated[list[str], NoDecode] = Field(default_factory=list, max_length=50)
+    # News sites Beakon must not open, their subdomains included: their terms allow it only with permission, which was asked
+    # for on 25 December 2026. Take a site off the list once it agrees; an empty value pauses none.
+    PAUSED_SITES: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["techcrunch.com", "inc42.com", "entrackr.com"], max_length=50
+    )
     YOUTUBE_CHANNEL_IDS: Annotated[list[str], NoDecode] = Field(default_factory=list, max_length=50)
     # Largest request body the API accepts, in bytes. The floor keeps every valid lead accepted
     # when the value is mistyped: the fullest one is about 22 KB in its longest JSON spelling.
@@ -264,6 +269,17 @@ class Settings(BaseSettings):
     def parse_source_lists(cls, value):
         items = value.split(",") if isinstance(value, str) else list(value or [])
         return [str(item).strip() for item in items if str(item).strip()]
+
+    @field_validator("PAUSED_SITES", mode="before")
+    @classmethod
+    def parse_paused_sites(cls, value):
+        items = value.split(",") if isinstance(value, str) else list(value or [])
+        sites = [str(item).strip().lower().removeprefix("www.") for item in items if str(item).strip()]
+        for site in sites:
+            # A mistyped entry would leave a site open that was meant to be paused.
+            if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", site):
+                raise ValueError(f"PAUSED_SITES needs plain site names like techcrunch.com, got {site[:60]!r}")
+        return sites
 
     @field_validator("ALLOWED_HOSTS", mode="before")
     @classmethod

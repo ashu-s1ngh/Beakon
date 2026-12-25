@@ -30,6 +30,7 @@ os.environ["API_DOCS_ENABLED"] = "false"
 os.environ["LOG_LEVEL"] = "INFO"
 # Empty beats a token in the developer's shell or `.env`: no test may send a real one.
 os.environ["GITHUB_TOKEN"] = ""
+os.environ["PAUSED_SITES"] = "techcrunch.com,inc42.com,entrackr.com"
 
 import pytest
 from multidict import CIMultiDict

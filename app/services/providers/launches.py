@@ -17,6 +17,7 @@ from app.services.providers.base import (
     public_session,
     clip_text,
     feed_item_date,
+    is_paused,
     fetch_with_safe_redirects,
     parse_safe_xml,
     strip_html,
@@ -188,6 +189,9 @@ class VCFundingProvider:
 
     async def fetch_leads(self, keyword: str = "all") -> list[LeadCreate]:
         gate = asyncio.Semaphore(FOLLOW_AT_ONCE)
+        feeds = [feed for feed in VC_FUNDING_FEEDS if not is_paused(feed)]
+        if len(feeds) < len(VC_FUNDING_FEEDS):
+            logger.info("Funding news: %d of %d feeds are paused", len(VC_FUNDING_FEEDS) - len(feeds), len(VC_FUNDING_FEEDS))
         failures: list[ProviderError] = []
         async with public_session(timeout=aiohttp.ClientTimeout(total=TIMEOUT_SECONDS), headers=_headers()) as session:
 
@@ -199,8 +203,8 @@ class VCFundingProvider:
                     failures.append(error)
                     return []
 
-            entries = [e for feed in await asyncio.gather(*(read(f) for f in VC_FUNDING_FEEDS)) for e in feed]
-            if failures and len(failures) == len(VC_FUNDING_FEEDS):
+            entries = [e for feed in await asyncio.gather(*(read(f) for f in feeds)) for e in feed]
+            if failures and len(failures) == len(feeds):
                 raise next((f for f in failures if isinstance(f, RateLimitError)), failures[0])
             raises: list[tuple[dict, str]] = []
             seen: set[str] = set()
