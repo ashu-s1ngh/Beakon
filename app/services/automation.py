@@ -13,7 +13,7 @@ from app.services.leads import save_new_leads
 from app.services.providers import ProviderError as SourceProviderError, RateLimitError as SourceRateLimitError, get_provider
 from app.services.radar import apply_radar_scoring, build_radar_search_keywords, rescore_lead, search_plan
 from app.services.scorer import ProgressionEngine
-from app.services.triage import triage_backlog
+from app.services.triage import recheck_judged, triage_backlog
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,19 @@ async def _refresh_scores(radar_cfg: RadarConfig) -> None:
         await db.commit()
 
 
+async def _recheck(radar_cfg: RadarConfig | None) -> None:
+    """After the new leads had their turn: the ones judged before the scoring rule changed."""
+    if radar_cfg is None:
+        return
+    try:
+        async with session_factory() as db:
+            done = await recheck_judged(db, radar_cfg)
+        if done:
+            logger.info("Background sync judged %d earlier leads again", done)
+    except SQLAlchemyError as e:
+        logger.error("Background sync could not judge earlier leads again: %s", type(e).__name__)
+
+
 async def auto_sync_github_gigs():
     """The scheduled scan. Stopped by a shutdown mid-way, it says so in one line and lets the stop go on."""
     try:
@@ -141,6 +154,7 @@ async def auto_sync_github_gigs():
 
         if not fetched_leads:
             logger.info("Background sync found no new leads")
+            await _recheck(radar_cfg)
             await scan_finished()
             return
 
@@ -177,6 +191,7 @@ async def auto_sync_github_gigs():
             await send_hot_lead_alert(saved_leads)
         else:
             logger.info("Background sync found no new leads")
+        await _recheck(radar_cfg)
         await scan_finished()
     except asyncio.CancelledError:
         logger.info("Background sync stopped by shutdown")

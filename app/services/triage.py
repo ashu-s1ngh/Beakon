@@ -6,12 +6,12 @@ from urllib.parse import urlparse
 from typing import Optional
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.filters import build_excluded_domains, is_excluded_host
 from app.core.url_security import is_public_https_url
-from app.db.models import Lead, RadarConfig
+from app.db.models import Lead, OutreachLog, RadarConfig
 from app.schemas.lead import TAGS_MAX_COUNT
 from app.services.llm import generate_structured_json
 from app.services.radar import LOW_INTENT_NOTES, blend_with_ai, calculate_radar_score, set_lead_score
@@ -65,6 +65,37 @@ class BatchTriageResponse(BaseModel):
 
 
 TRIAGE_BATCHES_PER_SCAN = 5
+# When CAN_PAY_RULE went live. Leads judged earlier are asked about once more; move this on when the rule changes,
+# never to a time still to come: a lead judged before it would be asked about again at once.
+RULE_SINCE = datetime(2026, 12, 25, 16, 56, tzinfo=timezone.utc)
+RECHECK_BATCHES_PER_SCAN = 5
+RECHECK_ATTEMPTS = 6  # tries in all, so a lead the model keeps leaving out is not asked about for ever
+# The old rule scored these companies too low although they have money, so they get their turn first.
+FUNDED_SOURCES = ("YC Directory", "VC Funding", "Launch HN")
+
+
+def _to_recheck():
+    """Open leads nobody wrote to, judged before the rule changed. Funded companies first, then the best scores."""
+    contacted = select(OutreachLog.lead_id).where(OutreachLog.status != "draft", OutreachLog.lead_id.is_not(None))
+    return (
+        select(Lead)
+        .where(
+            Lead.triaged_at < RULE_SINCE, Lead.triage_attempts < RECHECK_ATTEMPTS, Lead.status.in_(("new", "qualified")),
+            Lead.added_details.is_(None), Lead.id.not_in(contacted),
+        )
+        .order_by(case((Lead.source.in_(FUNDED_SOURCES), 0), else_=1), Lead.radar_score.desc().nulls_last(), Lead.id.desc())
+    )
+
+
+async def recheck_judged(db: AsyncSession, radar_config: RadarConfig | None, batches: int = RECHECK_BATCHES_PER_SCAN) -> int:
+    """Judge leads from before RULE_SINCE again, a few batches a scan, so the list is ranked by one rule."""
+    total = 0
+    for _ in range(batches):
+        done = await auto_triage_new_leads(db, radar_config, cooldown=False, recheck=True)
+        if not done:
+            break
+        total += done
+    return total
 
 
 async def triage_backlog(db: AsyncSession, radar_config: RadarConfig | None, batches: int = TRIAGE_BATCHES_PER_SCAN) -> int:
@@ -105,18 +136,16 @@ async def auto_triage_new_leads(
     batch_size: int = 15,
     *,
     cooldown: bool = True,
+    recheck: bool = False,
 ) -> int:
     """
     Batch-qualify, score, and filter untriaged leads in ONE LLM call.
     Gracefully returns 0 if API keys are missing or rate-limited.
     """
-    stmt = (
-        select(Lead)
-        .where(Lead.triaged_at.is_(None), Lead.triage_attempts < 3)
-        .order_by(Lead.id.desc())
-        .limit(batch_size)
+    waiting = _to_recheck() if recheck else (
+        select(Lead).where(Lead.triaged_at.is_(None), Lead.triage_attempts < 3).order_by(Lead.id.desc())
     )
-    leads = list((await db.execute(stmt)).scalars().all())
+    leads = list((await db.execute(waiting.limit(batch_size))).scalars().all())
     if not leads:
         return 0
 
