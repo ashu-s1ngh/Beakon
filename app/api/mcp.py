@@ -40,7 +40,8 @@ INSTRUCTIONS = (
     "Beakon finds startups that just launched, raised or are hiring, researches them, and sends outreach for "
     "the owner's agency. Typical loop: find_leads or scan_for_leads (or add_lead for one you found yourself), research_lead, write a short email with "
     "draft_email, check_inbox, then send_email once the owner approves. Log replies you see in the owner's mail with "
-    "log_reply, and contact made elsewhere (LinkedIn, X) with log_contact. Never say in a message where a lead was "
+    "log_reply, and contact made elsewhere (LinkedIn, X) with log_contact. Asked to find new leads on the web, call "
+    "plan_lead_search first: it holds what the owner sells, to whom, and the rules of the search. Never say in a message where a lead was "
     "found. get_sender_profile gives the owner's name, signature and outreach style."
 )
 
@@ -81,6 +82,18 @@ ADD_LEAD_FIELDS: dict[str, dict] = {
 ADD_LEAD_SCHEMA: dict = {"type": "object", "additionalProperties": False, "required": ["company_name"], "properties": ADD_LEAD_FIELDS}
 
 
+BUSINESS_FIELDS: dict[str, dict] = {
+    "business_name": {"type": "string", "maxLength": 120},
+    "website_url": {"type": "string", "maxLength": 512},
+    "what_we_sell": {"type": "string", "maxLength": 800, "description": "The services or products, and roughly what they cost."},
+    "who_we_help": {"type": "string", "maxLength": 800, "description": "The kinds of company that buy, by trade, size and stage."},
+    "why_they_buy": {"type": "string", "maxLength": 800, "description": "What happens at a company that makes it need this now."},
+    "proof": {"type": "string", "maxLength": 800, "description": "Real past work and results. Never invented."},
+    "avoid": {"type": "string", "maxLength": 400, "description": "Companies or work the owner doesn't want."},
+    "places": {"type": "string", "maxLength": 200, "description": "Countries or cities to look in."},
+}
+
+
 TOOLS: list[dict] = [
     {
         "name": "find_leads",
@@ -107,6 +120,25 @@ TOOLS: list[dict] = [
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["lead_id"],
                         "properties": {"lead_id": _int()}},
         "annotations": {"title": "Research lead", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+    },
+    {
+        "name": "plan_lead_search",
+        "description": (
+            "Call this before searching the web for new leads. Gives what the owner's business sells, whom it helps, why "
+            "they buy, what to avoid, the steps of a good search and its rules. You then search with your own web search "
+            "and save what you find with add_lead or add_leads_bulk."
+        ),
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+        "annotations": {"title": "Plan a lead search", "readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "save_business_profile",
+        "description": (
+            "Store what the owner's business sells and to whom. Read their website and ask them first, show them the text, "
+            "and save it once they agree. Only the fields you send change."
+        ),
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": BUSINESS_FIELDS},
+        "annotations": {"title": "Save business profile", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
     {
         "name": "scan_for_leads",
@@ -151,7 +183,7 @@ TOOLS: list[dict] = [
     },
     {
         "name": "draft_email",
-        "description": "Save an email to a lead as a draft (nothing is sent). step_number 1 is the first email, 2 to 4 are follow-ups, which go out as replies in the same thread.",
+        "description": "Save an email to a lead as a draft (nothing is sent). step_number 1 is the first email, 2 to 4 are follow-ups, which go out as replies in the same thread. The postal address US law asks for comes from the owner's settings and is added when it is sent.",
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["lead_id", "subject", "body"], "properties": {
             "lead_id": _int(),
             "step_number": _int(1, 4),
@@ -185,12 +217,13 @@ TOOLS: list[dict] = [
     },
     {
         "name": "update_lead",
-        "description": "Change a lead's stage, contact email, profile link, notes or estimated deal value.",
+        "description": "Change a lead's stage, contact email, profile link, country, notes or estimated deal value.",
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["lead_id"], "properties": {
             "lead_id": _int(),
             "status": {"type": "string", "enum": STATUSES},
             "contact_email": {"type": "string", "maxLength": 255},
             "contact_social_url": {"type": "string", "maxLength": 512},
+            "country": {"type": "string", "maxLength": 120, "description": "Where the company is. Emails to US companies carry the owner's postal address."},
             "notes": {"type": "string", "maxLength": 5000},
             "estimated_value": _int(0),
         }},
@@ -365,10 +398,19 @@ async def _run_tool(request: Request, name: str, args: dict) -> tuple[bool, obje
         except ValueError:
             lead["enrichment"] = None
         lead.pop("enrichment_json", None)
+        _, lead["email_footer"] = await call("GET", f"/leads/{lead_id}/email-footer")
         _, lead["messages"] = await call("GET", f"/leads/{lead_id}/outreach")
         return True, lead
     if name == "research_lead":
         status, data = await call("POST", f"/leads/{a['lead_id']}/research")
+        return status == 200, data
+    if name == "plan_lead_search":
+        status, data = await call("GET", "/business-profile/search-plan")
+        return status == 200, data
+    if name == "save_business_profile":
+        if not a:
+            raise ToolInputError("nothing to change")
+        status, data = await call("PATCH", "/business-profile", body=a)
         return status == 200, data
     if name == "scan_for_leads":
         status, data = await call("POST", "/leads/sync", {"keyword": "radar", "source": a["source"], "triage": "true"})

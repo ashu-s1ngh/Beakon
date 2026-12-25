@@ -505,6 +505,8 @@ async def update_lead(
         db_lead.enrichment_json = json.dumps(cached, ensure_ascii=False)
     if "contact_social_url" in updates:
         db_lead.contact_social_url = updates.pop("contact_social_url") or None
+    if "country" in updates:
+        db_lead.country = updates.pop("country") or None
     # A lead that answered, or is out, needs no reminder; one set in the same request wins.
     if updates.get("status") in FOLLOW_UP_DONE_STATUSES and "next_follow_up_at" not in updates:
         db_lead.next_follow_up_at = None

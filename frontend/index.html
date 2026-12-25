@@ -158,6 +158,23 @@
                         <div id="team-list" class="mt-s"></div>
                         <form class="inline-form" id="team-form"><label class="field grow">Name<input id="team-name" required maxlength="80" autocomplete="off"></label><label class="field grow">Role<input id="team-role" maxlength="80" placeholder="Account lead" autocomplete="off"></label><button class="btn sm" type="submit">Add</button></form>
                     </div>
+                    <div class="card" id="business-card"><h2>Your business</h2><p class="hint">What Beakon scores new leads against, and what your Claude reads before it searches the web for you. In Claude, with Beakon connected, say "find me new leads".</p>
+                        <form id="business-form">
+                            <div class="fields">
+                                <label class="field">Business name<input id="bp-name" maxlength="120" autocomplete="organization"></label>
+                                <label class="field">Website<input id="bp-site" maxlength="512" placeholder="https://"></label>
+                            </div>
+                            <label class="field mt-s">What you sell<textarea id="bp-sell" rows="2" maxlength="800" placeholder="Launch films and product shoots, from $450"></textarea></label>
+                            <label class="field mt-s">Who you help<textarea id="bp-help" rows="2" maxlength="800" placeholder="Funded startups and consumer brands with their own product"></textarea></label>
+                            <label class="field mt-s">What makes them need it now<textarea id="bp-why" rows="2" maxlength="800" placeholder="They raised money, launched or opened a new store"></textarea></label>
+                            <label class="field mt-s">Proof<textarea id="bp-proof" rows="2" maxlength="800" placeholder="Real past work and results"></textarea></label>
+                            <div class="fields mt-s">
+                                <label class="field">Not for you<input id="bp-avoid" maxlength="400" placeholder="Agencies, gambling"></label>
+                                <label class="field">Where<input id="bp-places" maxlength="200" placeholder="India, USA"></label>
+                            </div>
+                            <div class="acts"><button class="btn" type="submit">Save</button></div>
+                        </form>
+                    </div>
                     <div class="card" id="profile-card"><h2>Signature and portfolio</h2><p class="hint">Added under every email Beakon sends, and to Open in Gmail and Copy. Links, not attachments: files in a first email often land in spam.</p>
                         <form id="profile-form">
                             <div class="fields">
@@ -178,6 +195,7 @@
                                 <label class="field">Last line<input id="pf-closing" maxlength="300" placeholder="P.S. Happy to send a rough cut first."></label>
                                 <label class="field">Pitch length<select id="pf-length"><option value="short">Short, 60 to 85 words</option><option value="standard">Standard, 100 to 140 words</option><option value="detailed">Detailed, 150 to 200 words</option></select></label>
                             </div>
+                            <label class="field"><span>Postal address <small class="hint">added only to emails to US companies, whose law asks for it; a registered PO box counts</small></span><input id="pf-postal" maxlength="200" autocomplete="street-address"></label>
                             <div class="setrow"><span>Add to every email<small>Off sends the message alone</small></span><button class="sw" type="button" role="switch" aria-checked="true" id="pf-include" aria-label="Add the signature to every email"></button></div>
                             <div class="blk"><h3>Added under each email</h3><pre class="sig" id="sig-preview"></pre></div>
                             <div class="acts"><button class="btn" type="submit">Save</button></div>
@@ -308,6 +326,6 @@
 <div class="cmd" id="cmd" role="dialog" aria-modal="true" aria-label="Quick navigation" hidden><div class="box"><input id="cmd-input" placeholder="Go to a screen or a lead" aria-label="Search screens and leads" autocomplete="off"><ul id="cmd-list"></ul></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=cd2f746178"></script>
+<script src="./app.js?v=da1c605a3f"></script>
 </body>
 </html>

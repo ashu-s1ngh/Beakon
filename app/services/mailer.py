@@ -53,12 +53,16 @@ def _clean_thread(ref: ThreadRef | None) -> ThreadRef | None:
 DEFAULT_UNSUBSCRIBE_TEXT = "Reply 'unsubscribe' if you'd prefer not to hear from me."
 
 
-def _append_unsubscribe_footer(body: str) -> str:
+def _append_unsubscribe_footer(body: str, postal_address: str = "") -> str:
     clean_body = (body or "").strip()
+    postal_address = postal_address.strip()
+    if postal_address in clean_body:
+        postal_address = ""
     footer = (settings.OUTREACH_UNSUBSCRIBE_TEXT or DEFAULT_UNSUBSCRIBE_TEXT).strip()
-    if not footer or footer.lower() in clean_body.lower():
-        return clean_body
-    return f"{clean_body}\n\n--\n{footer}"
+    if footer.lower() in clean_body.lower():
+        footer = ""
+    lines = "\n".join(line for line in (footer, postal_address) if line)
+    return f"{clean_body}\n\n--\n{lines}" if lines else clean_body
 
 
 def _append_signature(body: str, signature: str) -> str:
@@ -294,13 +298,14 @@ async def send_outreach_email(
     from_name: str = "",
     reply_to: ThreadRef | None = None,
     from_email: str | None = None,
+    postal_address: str = "",
 ) -> SendResult:
     """Send a single plain-text outreach email via Gmail, Resend or SMTP, with the sender's signature and the opt-out
     line. `from_email` picks one of the Gmail send-as addresses; the other ways have one fixed address."""
     mode = provider or settings.OUTREACH_PROVIDER
     has_resend = bool(settings.RESEND_API_KEY.get_secret_value().strip())
     has_smtp = bool(settings.SMTP_HOST.strip())
-    full_body = _append_unsubscribe_footer(_append_signature(body, signature))
+    full_body = _append_unsubscribe_footer(_append_signature(body, signature), postal_address)
 
     has_gmail = gmail_configured()
     reply_to = _clean_thread(reply_to)

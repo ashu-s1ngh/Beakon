@@ -65,6 +65,8 @@ class Lead(Base):
     raw_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     company_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     website_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Set by hand or by Claude. Empty: read from the post (app/services/places.py).
+    country: Mapped[str | None] = mapped_column(String(120), nullable=True)
     contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     contact_social_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     email_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -202,6 +204,27 @@ class SuppressedEmail(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
 
 
+class BusinessProfile(Base):
+    """What the owner's business sells, whom it helps and why they buy: one row per workspace."""
+
+    __tablename__ = "business_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    business_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    website_url: Mapped[str] = mapped_column(String(512), default="", server_default="")
+    what_we_sell: Mapped[str] = mapped_column(String(800), default="", server_default="")
+    who_we_help: Mapped[str] = mapped_column(String(800), default="", server_default="")
+    why_they_buy: Mapped[str] = mapped_column(String(800), default="", server_default="")
+    proof: Mapped[str] = mapped_column(String(800), default="", server_default="")
+    avoid: Mapped[str] = mapped_column(String(400), default="", server_default="")
+    places: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
 class OutreachProfile(Base):
     """Who is writing, and the work shown with every email: one row per workspace."""
 
@@ -217,6 +240,8 @@ class OutreachProfile(Base):
     # Up to three pieces of work: [{"title": ..., "url": ...}].
     work_samples: Mapped[list[dict]] = mapped_column(JSON, default=list)
     closing_line: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    # Added only to emails to US companies, whose law asks for it.
+    postal_address: Mapped[str] = mapped_column(String(200), default="", server_default="")
     include_in_emails: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     pitch_length: Mapped[str] = mapped_column(String(16), default="standard", server_default="standard")
     updated_at: Mapped[datetime] = mapped_column(

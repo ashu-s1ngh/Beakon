@@ -328,6 +328,8 @@ class LeadUpdate(BaseModel):
     notes: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
     outreach_pitch: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
     contact_email: Optional[Annotated[str, StringConstraints(min_length=3, max_length=255), PLAIN]] = None
+    # Where the company is; null leaves it to what the post says.
+    country: Optional[Annotated[str, StringConstraints(max_length=120), PLAIN]] = None
     # A profile found by hand (LinkedIn, X ...); "" clears it.
     contact_social_url: Optional[str] = None
     # A reminder date; null clears it.
@@ -380,6 +382,10 @@ def _typed_url(value: object) -> str | None:
     elif text and "://" not in text:
         text = "https://" + text
     return _optional_public_url(text) or None
+
+
+# Leads found by an AI searching the web; app/services/business_profile.py holds what is asked of them.
+SEARCH_SOURCE = "Web search"
 
 
 class AddedLeadCreate(BaseModel):
@@ -570,6 +576,41 @@ class WorkSample(BaseModel):
         return url
 
 
+Long = Annotated[str, StringConstraints(max_length=800), MULTILINE]
+
+
+class BusinessProfileUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    business_name: Annotated[str, StringConstraints(max_length=120), PLAIN] = ""
+    website_url: Optional[str] = None
+    what_we_sell: Long = ""
+    who_we_help: Long = ""
+    why_they_buy: Long = ""
+    proof: Long = ""
+    avoid: Annotated[str, StringConstraints(max_length=400), MULTILINE] = ""
+    places: Annotated[str, StringConstraints(max_length=200), PLAIN] = ""
+
+    @field_validator("website_url", mode="before")
+    @classmethod
+    def link_is_public(cls, value: object) -> str | None:
+        return _typed_url(value)
+
+
+class BusinessProfileResponse(BaseModel):
+    business_name: str = ""
+    website_url: str = ""
+    what_we_sell: str = ""
+    who_we_help: str = ""
+    why_they_buy: str = ""
+    proof: str = ""
+    avoid: str = ""
+    places: str = ""
+    # What a good search still needs, in words.
+    missing: list[str] = []
+    updated_at: Optional[datetime] = None
+
+
 class OutreachProfileUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -580,6 +621,7 @@ class OutreachProfileUpdate(BaseModel):
     booking_url: str = ""
     work_samples: list[WorkSample] = Field(default_factory=list, max_length=3)
     closing_line: Annotated[str, StringConstraints(max_length=300), PLAIN] = ""
+    postal_address: Annotated[str, StringConstraints(max_length=200), PLAIN] = ""
     include_in_emails: bool = True
     pitch_length: PITCH_LENGTHS = "standard"
 
@@ -588,7 +630,7 @@ class OutreachProfileUpdate(BaseModel):
     def links_are_public_https(cls, value: object) -> str:
         return _optional_public_url(value)
 
-    @field_validator("sender_name", "sender_title", "from_name")
+    @field_validator("sender_name", "sender_title", "from_name", "postal_address")
     @classmethod
     def one_line(cls, value: str) -> str:
         return " ".join(value.split())
@@ -604,6 +646,7 @@ class OutreachProfileResponse(BaseModel):
     booking_url: str = ""
     work_samples: list[dict] = []
     closing_line: str = ""
+    postal_address: str = ""
     include_in_emails: bool = True
     pitch_length: str = "standard"
     # What is added under every email, exactly as it will be sent ("" when nothing is).
