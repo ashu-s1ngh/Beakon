@@ -71,7 +71,11 @@ def test_a_paused_site_is_never_asked_also_not_after_a_redirect(site):
 
 def scan(monkeypatch):
     session = Session()
+    async def no_articles(session):
+        return []
+
     monkeypatch.setattr(launches, "public_session", lambda **kwargs: session)
+    monkeypatch.setattr(launches, "funding_articles", no_articles)
     leads = asyncio.run(launches.VCFundingProvider().fetch_leads())
     return session.asked, leads
 

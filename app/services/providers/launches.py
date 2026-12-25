@@ -1,4 +1,4 @@
-"""Product Hunt launches and startup funding news, both from public RSS feeds."""
+"""Product Hunt launches and startup funding news, from public RSS feeds and the GDELT Project's open news index."""
 
 import asyncio
 import logging
@@ -22,6 +22,7 @@ from app.services.providers.base import (
     parse_safe_xml,
     strip_html,
 )
+from app.services.providers.gdelt import funding_articles
 from app.services.providers.links import HREF_RE, company_url, first_company_url, site_root
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ def _by_large_company(entry: dict) -> bool:
 
 _RAISE = (
     r"(?:raises?|raised|secures?|secured|lands?|landed|bags?|bagged|closes?|closed|nabs?|snags?|picks? up|"
-    r"gets?|nets|scores?|collects?|receives?|attracts?|pulls? in|banks?)"
+    r"gets?|nets|scores?|collects?|completes?|completed|receives?|attracts?|pulls? in|banks?)"
 )
 MONEY = r"(?:[$\u20ac\u00a3\u20b9]|USD|EUR|INR|Rs\.?|US\$)\s?(?P<num>\d[\d,.]*)\s?(?P<unit>k|mn|mln|m|million|bn|b|billion|cr|crore|lakh)?\b"
 MONEY_AFTER = r"(?P<num2>\d[\d,.]*)\s?(?P<unit2>mn|million|bn|billion|cr|crore)\b"
@@ -137,7 +138,7 @@ INVESTOR_RE = re.compile(
 FUND_VEHICLE_RE = re.compile(r"\b(?:new |first |second |third |debut |\w+-only )?funds?\b(?!ing)", re.IGNORECASE)
 DESCRIPTOR_RE = re.compile(
     r"^(?:.*\b(?:startup|start-up|company|firm|platform|maker|provider|brand|unicorn|developer|scaleup|scale-up|"
-    r"spinout|spin-off|app|marketplace|specialist|backed|based|led|founded|(?i:brand))\s+)(?=[A-Z0-9])")
+    r"spinout|spin-off|app|(?:ad|agri|bio|clean|climate|deep|ed|fin|food|health|insur|legal|med|prop)tech|marketplace|specialist|backed|based|led|founded|(?i:brand))\s+)(?=[A-Z0-9])")
 # "Deeptech's Gravity Check, Traya Nets Rs 500 Cr & More" is a week in review, not a company.
 ROUNDUP_RE = re.compile(r"(?:&|\band)\s+more\b|\b(?:weekly|round-?up|this week|last week)\b", re.IGNORECASE)
 CURRENCY_USD = {"\u20ac": 1.1, "\u00a3": 1.3, "\u20b9": 0.012, "eur": 1.1, "inr": 0.012, "rs": 0.012, "rs.": 0.012}
@@ -203,8 +204,16 @@ class VCFundingProvider:
                     failures.append(error)
                     return []
 
-            entries = [e for feed in await asyncio.gather(*(read(f) for f in feeds)) for e in feed]
-            if failures and len(failures) == len(feeds):
+            async def read_open_index() -> list[dict]:
+                try:
+                    return [{**entry, "open": True} for entry in await funding_articles(session)]
+                except ProviderError as error:
+                    logger.warning("GDELT not read: %s", error)
+                    failures.append(error)
+                    return []
+
+            entries = [e for feed in await asyncio.gather(*(read(f) for f in feeds), read_open_index()) for e in feed]
+            if len(failures) == len(feeds) + 1:
                 raise next((f for f in failures if isinstance(f, RateLimitError)), failures[0])
             raises: list[tuple[dict, str]] = []
             seen: set[str] = set()
@@ -215,6 +224,8 @@ class VCFundingProvider:
                     raises.append((entry, parsed[0]))
 
             async def website(entry: dict, company: str) -> str | None:
+                if entry.get("open"):
+                    return None  # GDELT's data is free to use, the article's page may not be: it stays closed
                 found = _site_in_article(entry["body"], company)
                 if found:
                     return found
@@ -237,7 +248,7 @@ class VCFundingProvider:
                     url=entry["link"],
                     source="VC Funding",
                     company_name=clip_text(company),
-                    tech_stack=["vc_funding", "funded"],
+                    tech_stack=["vc_funding", "funded", *(["gdelt"] if entry.get("open") else [])],
                     website_url=site,
                     raw_context=" ".join(strip_html(entry["summary"]).split())[:700] or None,
                     published_at=entry["published_at"],
