@@ -6,7 +6,7 @@ Beakon is a FastAPI application that finds companies likely to pay a small studi
 
 ## 🚀 Features
 
-- **Lead sources:** paid projects on remote job boards, freelance requests on Hacker News and Reddit, the YC directory, Launch HN, funding news, Show HN, Product Hunt, new GitHub products with a website, HN hiring posts, YouTube, RSS, Greenhouse and GitHub issues. Each is switched on or off in the Sources tab.
+- **Lead sources:** paid projects on remote job boards, freelance requests on Hacker News and Reddit, the YC directory, Launch HN, funding news, Show HN, Product Hunt, new GitHub products with a website, HN hiring posts, YouTube, RSS, Greenhouse and GitHub issues. Each is switched on or off in the Sources tab. Funding news comes from EU-Startups: TechCrunch, Inc42 and Entrackr are paused until they give permission. Beakon opens no page of a site in `PAUSED_SITES`, in a scan or in research; take a site off that list to read it again.
 - **Scheduled scans:** APScheduler reads the enabled sources every `SYNC_INTERVAL_MINUTES`; slow-moving ones less often. `SCHEDULER_ENABLED` turns it off.
 - **Sleeping on Render:** a free instance sleeps after about 15 idle minutes and wakes on the next request, which can take a minute. The app never keeps itself awake, so it only uses free hours while someone uses it. Two minutes after waking it scans, unless a scan ran within the last sync interval.
 - **Lead scoring:** Each lead receives an integer score from 0 to 5 using the fixed technology-skill map in `app/services/scorer.py`; unknown technologies score zero.

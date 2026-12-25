@@ -4,6 +4,12 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-25: three news sites paused
+
+- TechCrunch, Inc42 and Entrackr allow automated or commercial use only with permission. They were asked on this day; until one agrees, Beakon opens none of its pages.
+- The pause is the setting `PAUSED_SITES`, checked where every page is opened, after redirects and for the reader service too. Leaving out the feeds alone was not enough: research and the shortlist opened the articles of saved leads.
+- Saved leads stay. Their research says `article_paused` and works from the headline and summary already stored.
+
 ## 2026-12-24: finding the right site after a wrong one
 
 - The wrong sites were gone, but Cape, Zouk and TraceX had none. Beakon now tries more spellings of the address, judges a page by the words of the news article too, and puts up to three likely sites to the same-company check instead of one.

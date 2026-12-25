@@ -34,8 +34,8 @@ ATOM_FIXTURE = b"""<?xml version="1.0" encoding="UTF-8"?>
   <entry>
     <title>BetaCorp Raises $4M Seed</title>
     <summary><![CDATA[Building automated supply chain tools at <a href="https://betacorp.ai">BetaCorp</a>]]></summary>
-    <link href="https://techcrunch.com/2026/01/01/betacorp-seed" />
-    <author><name>TechCrunch</name></author>
+    <link href="https://www.eu-startups.com/2026/01/betacorp-seed" />
+    <author><name>EU-Startups</name></author>
   </entry>
 </feed>
 """
@@ -62,7 +62,7 @@ def test_product_hunt_and_vc_funding_keep_non_matching_titles(monkeypatch):
     async def fake_fetch(session, url, **kwargs):
         if "producthunt.com" in url:
             return RSS_FIXTURE
-        if "techcrunch.com" in url:
+        if "eu-startups.com" in url:
             return ATOM_FIXTURE
         return None
 

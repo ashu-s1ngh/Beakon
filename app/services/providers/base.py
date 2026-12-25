@@ -9,10 +9,11 @@ import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 from aiohttp.resolver import DefaultResolver
 
+from app.core.config import settings
 from app.core.url_security import is_public_https_url
 from app.schemas.lead import TEXT_MAX_LENGTH, LeadCreate
 
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 TIMEOUT_SECONDS = 10
 MAX_ANSWER_BYTES = 1_000_000
@@ -186,6 +187,18 @@ REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 MAX_REDIRECTS = 3
 
 
+READER_HOST = "r.jina.ai"
+
+
+def is_paused(url: str | None) -> bool:
+    """Whether an address is on a site Beakon must not open (PAUSED_SITES), also when a reader service would open it."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").rstrip(".")
+    if host == READER_HOST:
+        return is_paused(parts.path.lstrip("/"))
+    return any(host == site or host.endswith(f".{site}") for site in settings.PAUSED_SITES)
+
+
 async def fetch_with_safe_redirects(
     session: aiohttp.ClientSession,
     url: str,
@@ -203,7 +216,7 @@ async def fetch_with_safe_redirects(
     current_url = url
     current_params = params
     for _ in range(max_redirects + 1):
-        if not is_public_https_url(current_url):
+        if not is_public_https_url(current_url) or is_paused(current_url):
             return None
         async with session.get(current_url, params=current_params, headers=headers, allow_redirects=False) as response:
             if response.status == 429:

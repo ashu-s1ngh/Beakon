@@ -49,7 +49,7 @@ from app.services.pitch_rules import (
     safe_fallback_pitch,
     tidy_pitch,
 )
-from app.services.providers.base import MAX_ANSWER_BYTES, TIMEOUT_SECONDS, fetch_with_safe_redirects, public_session, strip_html
+from app.services.providers.base import MAX_ANSWER_BYTES, TIMEOUT_SECONDS, fetch_with_safe_redirects, is_paused, public_session, strip_html
 
 logger = logging.getLogger(__name__)
 _last_web_search_at: float = 0.0
@@ -763,13 +763,14 @@ async def research_lead_website(
                     pass
             return reader_texts[page_url]
 
+        is_news = (lead.source or "").lower() == "vc funding"
         article: str | None = None
 
         async def _article() -> str:
             nonlocal article
             if article is None:
                 article = ""
-                if (lead.source or "").lower() == "vc funding":
+                if is_news and not is_paused(lead.url):
                     try:
                         raw = await fetch_with_safe_redirects(session, lead.url)
                         article = article_says(raw.decode("utf-8", errors="ignore"), lead.company_name) if raw else ""
@@ -1074,6 +1075,7 @@ async def research_lead_website(
         "site_check": site_check,
         "company_match": company_match,
         "sites_rejected": rejected,
+        "article_paused": is_news and is_paused(lead.url),
         "ai_answered": audit is not None,
         "mx_verified": mx_verified,
         "mx_domain": mx_domain or None,
