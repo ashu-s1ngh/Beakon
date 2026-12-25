@@ -32,6 +32,7 @@ from app.services.pitch_rules import reveals_source, safe_fallback_pitch
 from app.services.email_check import EmailVerdict, check_email, verify_enabled
 from app.services.enrichment import check_domain_mx
 from app.services.mailer import MailerConfigError, MailerSendError, ThreadRef, mail_readiness, send_outreach_email
+from app.services.places import NO_ADDRESS, has_address, is_american
 from app.services.outreach_profile import build_signature, load_profile, profile_payload
 from app.services.providers.base import public_session
 
@@ -494,6 +495,12 @@ async def send_outreach_entry(
     # The domain's MX is checked live below for every send, so an address the user added by hand can be sent to
     # without running research again; one that fails the check is refused there.
 
+    profile = await load_profile(db)
+    needs_address = is_american(lead) and not has_address(log.body)
+    postal_address = ((profile.postal_address if profile else "") or "").strip() if needs_address else ""
+    if needs_address and not postal_address:
+        raise HTTPException(status_code=400, detail=NO_ADDRESS)
+
     now = datetime.now(timezone.utc)
     recipient = lead.contact_email.strip().lower()
     domain = recipient.rsplit("@", 1)[-1].strip().lower() if "@" in recipient else ""
@@ -535,6 +542,7 @@ async def send_outreach_entry(
             subject=subject,
             reply_to=thread,
             from_email=chosen_from,
+            **({"postal_address": postal_address} if postal_address else {}),
             body=log.body,
             provider=payload.provider if payload else None,
             signature=signature,
@@ -882,6 +890,17 @@ async def check_lead_email(
     verdict = await _mailbox_verdict(lead, recipient, datetime.now(timezone.utc), timeout_seconds=40.0)
     await db.commit()
     return {"address": recipient, "status": verdict.status, "blocked": verdict.blocked, "note": verdict.note, "by": verdict.by}
+
+
+@router.get("/leads/{lead_id}/email-footer")
+async def get_email_footer(lead_id: int, db: AsyncSession = Depends(get_db)):
+    """Whether this company's emails need the postal address (US ones do), and the address that is added."""
+    lead = (await db.execute(select(Lead).where(Lead.id == lead_id))).scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    american = is_american(lead)
+    address = profile_payload(await load_profile(db))["postal_address"] if american else ""
+    return {"american": american, "postal_address": address, "missing": bool(american and not address)}
 
 
 @router.get("/outreach/profile", response_model=OutreachProfileResponse)

@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 import app.db.models  # noqa: F401
-from app.api import added, agency, cleanup, leads, mcp, shortlist
+from app.api import added, agency, business, cleanup, leads, mcp, shortlist
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.host_check import HostCheckMiddleware
@@ -299,6 +299,7 @@ app.include_router(leads.router)
 app.include_router(added.router)
 app.include_router(shortlist.router)
 app.include_router(cleanup.router)
+app.include_router(business.router)
 app.include_router(agency.router)
 app.include_router(mcp.router)
 

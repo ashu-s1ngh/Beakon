@@ -141,6 +141,7 @@ def profile_payload(profile: OutreachProfile | None) -> dict:
         "booking_url": getattr(profile, "booking_url", "") or "",
         "work_samples": _samples(profile),
         "closing_line": getattr(profile, "closing_line", "") or "",
+        "postal_address": getattr(profile, "postal_address", "") or "",
         "include_in_emails": True if profile is None else bool(profile.include_in_emails),
         "pitch_length": pitch_length(profile),
         "signature": build_signature(profile),

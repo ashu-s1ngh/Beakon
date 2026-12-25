@@ -13,6 +13,7 @@ from app.core.filters import build_excluded_domains, is_excluded_host
 from app.core.url_security import is_public_https_url
 from app.db.models import Lead, OutreachLog, RadarConfig
 from app.schemas.lead import TAGS_MAX_COUNT
+from app.services.business_profile import business_brief, load_business
 from app.services.company_news import recent_news
 from app.services.llm import generate_structured_json
 from app.services.radar import LOW_INTENT_NOTES, blend_with_ai, calculate_radar_score, set_lead_score
@@ -215,10 +216,11 @@ async def auto_triage_new_leads(
             "Filter out freelance video editors/job seekers, generic news, and hobbyist discussions."
         )
 
+    about_us = business_brief(await load_business(db))
     system_instruction = triage_instruction(mode_guidance)
     prompt = (
         f"Target Industry: {industry}\n"
-        f"Our Offer: {offer}\n\n"
+        f"Our Offer: {offer}\n{about_us}\n"
         f"<lead_data>\n{json.dumps(payload, ensure_ascii=False)}\n</lead_data>"
     )
 

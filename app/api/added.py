@@ -12,8 +12,9 @@ from app.core.config import settings
 from app.db.models import Lead
 from app.db.session import AsyncSessionLocal as session_factory
 from app.db.session import get_db
-from app.schemas.lead import AddedLeadBulkItem, AddedLeadCreate, AddedLeadResponse, AddedLeadsBulk, LeadResponse
+from app.schemas.lead import AddedLeadBulkItem, AddedLeadCreate, AddedLeadResponse, AddedLeadsBulk, LeadResponse, SEARCH_SOURCE
 from app.services.added_leads import AddResult, LeadIndex, add_lead, research_queue, store_lock
+from app.services.business_profile import sites_used_today, web_search_problem
 from app.services.limits import RateLimiter
 
 router = APIRouter(prefix="/api/leads", tags=["Added leads"], dependencies=[Depends(require_api_access)])
@@ -75,6 +76,8 @@ async def add_one_lead(
     actor: Actor = Depends(require_write_access),
 ):
     _claim(request)
+    if lead_in.source == SEARCH_SOURCE and (problem := web_search_problem(lead_in, await sites_used_today(db))):
+        raise HTTPException(422, problem)
     return _fields((await _store(db, [lead_in]))[0])
 
 
@@ -89,11 +92,18 @@ async def add_many_leads(
     _claim(request)
     answers: list[dict | None] = []
     good: list[AddedLeadCreate] = []
+    used = await sites_used_today(db)
     for index, row in enumerate(payload.leads):
         try:
-            good.append(AddedLeadCreate.model_validate(row))
-            answers.append(None)
+            lead_in = AddedLeadCreate.model_validate(row)
         except ValidationError as error:
             answers.append({"index": index, "outcome": "invalid", "errors": _plain_errors(error)})
+            continue
+        problem = web_search_problem(lead_in, used) if lead_in.source == SEARCH_SOURCE else None
+        if problem:
+            answers.append({"index": index, "outcome": "invalid", "errors": [problem]})
+            continue
+        good.append(lead_in)
+        answers.append(None)
     stored = iter(await _store(db, good) if good else [])
     return [answer or {"index": index, **_fields(next(stored))} for index, answer in enumerate(answers)]

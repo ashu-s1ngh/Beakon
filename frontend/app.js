@@ -249,10 +249,48 @@
         const p = state.profile;
         return p && p.include_in_emails && typeof p.signature === 'string' ? p.signature.trim() : '';
     }
-    function withSignature(body) {
+    function withSignature(body, l) {
         const sig = signature();
         const text = String(body || '').trim();
-        return sig && !text.includes(sig) ? `${text}\n\n${sig}` : text;
+        const signed = sig && !text.includes(sig) ? `${text}\n\n${sig}` : text;
+        const postal = l ? state.footers[l.id]?.postal_address : '';
+        return postal && !signed.includes(postal) ? `${signed}\n\n--\n${postal}` : signed;
+    }
+
+    // US law wants a postal address in a sales email. The server says which leads that is, and adds it when it sends.
+    function footerNote(l) {
+        const f = state.footers[l.id];
+        if (!f) return '';
+        if (f.missing) return '<p class="hint warn mt-s">US company: the email needs your postal address before it can go out. Add it in <a href="#settings">Settings</a>. <button class="btn quiet sm" type="button" data-country="other">Not a US company</button></p>';
+        if (f.american) return `<p class="hint mt-s">US company: your postal address is added (${escapeHtml(f.postal_address)}). <button class="btn quiet sm" type="button" data-country="other">Not a US company</button></p>`;
+        return `<p class="hint mt-s">${f.american === false ? 'Not a US company' : 'Country not known'}, so no postal address is added. <button class="btn quiet sm" type="button" data-country="us">It's a US company</button></p>`;
+    }
+    async function loadFooter(l) {
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}/email-footer`, { signal: AbortSignal.timeout(6000) });
+            if (!resp.ok) return;
+            const f = await resp.json();
+            if (!f || typeof f !== 'object') return;
+            state.footers[l.id] = f;
+            if (String(state.currentLeadId) !== String(l.id)) return;
+            const box = $('footer-note');
+            if (box) box.innerHTML = footerNote(l);
+            updateComposerMeta(l);
+        } catch {
+            // the server still checks when it sends
+        }
+    }
+    async function setCountry(l, us) {
+        try {
+            const resp = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}`, {
+                method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ country: us ? 'United States' : 'Outside the US' }), signal: AbortSignal.timeout(6000),
+            });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't save (${resp.status})`)); return; }
+            await loadFooter(l);
+        } catch {
+            showToast('Couldn\'t reach the server.');
+        }
     }
 
     const followDue = (l) => Boolean(l.nextFollowUpAt) && new Date(l.nextFollowUpAt).getTime() <= Date.now();
@@ -495,6 +533,7 @@
         agencyMode: 'video_creative',
         menuLeadId: null,
         profile: null,
+        footers: {},
         history: new Map(),
         editContact: false,
     };
@@ -995,6 +1034,7 @@
                         ${isEmail ? `<label class="field">Subject<input id="pitch-subject" maxlength="255" value="${escapeHtml(l.emailSubject)}"></label>` : ''}
                         <label class="field">Message<textarea id="pitch-body" rows="${isEmail ? 14 : 5}" maxlength="2000">${escapeHtml(isEmail ? l.emailPitch : l.dmPitch)}</textarea></label>
                         ${isEmail ? (signature() ? `<pre class="sig" aria-label="Added under the message">${escapeHtml(signature())}</pre>` : '<p class="hint mt-s">Add your name, portfolio and work in <a href="#settings">Settings</a> and they go out with every email.</p>') : ''}
+                        ${isEmail ? `<div id="footer-note">${footerNote(l)}</div>` : ''}
                         <div class="meta" id="pitch-meta"></div>
                         <div class="acts">
                             ${isEmail ? '<button class="btn" type="button" data-send>Send</button><a class="btn quiet" id="gmail-link" target="_blank" rel="noopener noreferrer">Open in Gmail</a>' : ''}
@@ -1012,6 +1052,7 @@
         if (state.researchResult && state.researchResult.id === l.id) tickResearch();
         loadSimilar(l);
         loadHistory(l);
+        loadFooter(l);
     }
 
     function foundLink(l) {
@@ -1134,7 +1175,7 @@
         const isEmail = state.pitchMode === 'email';
         const body = $('pitch-body')?.value || (isEmail ? l.emailPitch : l.dmPitch);
         return isEmail
-            ? { title, channel: 'email', contact: l.contactEmail || '', subject: l.emailSubject, body: withSignature(body) }
+            ? { title, channel: 'email', contact: l.contactEmail || '', subject: l.emailSubject, body: withSignature(body, l) }
             : { title, channel: guessChannel(l), body };
     }
 
@@ -1151,7 +1192,7 @@
         const gmail = $('gmail-link');
         if (gmail) {
             const to = l.contactEmail ? encodeURIComponent(l.contactEmail) : '';
-            gmail.href = safeUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(l.emailSubject)}&body=${encodeURIComponent(withSignature(l.emailPitch))}`);
+            gmail.href = safeUrl(`https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${encodeURIComponent(l.emailSubject)}&body=${encodeURIComponent(withSignature(l.emailPitch, l))}`);
         }
     }
 
@@ -2038,6 +2079,36 @@
         requestAnimationFrame(() => paint(qs('[data-screen="plans"]')));
     }
 
+    // ---------- the business: what is sold and to whom ----------
+    const BUSINESS_FIELDS = {
+        'bp-name': 'business_name', 'bp-site': 'website_url', 'bp-sell': 'what_we_sell', 'bp-help': 'who_we_help',
+        'bp-why': 'why_they_buy', 'bp-proof': 'proof', 'bp-avoid': 'avoid', 'bp-places': 'places',
+    };
+    function fillBusinessForm(b) {
+        Object.entries(BUSINESS_FIELDS).forEach(([id, name]) => { $(id).value = typeof b[name] === 'string' ? b[name] : ''; });
+    }
+    async function loadBusiness() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/business-profile`, { signal: AbortSignal.timeout(6000) });
+            if (resp.ok) fillBusinessForm(await resp.json() || {});
+        } catch {
+            // the form stays empty
+        }
+    }
+    async function saveBusiness() {
+        const payload = Object.fromEntries(Object.entries(BUSINESS_FIELDS).map(([id, name]) => [name, $(id).value.trim()]));
+        try {
+            const resp = await apiFetch(`${API_BASE}/business-profile`, {
+                method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(6000),
+            });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't save (${resp.status})`)); return; }
+            fillBusinessForm(await resp.json());
+            showToast('Saved. New leads are scored against it, and Claude reads it before a search.');
+        } catch {
+            showToast('Couldn\'t reach the server.');
+        }
+    }
+
     // ---------- signature and portfolio ----------
     const SAMPLE_SLOTS = [1, 2, 3];
     function fillProfileForm(p) {
@@ -2053,6 +2124,7 @@
         });
         $('pf-closing').value = p.closing_line || '';
         $('pf-length').value = ['short', 'standard', 'detailed'].includes(p.pitch_length) ? p.pitch_length : 'standard';
+        $('pf-postal').value = p.postal_address || '';
         $('pf-include').setAttribute('aria-checked', String(p.include_in_emails !== false));
         $('sig-preview').textContent = typeof p.signature === 'string' ? p.signature : '';
     }
@@ -2084,6 +2156,7 @@
             booking_url: $('pf-booking').value.trim(),
             work_samples: work,
             closing_line: $('pf-closing').value.trim(),
+            postal_address: $('pf-postal').value.trim(),
             include_in_emails: $('pf-include').getAttribute('aria-checked') === 'true',
             pitch_length: $('pf-length').value,
         };
@@ -2093,6 +2166,7 @@
             });
             if (!resp.ok) { showToast(await readError(resp, `Couldn't save (${resp.status})`)); return; }
             state.profile = await resp.json();
+            state.footers = {};
             fillProfileForm(state.profile);
             showToast('Saved. New pitches use this length; Send and Gmail add the signature.');
         } catch {
@@ -2378,6 +2452,12 @@
             if (l && await setStatus(l.id, 'archived', '{name} moved to Archive')) go('leads');
             return;
         }
+        const country = t.closest('[data-country]');
+        if (country) {
+            const l = leadById(state.currentLeadId);
+            if (l) setCountry(l, country.dataset.country === 'us');
+            return;
+        }
         if (t.closest('[data-check-email]')) {
             const l = leadById(state.currentLeadId);
             if (!l || !l.contactEmail) return;
@@ -2553,6 +2633,7 @@
         }
     });
 
+    $('business-form').addEventListener('submit', (e) => { e.preventDefault(); saveBusiness(); });
     $('profile-form').addEventListener('submit', (e) => { e.preventDefault(); saveProfile(); });
 
     // The lead page's contact form is drawn with the page, so its submit is caught here.
@@ -2698,7 +2779,7 @@
     renderKeyState();
     renderThemeButtons();
     show();
-    const firstLoads = [loadShortlist, loadRadarConfig, loadRuns, loadDue, loadTeam, loadSuppressions, loadProfile, loadUsage, loadSenders];
+    const firstLoads = [loadShortlist, loadRadarConfig, loadRuns, loadDue, loadTeam, loadSuppressions, loadProfile, loadBusiness, loadUsage, loadSenders];
     const opened = Date.now();
     firstLoads.forEach((load) => load());
     // The small requests give up after six seconds. When the server was asleep they all did, so they are asked again.

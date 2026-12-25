@@ -4,6 +4,14 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-25: a business profile, web searches by the owner's Claude, and the postal address
+
+- Decided: the owner's own Claude searches the web through the connector; a paid Claude API may do the same later from the same plan (`search_plan` in `business_profile.py`). No API is wired up.
+- The profile (what is sold, to whom, why they buy, proof, what to avoid) is asked for once and read by Claude before a search and by the scoring of new leads.
+- Searching is not copying: rules go with the plan, and Beakon itself checks what it can (page given, no member-only site, 15 a day from one site). The rest is Claude's to follow. Only leads saved as "Web search" are checked, so hand-added leads work as before.
+- US law wants a postal address in sales emails, and the owner wants it in those only. The place is read from the post: right for 3,742 of 3,747 companies in the public YC list. Posts that name no place count as unknown and get no address; the dossier has a button for it.
+- Still one business per installation. Separate customers need separate workspaces before this is sold.
+
 ## 2026-12-25: funding news from GDELT
 
 - Asked for: sources that need nobody's permission. The GDELT Project allows any use of its data, commercial too, if cited with a link (the Sources page has it). It gives headline and summary, so the news sites themselves stay closed.
