@@ -269,6 +269,11 @@ async def _send_via_resend(
         raise MailerSendError(f"Resend request failed: {type(exc).__name__}") from None
 
 
+def outgoing_text(body: str, signature: str, postal_address: str = "") -> str:
+    """The email's whole text, as it is sent: message, signature, opt-out line and postal address."""
+    return _append_unsubscribe_footer(_append_signature(body, signature), postal_address)
+
+
 def mail_readiness() -> dict:
     """Which ways of sending are set up, which one "auto" would use, and the Gmail From addresses to pick from.
     Never a key or token."""
@@ -305,7 +310,7 @@ async def send_outreach_email(
     mode = provider or settings.OUTREACH_PROVIDER
     has_resend = bool(settings.RESEND_API_KEY.get_secret_value().strip())
     has_smtp = bool(settings.SMTP_HOST.strip())
-    full_body = _append_unsubscribe_footer(_append_signature(body, signature), postal_address)
+    full_body = outgoing_text(body, signature, postal_address)
 
     has_gmail = gmail_configured()
     reply_to = _clean_thread(reply_to)

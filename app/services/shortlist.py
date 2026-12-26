@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.filters import host_matches_company, site_key
-from app.db.models import Lead, OutreachLog, SuppressedEmail
+from app.db.models import Lead, OutreachLog, SuppressedEmail, UNSENT_STATUSES
 from app.services.company_news import recent_news
 from app.services.added_leads import research_queue
 from app.services.contacts import seniority
@@ -224,7 +224,7 @@ def _in_turn(leads: list[Lead], checked: Counter) -> list[Lead]:
 
 
 async def load_shortlist(db: AsyncSession, now: datetime) -> Shortlist:
-    contacted = select(OutreachLog.lead_id).where(OutreachLog.status != "draft")
+    contacted = select(OutreachLog.lead_id).where(OutreachLog.status.not_in(UNSENT_STATUSES))
     leads = (await db.execute(
         select(Lead).where(
             Lead.status.in_(("new", "qualified")), Lead.added_details.is_(None), Lead.triaged_at.is_not(None),

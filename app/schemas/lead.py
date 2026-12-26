@@ -4,10 +4,11 @@ from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, computed_field, Field, HttpUrl, StringConstraints, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.core.url_security import is_public_https_url
+from app.services.drafts import INDIA
 
 # Sizes of the `leads.url` column and of the `title`, `source` and `author` columns.
 URL_MAX_LENGTH = 255
@@ -504,12 +505,32 @@ class TeamMemberResponse(BaseModel):
     pipeline_value: int = 0
 
 
+def _india_time(value: object) -> object:
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+def _planned(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    now = datetime.now(timezone.utc)
+    if not now.year - 1 <= value.year <= now.year + 2:
+        raise PydanticCustomError("planned_out_of_range", "The planned date should be within a year or so")
+    if value.tzinfo is None or value.utcoffset() is None:
+        value = value.replace(tzinfo=INDIA)
+    return value.astimezone(timezone.utc)
+
+
+# When to send a draft. A time without a zone is India time; "" is no date.
+PlannedAt = Annotated[Optional[datetime], BeforeValidator(_india_time), AfterValidator(_planned)]
+
+
 class OutreachCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     member_id: Optional[int] = Field(default=None, ge=1)
     step_number: int = Field(default=1, ge=1, le=4)
     channel: OUTREACH_CHANNELS = "email"
+    planned_at: PlannedAt = None
     subject: Optional[Text] = None
     body: Optional[Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
 
@@ -518,6 +539,7 @@ class OutreachUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     status: Optional[OUTREACH_STATUSES] = None
+    planned_at: PlannedAt = None
     subject: Optional[Text] = None
     body: Optional[Annotated[str, StringConstraints(min_length=1, max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
     note: Optional[Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]] = None
@@ -525,6 +547,14 @@ class OutreachUpdate(BaseModel):
 
 ContactDetail = Annotated[str, StringConstraints(max_length=255), PLAIN]
 MessageBody = Annotated[str, StringConstraints(max_length=NOTES_MAX_LENGTH), MULTILINE]
+
+
+def _own_address(value: Optional[str]) -> Optional[str]:
+    if value in (None, ""):
+        return None
+    if not is_sendable_email(value):
+        raise ValueError("from_email must be an email address")
+    return value.lower()
 
 
 class ManualOutreachCreate(BaseModel):
@@ -538,7 +568,16 @@ class ManualOutreachCreate(BaseModel):
     body: Optional[MessageBody] = None
     note: Optional[MessageBody] = None
     sent_at: Optional[datetime] = None
+    # Left out, it is the step after the last one sent.
+    step_number: Optional[int] = Field(default=None, ge=1, le=4)
+    # The owner's address it went out from, so a follow-up from Beakon keeps it.
+    from_email: Optional[str] = Field(default=None, max_length=254)
     follow_up_days: int = Field(default=4, ge=0, le=FOLLOW_UP_MAX_DAYS)
+
+    @field_validator("from_email")
+    @classmethod
+    def from_is_an_address(cls, value: Optional[str]) -> Optional[str]:
+        return _own_address(value)
 
     @field_validator("sent_at")
     @classmethod
@@ -624,6 +663,13 @@ class OutreachProfileUpdate(BaseModel):
     postal_address: Annotated[str, StringConstraints(max_length=200), PLAIN] = ""
     include_in_emails: bool = True
     pitch_length: PITCH_LENGTHS = "standard"
+    # Left out: stays as it is.
+    default_from: Optional[str] = Field(default=None, max_length=254)
+
+    @field_validator("default_from")
+    @classmethod
+    def default_from_is_an_address(cls, value: Optional[str]) -> Optional[str]:
+        return "" if value == "" else _own_address(value)
 
     @field_validator("portfolio_url", "booking_url", mode="before")
     @classmethod
@@ -649,6 +695,7 @@ class OutreachProfileResponse(BaseModel):
     postal_address: str = ""
     include_in_emails: bool = True
     pitch_length: str = "standard"
+    default_from: str = ""
     # What is added under every email, exactly as it will be sent ("" when nothing is).
     signature: str = ""
 
@@ -657,17 +704,15 @@ class OutreachSendRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     provider: Optional[Literal["auto", "gmail", "smtp", "resend"]] = None
-    # One of the Gmail send-as addresses; left out, a follow-up uses the first email's address, else the account's.
+    # The mark of the card the owner read (GET /outreach/today). If the email is another by now, it isn't sent.
+    version: Optional[Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]] = None
+    # One of the Gmail send-as addresses. Left out: a follow-up uses the first email's address, a first email the default one.
     from_email: Optional[str] = Field(default=None, max_length=254)
 
     @field_validator("from_email")
     @classmethod
     def from_is_an_address(cls, value: Optional[str]) -> Optional[str]:
-        if value in (None, ""):
-            return None
-        if not is_sendable_email(value):
-            raise ValueError("from_email must be an email address")
-        return value.lower()
+        return _own_address(value)
 
 
 class OutreachResponse(BaseModel):
@@ -688,9 +733,51 @@ class OutreachResponse(BaseModel):
     error_message: Optional[str] = None
     sent_at: Optional[datetime] = None
     replied_at: Optional[datetime] = None
+    bounced_at: Optional[datetime] = None
+    planned_at: Optional[datetime] = None
     contact_detail: Optional[str] = None
     note: Optional[str] = None
     created_at: datetime
+
+    @computed_field
+    @property
+    def planned_india(self) -> Optional[str]:
+        """The planned time on an Indian clock, in the form the API takes."""
+        return self.planned_at.astimezone(INDIA).strftime("%Y-%m-%dT%H:%M") if self.planned_at else None
+
+
+class LoggedContactResponse(OutreachResponse):
+    # True when this email was in the history before: nothing was added.
+    already_recorded: bool = False
+
+
+class DraftResponse(OutreachResponse):
+    company_name: str
+    contact_email: Optional[str] = None
+    # This step, or a later one, went out: the draft can't be sent.
+    already_sent: bool = False
+
+
+class TodayEmail(DraftResponse):
+    """One email as it goes out if the owner presses Send now."""
+
+    from_email: Optional[str] = None
+    final_subject: str
+    final_text: str
+    version: str
+    # Days since the day it was planned for.
+    days_late: int = 0
+    # Why it can't be sent now, in words.
+    problem: Optional[str] = None
+
+
+class TodayResponse(BaseModel):
+    day: str
+    sent_today: int
+    daily_cap: int
+    # More than one Gmail address and none chosen: the owner has to say which one is used.
+    choose_sender: bool = False
+    emails: list[TodayEmail]
 
 
 class ScanRunResponse(BaseModel):

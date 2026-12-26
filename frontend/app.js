@@ -179,13 +179,13 @@
     }
 
     // The Gmail From addresses (the account's own, then its send-as ones), from /outreach/providers.
-    const FROM_KEY = 'leadsense_from';
     async function loadSenders() {
         try {
             const resp = await apiFetch(`${API_BASE}/outreach/providers`, { signal: AbortSignal.timeout(6000) });
             if (!resp.ok) return;
             const data = await resp.json();
             state.senders = Array.isArray(data.senders) ? data.senders.filter((s) => typeof s === 'string') : [];
+            fillDefaultFrom();
         } catch {
             // the dialog shows no From choice
         }
@@ -198,9 +198,15 @@
         if (wrap.hidden) return;
         const keep = followUp ? '<option value="">Same address as the first email</option>' : '';
         $('confirm-from').innerHTML = keep + senders.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-        let last = '';
-        try { last = localStorage.getItem(FROM_KEY) || ''; } catch { /* private mode */ }
-        $('confirm-from').value = followUp ? '' : (senders.includes(last) ? last : senders[0]);
+        const usual = state.profile?.default_from;
+        $('confirm-from').value = followUp ? '' : (senders.includes(usual) ? usual : senders[0]);
+    }
+    // The address first emails go out from, picked in Settings.
+    function fillDefaultFrom() {
+        const saved = state.profile?.default_from || '';
+        const all = [...new Set([...state.senders, saved].filter(Boolean))];
+        $('pf-default-from').innerHTML = `<option value="">Main Gmail address${state.senders[0] ? `, ${escapeHtml(state.senders[0])}` : ''}</option>${all.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}`;
+        $('pf-default-from').value = saved;
     }
 
     function confirmAction({ title, body, ok = 'OK', provider = false, followUp = false }) {
@@ -216,7 +222,6 @@
                 dialog.removeEventListener('close', done);
                 if (dialog.returnValue !== 'ok') { resolve(null); return; }
                 const from = $('confirm-from-wrap').hidden ? '' : $('confirm-from').value;
-                if (from) { try { localStorage.setItem(FROM_KEY, from); } catch { /* private mode */ } }
                 resolve({ provider: $('confirm-provider').value, from });
             };
             dialog.addEventListener('close', done);
@@ -517,6 +522,10 @@
         loadFailed: false,
         waking: false,
         due: [],
+        today: null,
+        todayErrors: new Map(),
+        sending: new Set(),
+        outcomes: null,
         team: [],
         conversion: null,
         conversionAt: 0,
@@ -542,8 +551,8 @@
     const leadById = (id) => state.leads.find((l) => l.id === String(id));
 
     // ---------- routing: the address says where you are, so Back (and the iOS back swipe) work ----------
-    const SCREENS = ['leads', 'dossier', 'outreach', 'sources', 'stats', 'settings', 'plans'];
-    const TITLES = { leads: 'Leads', dossier: 'Lead', outreach: 'Outreach', sources: 'Sources', stats: 'Stats', settings: 'Settings', plans: 'Plans' };
+    const SCREENS = ['leads', 'today', 'dossier', 'outreach', 'sources', 'stats', 'settings', 'plans'];
+    const TITLES = { leads: 'Leads', today: 'Today', dossier: 'Lead', outreach: 'Outreach', sources: 'Sources', stats: 'Stats', settings: 'Settings', plans: 'Plans' };
 
     function go(route, leadId) {
         const hash = route === 'dossier' && leadId ? `#lead/${encodeURIComponent(leadId)}` : `#${route}`;
@@ -579,6 +588,7 @@
         screen.scrollTop = 0;
         updatePhoneTitle();
         renderRoute();
+        if (route === 'today') loadToday();
         requestAnimationFrame(() => qsa('.seg', screen).forEach(placeInd));
         document.title = route === 'dossier' && leadById(state.currentLeadId)
             ? `${leadById(state.currentLeadId).company} · Beakon`
@@ -588,10 +598,11 @@
     function renderRoute() {
         if (state.route === 'leads') renderLeads();
         if (state.route === 'dossier') renderDossier();
+        if (state.route === 'today') renderToday();
         if (state.route === 'outreach') renderOutreach();
         if (state.route === 'stats') {
             renderStats();
-            if (Date.now() - state.conversionAt > 30000) { state.conversionAt = Date.now(); loadConversion(); }
+            if (Date.now() - state.conversionAt > 30000) { state.conversionAt = Date.now(); loadConversion(); loadOutcomes(); }
         }
         if (state.route === 'settings') renderTeam();
         if (state.route === 'plans') renderPlans();
@@ -643,9 +654,13 @@
         const total = state.leads.length;
         $('nav-leads-count').textContent = state.loaded ? String(active.length) : '';
         const due = state.due.length + active.filter((l) => l.statusKey === 'contacted' && followDue(l)).length;
-        $('nav-outreach-count').textContent = due ? `${due} due` : '';
+        $('nav-outreach-count').textContent = due ? `${due}` : '';
         $('tab-badge').hidden = !due;
         $('tab-badge').textContent = String(due);
+        const now = state.due.filter((o) => o.channel === 'email' && o.planned_india && o.planned_india.slice(0, 10) <= indiaToday()).length;
+        $('nav-today-count').textContent = now ? String(now) : '';
+        $('today-badge').hidden = !now;
+        $('today-badge').textContent = String(now);
         // Found by scans this month, counted on the server; the bar compares it with last month. No cap exists.
         const usage = state.usage;
         const month = usage ? Number(usage.found_this_month) || 0 : 0;
@@ -961,6 +976,7 @@
         const socials = l.socials.length ? l.socials
             : (l.contactSocialUrl && l.contactSocialUrl !== '#' ? [{ platform: hostLabel(l.contactSocialUrl), url: l.contactSocialUrl }] : []);
         const isEmail = state.pitchMode === 'email';
+        const draft = showDraft(l);
         const booked = l.statusKey === 'booked';
         document.title = `${l.company} · Beakon`;
 
@@ -1031,6 +1047,7 @@
                         ${socials.length ? `<div class="links">${socials.filter((s) => safeUrl(s.url) !== '#').slice(0, 6).map((s) => `<a href="${escapeHtml(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(String(s.platform || 'Social'))}</a>`).join('')}</div>` : ''}
                     </div>
                     <div class="card composer"><div class="head"><h2>Your message</h2><div class="right"><div class="seg" id="pitch-seg" role="group" aria-label="Message type"><span class="ind"></span><button type="button" aria-pressed="${isEmail}" data-pitch="email">Email</button><button type="button" aria-pressed="${!isEmail}" data-pitch="dm">DM</button></div></div></div>
+                        ${isEmail && draft ? `<p class="hint">This is the waiting draft (${escapeHtml(stepName(draft.step_number).toLowerCase())}, ${draft.planned_india ? `planned for ${escapeHtml(plannedLabel(draft.planned_india))}` : 'no date yet'}). <button class="btn quiet sm" type="button" data-edit-draft="${escapeHtml(draft.id)}">Change date</button></p>` : ''}
                         ${isEmail ? `<label class="field">Subject<input id="pitch-subject" maxlength="255" value="${escapeHtml(l.emailSubject)}"></label>` : ''}
                         <label class="field">Message<textarea id="pitch-body" rows="${isEmail ? 14 : 5}" maxlength="2000">${escapeHtml(isEmail ? l.emailPitch : l.dmPitch)}</textarea></label>
                         ${isEmail ? (signature() ? `<pre class="sig" aria-label="Added under the message">${escapeHtml(signature())}</pre>` : '<p class="hint mt-s">Add your name, portfolio and work in <a href="#settings">Settings</a> and they go out with every email.</p>') : ''}
@@ -1082,17 +1099,27 @@
             const manual = o.provider === 'manual';
             const channel = CHANNEL_LABELS[o.channel] || 'Message';
             let what;
-            if (o.status === 'draft') what = 'Email draft, waiting in Due';
+            if (o.status === 'draft') what = `Email draft, ${o.planned_india ? `planned for ${plannedLabel(o.planned_india)}` : 'no date yet'}`;
+            else if (o.status === 'replaced') what = 'Older draft, replaced by a newer one';
+            else if (o.status === 'closed') what = 'Draft closed, you sent this one yourself';
             else if (o.status === 'sending') what = 'Email sending';
-            else if (manual) what = `${channel}, logged by you`;
             else if (o.status === 'bounced') what = 'Email bounced';
+            else if (manual) what = `${channel}, logged by you`;
             else what = 'Email sent from Beakon';
             const replied = o.status === 'positive_reply' ? '<span class="pill ok">Interested</span>' : o.status === 'replied' ? '<span class="pill">Replied</span>' : '';
             const to = o.contact_detail || o.recipient_email || '';
             const when = shortDate(o.sent_at || o.created_at);
             const removable = manual || o.status === 'draft';
+            const old = o.status === 'replaced' || o.status === 'closed';
+            const acts = [
+                o.status === 'draft' && o.channel === 'email' ? `<button class="btn quiet sm" type="button" data-edit-draft="${escapeHtml(o.id)}">Edit</button>` : '',
+                o.status === 'sent' && o.channel === 'email' ? `<button class="btn quiet sm" type="button" data-bounce="${escapeHtml(o.id)}">Bounced</button>` : '',
+                o.status === 'bounced' ? `<button class="btn quiet sm" type="button" data-unbounce="${escapeHtml(o.id)}">Not bounced</button>` : '',
+                removable ? `<button class="btn quiet sm" type="button" data-del-log="${escapeHtml(o.id)}" aria-label="Remove this entry">Remove</button>` : '',
+            ].join('');
             return `<li><span>${escapeHtml(what)} ${replied}<small>${escapeHtml([to, when].filter(Boolean).join(' · '))}</small></span>
-                ${removable ? `<button class="btn quiet sm" type="button" data-del-log="${escapeHtml(o.id)}" aria-label="Remove this entry">Remove</button>` : '<span></span>'}
+                <span>${acts}</span>
+                ${old ? `<details><summary>${escapeHtml(o.subject)}</summary><div class="pitch">${escapeHtml(o.body)}</div></details>` : ''}
                 ${o.note ? `<p class="h-note">${escapeHtml(o.note)}</p>` : ''}</li>`;
         }).join('');
     }
@@ -1316,6 +1343,8 @@
                 if (typeof data.outreach_dm === 'string' && data.outreach_dm.trim()) l.dmPitch = data.outreach_dm.trim();
             }
             renderDossier();
+            const waiting = waitingDraft(l);
+            if (waiting && data?.outreach_pitch) await saveDraft(waiting.id, { body: l.emailPitch.slice(0, 2000) });
             showToast('Wrote a new version');
         } catch {
             showToast('Couldn\'t reach the server.');
@@ -1368,6 +1397,147 @@
         return saved;
     }
 
+    // The email of this lead that is waiting: the newest draft of the next step. The box on the lead's page shows it, so
+    // what is read there is what goes out.
+    function waitingDraft(l) {
+        return state.due
+            .filter((o) => String(o.lead_id) === l.id && o.channel === 'email' && o.status === 'draft' && !o.already_sent)
+            .sort((a, b) => a.step_number - b.step_number || b.id - a.id)[0] || null;
+    }
+    function showDraft(l) {
+        const draft = waitingDraft(l);
+        const key = draft ? `${draft.id}|${draft.subject}|${draft.body}` : '';
+        if (draft && l.draftKey !== key) Object.assign(l, { emailSubject: draft.subject, emailPitch: draft.body });
+        l.draftKey = key;
+        return draft;
+    }
+
+    // Changes to a draft's text or date. The answer is the draft as it is stored now, or null.
+    async function saveDraft(id, changes) {
+        try {
+            const resp = await apiFetch(`${API_BASE}/outreach/${encodeURIComponent(id)}`, {
+                method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes), signal: AbortSignal.timeout(15000),
+            });
+            if (!resp.ok) { showToast(await readError(resp, `Couldn't save the draft (${resp.status})`)); return null; }
+            const row = await resp.json();
+            const kept = state.due.find((o) => o.id === row.id);
+            if (kept) Object.assign(kept, row);
+            const l = leadById(row.lead_id);
+            if (l && l.draftKey && l.draftKey.startsWith(`${row.id}|`)) l.draftKey = `${row.id}|${row.subject}|${row.body}`;
+            return row;
+        } catch {
+            showToast('Couldn\'t reach the server.');
+            return null;
+        }
+    }
+
+    function openDraftDialog(id) {
+        const cards = state.today?.emails || [];
+        const history = [...state.history.values()].flat();
+        const o = [...state.due, ...cards, ...history].find((x) => String(x.id) === String(id));
+        if (!o) return;
+        const dialog = $('draft-dialog');
+        $('draft-sub').textContent = `${o.company_name || leadById(o.lead_id)?.company || 'Draft'}, ${stepName(o.step_number).toLowerCase()}. Your signature is added under the message.`;
+        $('draft-subject').value = o.subject;
+        $('draft-body').value = o.body;
+        $('draft-planned').value = o.planned_india || '';
+        const done = async () => {
+            dialog.removeEventListener('close', done);
+            if (dialog.returnValue !== 'ok') return;
+            const subject = $('draft-subject').value.trim();
+            const body = $('draft-body').value.trim();
+            if (!subject || !body) { showToast('A draft needs a subject and a message. Nothing was changed.'); return; }
+            const row = await saveDraft(o.id, { subject, body, planned_at: $('draft-planned').value || null });
+            if (!row) return;
+            showToast(row.planned_india ? `Saved for ${plannedLabel(row.planned_india)}` : 'Saved, no date');
+            const l = leadById(row.lead_id);
+            if (l) { l.draftKey = null; state.history.delete(l.id); }
+            await Promise.all([loadDue(), state.route === 'today' ? loadToday() : null]);
+            renderRoute();
+        };
+        dialog.addEventListener('close', done);
+        dialog.returnValue = '';
+        dialog.showModal();
+    }
+
+    // ---------- Today ----------
+    const indiaToday = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+    const stepName = (n) => (Number(n) > 1 ? `Follow-up ${Number(n) - 1}` : 'First email');
+    // "2026-12-28T10:30" is a time on an Indian clock; it is shown as it is, wherever the page is open.
+    function plannedLabel(planned) {
+        const [y, mo, d, h, mi] = String(planned).split(/\D/).map(Number);
+        const at = new Date(y, mo - 1, d, h, mi);
+        const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(at);
+        if (String(planned).slice(0, 10) === indiaToday()) return `today, ${time}`;
+        return `${new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(at)}, ${time}`;
+    }
+
+    async function loadToday() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/outreach/today`, { signal: AbortSignal.timeout(60000) });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const data = await resp.json();
+            if (!data || !Array.isArray(data.emails)) throw new Error('bad answer');
+            state.today = data;
+            state.todayFailed = false;
+        } catch {
+            state.todayFailed = true;
+        }
+        if (state.route === 'today') renderToday();
+    }
+
+    function renderToday() {
+        const data = state.today;
+        const note = $('today-note');
+        const list = $('today-list');
+        if (!data) {
+            $('today-sub').textContent = state.todayFailed ? 'Couldn\'t load today\'s emails.' : 'Loading today\'s emails…';
+            note.hidden = true;
+            list.innerHTML = state.todayFailed ? '<li class="card empty"><button class="btn sm" type="button" data-today-again>Try again</button></li>' : '';
+            return;
+        }
+        const n = data.emails.length;
+        const full = data.sent_today >= data.daily_cap;
+        $('today-sub').textContent = `${n ? `${n} email${n === 1 ? '' : 's'} to send` : 'Nothing to send'}. ${data.sent_today} of ${data.daily_cap} sent today. Each one goes only when you press Send on it.`;
+        const say = full ? 'You reached today\'s limit. The rest wait here for tomorrow.'
+            : data.choose_sender ? 'Choose the address your first emails go out from. Until then nothing can be sent from this page.'
+                : state.todayFailed ? 'Couldn\'t refresh. This list may be out of date.' : '';
+        note.hidden = !say;
+        note.innerHTML = say ? `<span>${escapeHtml(say)}</span>${data.choose_sender && !full ? '<button class="btn sm" type="button" data-go="settings">Open Settings</button>' : ''}` : '';
+        list.innerHTML = n ? data.emails.map((o) => {
+            const id = escapeHtml(o.id);
+            const busyNow = state.sending.has(o.id);
+            const stop = state.todayErrors.get(o.id) || o.problem;
+            const from = o.from_email || state.senders[0] || 'Your main address';
+            return `<li class="card mail" id="mail-${id}">
+                <div class="top"><h2>${escapeHtml(o.company_name)}</h2><span class="pill">${escapeHtml(stepName(o.step_number))}</span>${o.days_late ? `<span class="pill warn">${o.days_late} day${o.days_late === 1 ? '' : 's'} late</span>` : ''}<span class="pill acc">${escapeHtml(plannedLabel(o.planned_india))}</span></div>
+                <dl><dt>To</dt><dd>${escapeHtml(o.contact_email || 'No address yet')}</dd><dt>From</dt><dd>${escapeHtml(from)}</dd><dt>Subject</dt><dd><b>${escapeHtml(o.final_subject)}</b></dd></dl>
+                <div class="pitch">${escapeHtml(o.final_text)}</div>
+                ${stop ? `<p class="stop" role="status">${escapeHtml(stop)}</p>` : ''}
+                <div class="acts"><button class="btn" type="button" data-send-today="${id}"${o.problem || full || data.choose_sender || busyNow ? ' disabled' : ''}>${busyNow ? 'Sending…' : 'Send'}</button><button class="btn quiet" type="button" data-edit-draft="${id}"${busyNow ? ' disabled' : ''}>Edit</button><button class="btn quiet" type="button" data-dossier="${escapeHtml(o.lead_id)}">Open lead</button></div></li>`;
+        }).join('') : '<li class="card empty"><b>Nothing to send today</b>Give a draft a date under Outreach, Drafts, and it shows here on that day.</li>';
+    }
+
+    // One press, one email. The server gets the mark of the text on this card and refuses if it changed since.
+    async function sendToday(id) {
+        const o = state.today?.emails.find((x) => String(x.id) === String(id));
+        if (!o || state.sending.has(o.id)) return;
+        state.sending.add(o.id);
+        state.todayErrors.delete(o.id);
+        renderToday();
+        try {
+            const resp = await postJson(`/outreach/${encodeURIComponent(o.id)}/send`, { provider: 'auto', version: o.version }, 60000);
+            if (resp.ok) showToast(`Sent to ${o.contact_email}`);
+            else state.todayErrors.set(o.id, await readError(resp, `Couldn't send (${resp.status})`));
+        } catch {
+            state.todayErrors.set(o.id, 'No answer from the server, so this email may have gone out. Check your Sent mail before you press Send again.');
+        }
+        state.history.delete(String(o.lead_id));
+        await Promise.all([loadToday(), loadDue(), loadLeads(true)]);
+        state.sending.delete(o.id);
+        if (state.route === 'today') renderToday();
+    }
+
     async function sendFromDossier(btn) {
         const l = leadById(state.currentLeadId);
         if (!l) return;
@@ -1375,12 +1545,15 @@
         const subject = (l.emailSubject || 'quick idea').slice(0, 255);
         const body = (l.emailPitch || '').trim().slice(0, 2000);
         if (!body) { showToast('Write a message first.'); return; }
-        const answer = await confirmAction({ title: `Send to ${l.contactEmail}?`, body: `Subject: ${subject}${signature() ? '\nYour signature and work are added under the message.' : ''}`, ok: 'Send', provider: true });
+        const answer = await confirmAction({ title: `Send to ${l.contactEmail}?`, body: `Subject: ${subject}${signature() ? '\nYour signature and work are added under the message.' : ''}`, ok: 'Send', provider: true, followUp: Number(waitingDraft(l)?.step_number) > 1 });
         if (!answer) return;
         busy(btn, true, 'Sending…');
         try {
-            let draft = state.due.find((o) => String(o.lead_id) === l.id && o.channel === 'email' && o.status === 'draft');
-            if (!draft) {
+            let draft = waitingDraft(l);
+            if (draft) {
+                draft = await saveDraft(draft.id, { subject, body });
+                if (!draft) return;
+            } else {
                 const made = await apiFetch(`${API_BASE}/leads/${encodeURIComponent(l.id)}/outreach`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -1426,7 +1599,7 @@
         const booked = g.replied.filter((l) => ['booked', 'won'].includes(l.statusKey)).length;
         const contacted = g.sent.length + g.replied.length;
         $('outreach-kpis').innerHTML = [
-            ['Drafts due', state.due.length, 'Waiting to send'],
+            ['Drafts', state.due.length, 'Waiting to send'],
             ['Follow-ups due', g.follow.length, 'Reminders that came up'],
             ['Waiting on reply', g.sent.length, 'Any channel, no answer yet'],
             ['Reply rate', contacted ? `${Math.round((g.replied.length / contacted) * 100)}%` : '–', `${g.replied.length} of ${contacted}, ${booked} booked`],
@@ -1443,14 +1616,15 @@
         const list = $('outreach-list');
         let rows = '';
         if (state.outreachTab === 'due') {
-            rows = state.due.slice(0, 40).map((o) => {
+            rows = state.due.map((o) => {
                 const l = leadById(o.lead_id);
-                const name = l ? l.company : `Lead ${o.lead_id}`;
+                const name = o.company_name || (l ? l.company : `Lead ${o.lead_id}`);
+                const when = o.already_sent ? 'This step went out already' : o.planned_india ? `Planned for ${plannedLabel(o.planned_india)}` : 'No date yet';
                 const step = Math.min(4, Math.max(1, Number(o.step_number) || 1));
-                return `<li><div class="o-row">${tile(name)}<span><b>${escapeHtml(name)}</b><span class="step" role="img" aria-label="Step ${step} of 4">${[1, 2, 3, 4].map((n) => `<i class="${n <= step ? 'on' : ''}"></i>`).join('')}</span><p>${escapeHtml(o.subject)}</p></span>
-                    <span class="acts">${o.channel === 'email' ? `<button class="btn sm" type="button" data-send-due="${escapeHtml(o.id)}">Send</button>` : ''}<button class="btn quiet sm" type="button" data-mark-sent="${escapeHtml(o.id)}">Mark sent</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(o.lead_id)}">Open</button></span></div></li>`;
+                return `<li><div class="o-row">${tile(name)}<span><b>${escapeHtml(name)}</b><span class="step" role="img" aria-label="Step ${step} of 4">${[1, 2, 3, 4].map((n) => `<i class="${n <= step ? 'on' : ''}"></i>`).join('')}</span><p>${escapeHtml(o.subject)}</p><p>${escapeHtml(when)}</p></span>
+                    <span class="acts">${o.channel === 'email' && !o.already_sent ? `<button class="btn sm" type="button" data-send-due="${escapeHtml(o.id)}">Send</button>` : ''}<button class="btn quiet sm" type="button" data-edit-draft="${escapeHtml(o.id)}">Edit</button><button class="btn quiet sm" type="button" data-mark-sent="${escapeHtml(o.id)}">Mark sent</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(o.lead_id)}">Open</button></span></div></li>`;
             }).join('');
-            if (!rows) rows = '<li class="empty"><b>Nothing due</b>Queue a first email from the Ready tab.</li>';
+            if (!rows) rows = '<li class="empty"><b>No drafts</b>Queue a first email from the Ready tab.</li>';
         } else if (state.outreachTab === 'follow') {
             rows = g.follow.slice(0, 40).map((l) => `<li><div class="o-row">${tile(l.company)}<span><b>${escapeHtml(l.company)}</b><p>Follow-up due ${escapeHtml(dayLabel(l.nextFollowUpAt))}${l.contactEmail ? `, ${escapeHtml(l.contactEmail)}` : ''}</p></span>
                 <span class="acts"><button class="btn sm" type="button" data-log-lead="${escapeHtml(l.id)}">Log follow-up</button><button class="btn quiet sm" type="button" data-menu="reply" data-lead="${escapeHtml(l.id)}" aria-haspopup="menu" aria-expanded="false">Log reply</button><button class="btn quiet sm" type="button" data-dossier="${escapeHtml(l.id)}">Open</button></span></div></li>`).join('');
@@ -1988,7 +2162,21 @@
     }
 
     // ---------- Stats ----------
+    function renderOutcomes() {
+        const data = state.outcomes;
+        if (!data) { $('status-table').innerHTML = '<tbody><tr><td>Loading…</td></tr></tbody>'; return; }
+        const names = ['sent', 'bounced', 'replied', 'booked', 'won'];
+        const cells = (row) => names.map((k) => `<td class="n">${Number(row[k]) || 0}</td>`).join('');
+        const day = (d) => { const [y, m, n] = String(d).split('-').map(Number); return new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(y, m - 1, n)); };
+        const undated = names.some((k) => Number(data.undated[k]) > 0);
+        $('status-table').innerHTML = `<thead><tr><th>Day</th><th class="n">Sent</th><th class="n">Bounced</th><th class="n">Replied</th><th class="n">Booked</th><th class="n">Won</th></tr></thead><tbody>
+            <tr><td><b>Total</b></td>${cells(data.totals)}</tr>
+            ${data.days.map((d) => `<tr><td>${escapeHtml(day(d.day))}</td>${cells(d)}</tr>`).join('')}
+            ${undated ? `<tr><td>No date kept</td>${cells(data.undated)}</tr>` : ''}</tbody>`;
+    }
+
     function renderStats() {
+        renderOutcomes();
         const all = state.leads;
         const contacted = all.filter((l) => PINNED.has(l.statusKey) || l.statusKey === 'lost');
         const replied = all.filter((l) => ['replied', 'booked', 'proposal', 'won'].includes(l.statusKey));
@@ -2125,6 +2313,7 @@
         $('pf-closing').value = p.closing_line || '';
         $('pf-length').value = ['short', 'standard', 'detailed'].includes(p.pitch_length) ? p.pitch_length : 'standard';
         $('pf-postal').value = p.postal_address || '';
+        fillDefaultFrom();
         $('pf-include').setAttribute('aria-checked', String(p.include_in_emails !== false));
         $('sig-preview').textContent = typeof p.signature === 'string' ? p.signature : '';
     }
@@ -2157,6 +2346,7 @@
             work_samples: work,
             closing_line: $('pf-closing').value.trim(),
             postal_address: $('pf-postal').value.trim(),
+            default_from: $('pf-default-from').value,
             include_in_emails: $('pf-include').getAttribute('aria-checked') === 'true',
             pitch_length: $('pf-length').value,
         };
@@ -2235,7 +2425,9 @@
             // keep what is on screen
         }
     }
-    const loadDue = () => loadList('/outreach/due?limit=100', 'due', () => { renderCounts(); if (state.route === 'outreach') renderOutreach(); });
+    const loadDue = () => loadList('/outreach/due', 'due', () => { renderCounts(); if (['outreach', 'dossier'].includes(state.route) && !typing()) renderRoute(); });
+    // Redrawing the page would take the text away from under the cursor.
+    const typing = () => Boolean(document.activeElement?.matches('#dossier input, #dossier textarea'));
     const loadTeam = () => loadList('/team', 'team', () => { if (state.route === 'settings') renderTeam(); if (state.route === 'stats') renderStats(); });
     async function loadUsage() {
         try {
@@ -2256,6 +2448,17 @@
             if (state.route === 'stats') renderStats();
         } catch {
             // the page keeps its own count
+        }
+    }
+    async function loadOutcomes() {
+        try {
+            const resp = await apiFetch(`${API_BASE}/outreach/status?days=30`, { signal: AbortSignal.timeout(8000) });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            if (data && Array.isArray(data.days) && data.totals && data.undated) state.outcomes = data;
+            if (state.route === 'stats') renderOutcomes();
+        } catch {
+            // the table keeps what it had
         }
     }
     const loadSuppressions = () => loadList('/outreach/suppressions?limit=200', 'suppressions', renderSuppressions);
@@ -2318,7 +2521,7 @@
     const cmdClose = () => { $('cmd').hidden = true; };
     function cmdFill(q) {
         const query = q.trim().toLowerCase();
-        const screens = [['Leads', 'leads'], ['Archive', 'archive'], ['Outreach', 'outreach'], ['Sources', 'sources'], ['Stats', 'stats'], ['Settings', 'settings'], ['Plans', 'plans']]
+        const screens = [['Leads', 'leads'], ['Today', 'today'], ['Archive', 'archive'], ['Outreach', 'outreach'], ['Sources', 'sources'], ['Stats', 'stats'], ['Settings', 'settings'], ['Plans', 'plans']]
             .map(([label, to]) => ({ label, sub: 'Screen', to }));
         const leads = state.leads.filter((l) => !query || l.company.toLowerCase().includes(query))
             .sort((a, b) => b.score - a.score).slice(0, 6)
@@ -2540,6 +2743,23 @@
         }
 
         // outreach actions
+        const sendNow = t.closest('[data-send-today]');
+        if (sendNow) { sendToday(sendNow.dataset.sendToday); return; }
+        if (t.closest('[data-today-again]')) { state.todayFailed = false; renderToday(); loadToday(); return; }
+        const editDraft = t.closest('[data-edit-draft]');
+        if (editDraft) { openDraftDialog(editDraft.dataset.editDraft); return; }
+        const bounce = t.closest('[data-bounce], [data-unbounce]');
+        if (bounce) {
+            const back = Boolean(bounce.dataset.unbounce);
+            const l = leadById(state.currentLeadId);
+            const ok = back || await confirmAction({ title: 'Did this email bounce?', body: 'Its address goes on the do-not-contact list, so no email goes there again.', ok: 'It bounced' });
+            if (!ok || !l) return;
+            const row = await saveDraft(bounce.dataset.bounce || bounce.dataset.unbounce, { status: back ? 'sent' : 'bounced' });
+            if (!row) return;
+            showToast(back ? 'Marked as sent. Its address stays blocked until you remove it under Outreach.' : 'Marked as bounced');
+            await Promise.all([refreshTracking(l), loadSuppressions()]);
+            return;
+        }
         const queue = t.closest('[data-queue]');
         if (queue) {
             const l = leadById(queue.dataset.queue);
@@ -2550,7 +2770,7 @@
                     step_number: 1, channel: 'email', subject: l.emailSubject.slice(0, 255), body: (l.aiPitch || l.emailPitch).slice(0, 2000),
                 });
                 if (!resp.ok) { showToast(await readError(resp, `Couldn't queue (${resp.status})`)); return; }
-                showToast(`First email for ${l.company} is in Due`);
+                showToast(`First email for ${l.company} is in Drafts`);
                 await loadDue();
             } catch {
                 showToast('Couldn\'t reach the server.');
@@ -2713,10 +2933,13 @@
             if (saved) { showToast(when ? `Follow up ${dayLabel(saved.nextFollowUpAt)}` : 'Reminder cleared'); renderRoute(); renderCounts(); }
             return;
         }
-        if (e.target.id !== 'pitch-body') return;
+        if (e.target.id !== 'pitch-body' && e.target.id !== 'pitch-subject') return;
         const l = leadById(state.currentLeadId);
         const text = e.target.value.trim();
         if (!l || !text || state.pitchMode !== 'email') return;
+        const waiting = waitingDraft(l);
+        if (waiting) { saveDraft(waiting.id, e.target.id === 'pitch-body' ? { body: text.slice(0, 2000) } : { subject: text.slice(0, 255) }); return; }
+        if (e.target.id !== 'pitch-body') return;
         l.aiPitch = text;
         saveLead(l.id, { outreach_pitch: text.slice(0, 2000) });
     });

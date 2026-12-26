@@ -4,6 +4,18 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-26: a Today page, and drafts that can't go out twice
+
+- Asked for: a page for the day's sending, and drafts handled right. The lead's page sent the oldest draft of a step and showed another text than the one it sent.
+- One draft per lead, step and channel waits now. A newer one marks the older "replaced"; an email the owner logs as sent from their own inbox marks its draft "closed". Both keep their text and can't be sent. The migration does the same once for drafts already stored.
+- Drafts can be edited and planned (India time) in the app and by the connector. Emails that went out can't be edited, nor made drafts again.
+- Today shows each email as it goes out: address, sender, subject, signature and opt-out line. Send gives back a mark of what was read, and the server refuses if the email changed since. No automatic sending and no Send all.
+- First emails go out from the address chosen in Settings. It is stored there and not in this public code; until one is chosen, Today sends nothing. A follow-up keeps its first email's address.
+- Beakon still can't read Gmail. An email sent from Gmail has to be logged (log_contact); the same one is not stored twice.
+- Results by day: sent and bounced count messages, replied, booked and won count leads. The days of a bounce, a booking and a win are kept from now on; older ones are shown under "No date kept".
+- Also fixed: a follow-up to an email logged without its subject would have gone out as "Re: Email from my own inbox".
+- Tests: 1,615 passed; the migration and the main routes were also run on PostgreSQL 16.
+
 ## 2026-12-26: Funding news without a wrong name
 
 - A live scan stored a company as "Pani Puri Startup": the headline described it and did not name it. Now the name is

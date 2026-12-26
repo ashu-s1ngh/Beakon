@@ -1,11 +1,15 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, event, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
 from app.db.base import Base
+
+# Outreach entries that never went out: waiting, replaced by a newer draft, or closed since the owner sent it themselves.
+UNSENT_STATUSES = ("draft", "replaced", "closed")
+BOOKED_STAGES = ("booked", "proposal", "won")
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -97,6 +101,9 @@ class Lead(Base):
     radar_score: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # When to reach out again. Set when a message goes out (by Beakon or logged by hand), cleared by a reply.
     next_follow_up_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
+    # The day the lead got to that stage. Empty for leads that got there before these were kept.
+    booked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    won_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime | None] = mapped_column(
         UTCDateTime(),
@@ -107,6 +114,25 @@ class Lead(Base):
 
     assignee: Mapped[TeamMember | None] = relationship(back_populates="leads")
     outreach_logs: Mapped[list["OutreachLog"]] = relationship(back_populates="lead", cascade="all, delete-orphan")
+
+
+@event.listens_for(Lead.status, "set", active_history=True)
+def _date_the_stage(lead: Lead, value: str, old: object, _event: object) -> None:
+    """Every way a stage changes goes through here, so none can forget the date. A lead that is stored as booked or
+    won right away has no date: nobody said when. From there back to an open stage
+    is a correction, and takes the dates away; a lost lead that is taken up again keeps them."""
+    if not isinstance(old, str) or value == old:
+        return
+    now = datetime.now(timezone.utc)
+    if value in BOOKED_STAGES:
+        if old not in BOOKED_STAGES and lead.booked_at is None:
+            lead.booked_at = now
+        if value == "won" and lead.won_at is None:
+            lead.won_at = now
+        elif value != "won":
+            lead.won_at = None
+    elif old in BOOKED_STAGES and value not in ("lost", "archived"):
+        lead.booked_at = lead.won_at = None
 
 
 class RemovedLead(Base):
@@ -131,6 +157,8 @@ class OutreachLog(Base):
     subject: Mapped[str] = mapped_column(String(255))
     body: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    # When the owner wants to send a draft. Beakon never sends one by itself.
+    planned_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
     recipient_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
     provider_message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -142,6 +170,7 @@ class OutreachLog(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     replied_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    bounced_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # For contact made outside Beakon (provider "manual"): where it went (an address, a profile, a number)
     # and what the user wants to remember about it.
     contact_detail: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -242,6 +271,8 @@ class OutreachProfile(Base):
     closing_line: Mapped[str] = mapped_column(String(300), default="", server_default="")
     # Added only to emails to US companies, whose law asks for it.
     postal_address: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # The Gmail address first emails go out from; a follow-up keeps its first email's. Empty: the account's own.
+    default_from: Mapped[str] = mapped_column(String(254), default="", server_default="")
     include_in_emails: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     pitch_length: Mapped[str] = mapped_column(String(16), default="standard", server_default="standard")
     updated_at: Mapped[datetime] = mapped_column(

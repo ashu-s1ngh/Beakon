@@ -177,20 +177,38 @@ TOOLS: list[dict] = [
     },
     {
         "name": "outreach_due",
-        "description": "Drafts waiting to be sent and follow-ups that are due.",
-        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+        "description": (
+            "Drafts waiting to be sent, by planned date, undated ones last. when=today gives only those planned for today or "
+            "earlier, each with its exact final text and what would stop it. A long list comes in parts: ask again with next_offset."
+        ),
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+            "when": {"type": "string", "enum": ["all", "today"]},
+            "offset": _int(0),
+        }},
         "annotations": {"title": "Outreach due", "readOnlyHint": True, "openWorldHint": False},
     },
     {
         "name": "draft_email",
-        "description": "Save an email to a lead as a draft (nothing is sent). step_number 1 is the first email, 2 to 4 are follow-ups, which go out as replies in the same thread. The postal address US law asks for comes from the owner's settings and is added when it is sent.",
+        "description": "Save an email to a lead as a draft (nothing is sent). step_number 1 is the first email, 2 to 4 are follow-ups, which go out as replies in the same thread. An older draft of the same step is kept as replaced and can't be sent; its planned date moves to the new one unless you give another. The postal address US law asks for comes from the owner's settings and is added when it is sent.",
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["lead_id", "subject", "body"], "properties": {
             "lead_id": _int(),
             "step_number": _int(1, 4),
             "subject": {"type": "string", "minLength": 1, "maxLength": 255},
-            "body": {"type": "string", "minLength": 1, "maxLength": 5000},
+            "body": {"type": "string", "minLength": 1, "maxLength": 2000},
+            "planned_at": {"type": "string", "maxLength": 40, "description": "When the owner wants to send it, in India time: 2026-12-28T10:30. Beakon never sends it by itself."},
         }},
         "annotations": {"title": "Draft email", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "update_draft",
+        "description": "Change the subject, text or planned date of a waiting draft. Only what you give changes. An email that was sent can't be edited.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "required": ["outreach_id"], "properties": {
+            "outreach_id": _int(),
+            "subject": {"type": "string", "minLength": 1, "maxLength": 255},
+            "body": {"type": "string", "minLength": 1, "maxLength": 2000},
+            "planned_at": {"type": "string", "maxLength": 40, "description": "When the owner wants to send it, in India time: 2026-12-28T10:30. Beakon never sends it by itself. Empty text takes the date away."},
+        }},
+        "annotations": {"title": "Update draft", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
     {
         "name": "delete_draft",
@@ -208,7 +226,7 @@ TOOLS: list[dict] = [
     },
     {
         "name": "send_email",
-        "description": "Send a draft from the owner's Gmail. Ask the owner first. from_email picks one of the owner's send-as addresses (see get_sender_profile); a follow-up keeps the first email's address when it is left out.",
+        "description": "Send a draft from the owner's Gmail. Ask the owner first. from_email picks one of the owner's send-as addresses (see get_sender_profile); left out, a follow-up keeps the first email's address and a first email uses the owner's default one.",
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["outreach_id"], "properties": {
             "outreach_id": _int(),
             "from_email": {"type": "string", "maxLength": 254},
@@ -231,12 +249,17 @@ TOOLS: list[dict] = [
     },
     {
         "name": "log_contact",
-        "description": "Record contact the owner made outside Beakon (a LinkedIn or X message, a call, an email from their own inbox). Nothing is sent.",
+        "description": "Record contact the owner made outside Beakon (a LinkedIn or X message, a call, an email from their own inbox). Nothing is sent. "
+                       "An email closes the lead's waiting draft of that step, so it can't go out twice. If it is recorded already, nothing is added (already_recorded).",
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["lead_id", "channel"], "properties": {
             "lead_id": _int(),
             "channel": {"type": "string", "enum": CHANNELS},
-            "contact_detail": {"type": "string", "maxLength": 255},
-            "note": {"type": "string", "maxLength": 5000},
+            "contact_detail": {"type": "string", "maxLength": 255, "description": "The address, profile or number it went to."},
+            "subject": {"type": "string", "maxLength": 255, "description": "The email's subject. Give it, with sent_at: that is how an email recorded before is recognised."},
+            "sent_at": {"type": "string", "maxLength": 40, "description": "When it was sent, with its zone: 2026-12-26T21:30+05:30. Left out: now."},
+            "step_number": _int(1, 4),
+            "from_email": {"type": "string", "maxLength": 254, "description": "The owner's address it was sent from. A follow-up keeps it."},
+            "note": {"type": "string", "maxLength": 2000},
             "follow_up_days": _int(0, 60),
         }},
         "annotations": {"title": "Log contact", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
@@ -252,6 +275,13 @@ TOOLS: list[dict] = [
         "annotations": {"title": "Log reply", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
     {
+        "name": "log_bounce",
+        "description": "An email came back undelivered. Marks that message as bounced and blocks its address. outreach_id is the message's id in get_lead.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "required": ["outreach_id"],
+                        "properties": {"outreach_id": _int()}},
+        "annotations": {"title": "Log bounce", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
         "name": "block_email",
         "description": "Never email this address again (an opt-out that came in some other way).",
         "inputSchema": {"type": "object", "additionalProperties": False, "required": ["email"], "properties": {
@@ -262,7 +292,7 @@ TOOLS: list[dict] = [
     },
     {
         "name": "pipeline_stats",
-        "description": "Leads found this month, reply and booked rates by source and by channel, and how sending is set up.",
+        "description": "Leads found this month, reply and booked rates by source and by channel, sent, bounced, replied, booked and won per day and in total, and how sending is set up.",
         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
         "annotations": {"title": "Pipeline stats", "readOnlyHint": True, "openWorldHint": False},
     },
@@ -369,6 +399,18 @@ def _slim(lead: dict) -> dict:
     return {key: lead.get(key) for key in LEAD_FIELDS if key in lead}
 
 
+def _part(drafts: list[dict], offset: int) -> dict:
+    """As many whole drafts as fit in one answer: a cut text could be taken for the full one."""
+    kept, size = [], 0
+    for draft in drafts[offset:]:
+        size += len(json.dumps(draft, ensure_ascii=False)) + 2
+        if kept and size > MAX_TOOL_TEXT - 1000:
+            break
+        kept.append(draft)
+    end = offset + len(kept)
+    return {"total": len(drafts), "drafts": kept, "next_offset": end if end < len(drafts) else None}
+
+
 def _added_row(row: dict) -> dict:
     """One line of a bulk answer: fifty full leads would not fit in one reply."""
     lead = row.pop("lead", None) or {}
@@ -422,12 +464,26 @@ async def _run_tool(request: Request, name: str, args: dict) -> tuple[bool, obje
         status, data = await call("POST", "/api/leads/bulk", body={"leads": a["leads"]})
         return status == 200, [_added_row(row) for row in data] if status == 200 else data
     if name == "outreach_due":
-        status, data = await call("GET", "/outreach/due")
-        return status == 200, data
+        today = a.get("when") == "today"
+        status, data = await call("GET", "/outreach/today" if today else "/outreach/due")
+        if status != 200:
+            return False, data
+        about = {key: data[key] for key in ("day", "sent_today", "daily_cap")} if today else {}
+        return True, {**about, **_part(data["emails"] if today else data, a.get("offset", 0))}
     if name == "draft_email":
         status, data = await call("POST", f"/leads/{a['lead_id']}/outreach", body={
             "step_number": a.get("step_number", 1), "channel": "email", "subject": a["subject"], "body": a["body"],
+            **({"planned_at": a["planned_at"]} if "planned_at" in a else {}),
         })
+        return status == 200, data
+    if name == "update_draft":
+        changes = {k: v for k, v in a.items() if k != "outreach_id"}
+        if not changes:
+            raise ToolInputError("nothing to change")
+        status, data = await call("PATCH", f"/outreach/{a['outreach_id']}", body=changes)
+        return status == 200, data
+    if name == "log_bounce":
+        status, data = await call("PATCH", f"/outreach/{a['outreach_id']}", body={"status": "bounced"})
         return status == 200, data
     if name == "delete_draft":
         status, data = await call("DELETE", f"/outreach/{a['outreach_id']}")
@@ -460,8 +516,9 @@ async def _run_tool(request: Request, name: str, args: dict) -> tuple[bool, obje
     if name == "pipeline_stats":
         _, usage = await call("GET", "/leads/usage")
         _, conversion = await call("GET", "/outreach/conversion")
+        _, outcomes = await call("GET", "/outreach/status")
         _, providers = await call("GET", "/outreach/providers")
-        return True, {"usage": usage, "conversion": conversion, "sending": providers}
+        return True, {"usage": usage, "conversion": conversion, "status": outcomes, "sending": providers}
     if name == "get_sender_profile":
         _, profile = await call("GET", "/outreach/profile")
         _, providers = await call("GET", "/outreach/providers")

@@ -424,6 +424,9 @@ pre.sig:empty::before { content: "Nothing yet. Add your name or a link above."; 
 .history { list-style: none; margin: 12px 0 0; padding: 0; }
 .history li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 0; border-top: 1px solid var(--rule); font-size: 14px; }
 .history li:first-child { border-top: 0; padding-top: 0; }
+.history details { grid-column: 1 / -1; font-size: 13.5px; }
+.history summary { cursor: pointer; color: var(--slate); padding: 4px 0; }
+.history details .pitch { margin-top: 4px; font-size: 13.5px; }
 .history small { display: block; color: var(--slate); font-size: 12.5px; overflow-wrap: anywhere; }
 .history .h-note { grid-column: 1 / -1; margin: 4px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--paper); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .track { display: grid; gap: 6px; margin-top: 12px; }
@@ -440,6 +443,15 @@ pre.sig:empty::before { content: "Nothing yet. Add your name or a link above."; 
 .cmd li button { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; padding: 9px 10px; border-radius: 9px; font-size: 14px; }
 .cmd li button[aria-selected="true"] { background: var(--accent-soft); }
 .cmd li small { color: var(--slate); white-space: nowrap; }
+
+/* ---------- today ---------- */
+.mails { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; max-width: 760px; }
+.mail .top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.mail .top h2 { margin-right: auto; overflow-wrap: anywhere; }
+.mail dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 12px 0; font-size: 14px; }
+.mail dt { color: var(--slate); }
+.mail dd { margin: 0; overflow-wrap: anywhere; }
+.mail .stop { margin: 12px 0 0; padding: 10px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 14px; overflow-wrap: anywhere; }
 
 /* ---------- tablet ---------- */
 @media (max-width: 1100px) {
@@ -463,7 +475,7 @@ pre.sig:empty::before { content: "Nothing yet. Add your name or a link above."; 
   .phone-top.scrolled { box-shadow: 0 1px 0 var(--rule); }
   .phone-top .me { margin-left: auto; padding: 0; }
   .screen { padding: 8px 16px 24px; }
-  .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--rule); padding: 6px 4px calc(6px + var(--safe-b)); user-select: none; }
+  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border-top: 1px solid var(--rule); padding: 6px 4px calc(6px + var(--safe-b)); user-select: none; }
   .tab { all: unset; cursor: pointer; text-align: center; font-size: 11px; font-weight: 600; color: var(--slate); padding: 6px 0 2px; position: relative; transition: transform 140ms var(--ease-out); }
   .tab:active { transform: scale(.92); }
   .tab svg { display: block; margin: 0 auto 3px; width: 23px; height: 23px; }
