@@ -136,6 +136,7 @@ def profile_payload(profile: OutreachProfile | None) -> dict:
     return {
         "sender_name": getattr(profile, "sender_name", "") or "",
         "from_name": getattr(profile, "from_name", "") or "",
+        "default_from": getattr(profile, "default_from", "") or "",
         "sender_title": getattr(profile, "sender_title", "") or "",
         "portfolio_url": getattr(profile, "portfolio_url", "") or "",
         "booking_url": getattr(profile, "booking_url", "") or "",

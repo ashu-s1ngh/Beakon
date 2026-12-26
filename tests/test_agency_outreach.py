@@ -28,10 +28,13 @@ def test_team_outreach_queue_and_25_per_day_send_cap(client, session_factory, mo
 
     # Queue 26 outreach items and mark 25 as sent; 26th must return 429
     outreach_ids = []
-    for step in range(26):
+    for n in range(26):
+        each = lead_id if n == 0 else client.post(
+            "/leads/", json={"title": f"Lead {n}", "url": f"https://example.com/queue-{n}", "source": "manual"}
+        ).json()["id"]
         create_resp = client.post(
-            f"/leads/{lead_id}/outreach",
-            json={"member_id": member_id, "step_number": (step % 4) + 1, "channel": "email"},
+            f"/leads/{each}/outreach",
+            json={"member_id": member_id, "step_number": 1, "channel": "email"},
         )
         assert create_resp.status_code == 200
         outreach_ids.append(create_resp.json()["id"])

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.filters import build_excluded_domains, is_excluded_host
 from app.core.url_security import is_public_https_url
-from app.db.models import Lead, OutreachLog, RadarConfig
+from app.db.models import Lead, OutreachLog, RadarConfig, UNSENT_STATUSES
 from app.schemas.lead import TAGS_MAX_COUNT
 from app.services.business_profile import business_brief, load_business
 from app.services.company_news import recent_news
@@ -79,7 +79,7 @@ FUNDED_SOURCES = ("YC Directory", "VC Funding", "Launch HN")
 def _to_recheck():
     """Open leads nobody wrote to, judged before the rule changed. A company with news since
     then comes first, then the funded ones, then the best scores."""
-    contacted = select(OutreachLog.lead_id).where(OutreachLog.status != "draft", OutreachLog.lead_id.is_not(None))
+    contacted = select(OutreachLog.lead_id).where(OutreachLog.status.not_in(UNSENT_STATUSES), OutreachLog.lead_id.is_not(None))
     return (
         select(Lead)
         .where(

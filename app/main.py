@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 import app.db.models  # noqa: F401
-from app.api import added, agency, business, cleanup, leads, mcp, shortlist
+from app.api import added, agency, business, cleanup, leads, mcp, sending, shortlist
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.host_check import HostCheckMiddleware
@@ -55,6 +55,9 @@ NEW_LEAD_COLUMNS: tuple[tuple[str, str], ...] = (
     ("shortlist_checked_at", "TIMESTAMP"),
     ("news", "JSON"),
     ("news_at", "TIMESTAMP"),
+    ("country", "VARCHAR(120)"),
+    ("booked_at", "TIMESTAMP"),
+    ("won_at", "TIMESTAMP"),
 )
 
 NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -67,6 +70,8 @@ NEW_OUTREACH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("rfc_message_id", "VARCHAR(255)"),
     ("thread_id", "VARCHAR(64)"),
     ("sender_email", "VARCHAR(255)"),
+    ("planned_at", "TIMESTAMP"),
+    ("bounced_at", "TIMESTAMP"),
 )
 
 
@@ -169,6 +174,10 @@ def _sync_schema(sync_conn) -> None:
         profile_cols = {col["name"] for col in inspector.get_columns("outreach_profiles")}
         if "from_name" not in profile_cols:
             sync_conn.execute(text("ALTER TABLE outreach_profiles ADD COLUMN from_name VARCHAR(80) NOT NULL DEFAULT ''"))
+        if "postal_address" not in profile_cols:
+            sync_conn.execute(text("ALTER TABLE outreach_profiles ADD COLUMN postal_address VARCHAR(200) NOT NULL DEFAULT ''"))
+        if "default_from" not in profile_cols:
+            sync_conn.execute(text("ALTER TABLE outreach_profiles ADD COLUMN default_from VARCHAR(254) NOT NULL DEFAULT ''"))
     if inspector.has_table("radar_configs"):
         radar_cols = {col["name"] for col in inspector.get_columns("radar_configs")}
         if "agency_mode" not in radar_cols:
@@ -301,6 +310,7 @@ app.include_router(shortlist.router)
 app.include_router(cleanup.router)
 app.include_router(business.router)
 app.include_router(agency.router)
+app.include_router(sending.router)
 app.include_router(mcp.router)
 
 

@@ -102,7 +102,7 @@ def test_every_id_the_script_uses_is_on_the_page():
 
 def test_every_screen_has_a_route_and_a_way_there():
     screens = set(re.findall(r'data-screen="([a-z]+)"', HTML))
-    assert screens == {"leads", "dossier", "outreach", "sources", "stats", "settings", "plans"}
+    assert screens == {"leads", "today", "dossier", "outreach", "sources", "stats", "settings", "plans"}
     routes = set(json.loads(re.search(r"const SCREENS = (\[.*?\]);", JS).group(1).replace("'", '"')))
     assert routes == screens
     targets = set(re.findall(r'data-go="([a-z]+)"', HTML))

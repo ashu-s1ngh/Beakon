@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
-import re
+from typing import NamedTuple
 
 import aiohttp
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
@@ -10,10 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor, require_api_access, require_write_access
 from app.core.config import settings
-from app.db.models import Lead, OutreachLog, OutreachProfile, ScanRun, SuppressedEmail, TeamMember
+from app.db.models import BOOKED_STAGES, Lead, OutreachLog, OutreachProfile, ScanRun, SuppressedEmail, TeamMember
 from app.db.session import get_db
 from app.schemas.lead import (
+    DraftResponse,
     is_sendable_email,
+    LoggedContactResponse,
     ManualOutreachCreate,
     OutreachCreate,
     OutreachProfileResponse,
@@ -28,10 +30,15 @@ from app.schemas.lead import (
     TeamMemberCreate,
     TeamMemberResponse,
 )
+from app.services.drafts import (
+    already_recorded, close_drafts, has_newer_draft, last_sent_steps, MANUAL_SUBJECT, replace_older_drafts, text_version, WENT_OUT, without_re,
+)
 from app.services.pitch_rules import reveals_source, safe_fallback_pitch
 from app.services.email_check import EmailVerdict, check_email, verify_enabled
 from app.services.enrichment import check_domain_mx
-from app.services.mailer import MailerConfigError, MailerSendError, ThreadRef, mail_readiness, send_outreach_email
+from app.services.mailer import (
+    gmail_senders, mail_readiness, MailerConfigError, MailerSendError, outgoing_text, send_outreach_email, ThreadRef,
+)
 from app.services.places import NO_ADDRESS, has_address, is_american
 from app.services.outreach_profile import build_signature, load_profile, profile_payload
 from app.services.providers.base import public_session
@@ -50,7 +57,7 @@ PLATFORM_PROVIDERS = ("smtp", "resend", "gmail")  # every provider Beakon itself
 MANUAL_PROVIDER = "manual"
 PROGRESSED_STATUSES = frozenset({"replied", "booked", "proposal", "won"})
 CHANNEL_SUBJECTS = {
-    "email": "Email from my own inbox", "linkedin": "LinkedIn message", "x_dm": "X message",
+    "email": MANUAL_SUBJECT, "linkedin": "LinkedIn message", "x_dm": "X message",
     "instagram": "Instagram message", "whatsapp": "WhatsApp message", "phone": "Phone call",
     "in_person": "Met in person", "other": "Contact",
 }
@@ -101,18 +108,21 @@ async def _mailbox_verdict(lead: Lead, recipient: str, now: datetime, timeout_se
     return verdict
 
 
-async def _enforce_daily_send_cap(db: AsyncSession, now: datetime) -> None:
+async def sent_today_count(db: AsyncSession, now: datetime) -> int:
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    sent_today = (
+    return (
         await db.execute(
             select(func.count(OutreachLog.id)).where(
-                OutreachLog.status.in_(SENT_STATUSES),
+                OutreachLog.status.in_(WENT_OUT),
                 OutreachLog.provider.in_(PLATFORM_PROVIDERS),
                 OutreachLog.sent_at >= day_start,
             )
         )
     ).scalar_one()
-    if sent_today >= settings.OUTREACH_DAILY_CAP:
+
+
+async def _enforce_daily_send_cap(db: AsyncSession, now: datetime) -> None:
+    if await sent_today_count(db, now) >= settings.OUTREACH_DAILY_CAP:
         raise HTTPException(
             status_code=429,
             detail=f"Daily send cap ({settings.OUTREACH_DAILY_CAP}/day) reached.",
@@ -309,19 +319,36 @@ async def create_team_member(
     )
 
 
-@router.get("/outreach/due", response_model=list[OutreachResponse])
+async def draft_rows(db: AsyncSession, *conditions, limit: int | None = None) -> list[tuple[OutreachLog, Lead, bool]]:
+    """Waiting drafts by planned time, those without one last; each with its lead and whether that step went out already."""
+    rows = (await db.execute(
+        select(OutreachLog, Lead)
+        .join(Lead, Lead.id == OutreachLog.lead_id)
+        .where(OutreachLog.status == "draft", *conditions)
+        .order_by(
+            case((OutreachLog.planned_at.is_(None), 1), else_=0), OutreachLog.planned_at.asc(),
+            OutreachLog.step_number.asc(), OutreachLog.created_at.asc(), OutreachLog.id.asc(),
+        )
+        .limit(limit)
+    )).all()
+    steps = await last_sent_steps(db, list({lead.id for _, lead in rows}))
+    return [(log, lead, log.channel == "email" and log.step_number <= steps.get(lead.id, 0)) for log, lead in rows]
+
+
+def draft_fields(log: OutreachLog, lead: Lead, already_sent: bool) -> dict:
+    return {
+        **OutreachResponse.model_validate(log).model_dump(exclude={"planned_india"}),
+        "company_name": lead.company_name or lead.title, "contact_email": lead.contact_email, "already_sent": already_sent,
+    }
+
+
+@router.get("/outreach/due", response_model=list[DraftResponse])
 async def get_due_outreach(
-    limit: int = Query(50, ge=1, le=200),
+    limit: int | None = Query(None, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = (
-        select(OutreachLog)
-        .where(OutreachLog.status == "draft")
-        .order_by(OutreachLog.step_number.asc(), OutreachLog.created_at.asc(), OutreachLog.id.asc())
-        .limit(limit)
-    )
-    result = await db.execute(stmt)
-    return result.scalars().all()
+    """Every waiting draft, unless a limit is asked for."""
+    return [draft_fields(*row) for row in await draft_rows(db, limit=limit)]
 
 
 @router.get("/outreach/suppressions", response_model=list[SuppressionResponse])
@@ -408,9 +435,11 @@ async def create_lead_outreach(
         founder_name, lead.company_name, "how your product comes across in its first few seconds"
     )
 
+    planned = await replace_older_drafts(db, lead.id, payload.step_number, payload.channel)
     log = OutreachLog(
         lead_id=lead.id,
         member_id=member_id,
+        planned_at=payload.planned_at if "planned_at" in payload.model_fields_set else planned,
         step_number=payload.step_number,
         channel=payload.channel,
         subject=subject,
@@ -423,6 +452,17 @@ async def create_lead_outreach(
     return log
 
 
+STATUS_WORDS = {
+    "draft": "a draft", "sending": "being sent", "sent": "sent", "replied": "answered", "positive_reply": "answered",
+    "bounced": "bounced", "replaced": "replaced by a newer draft", "closed": "closed: you sent it yourself",
+}
+# Never back to draft: an email that went out, or that was replaced, could be sent again.
+NEXT_STATUSES = {
+    "draft": ("sent",), "sent": ("replied", "positive_reply", "bounced"), "replied": ("positive_reply",),
+    "positive_reply": ("replied",), "bounced": ("sent",),
+}
+
+
 @router.patch("/outreach/{outreach_id}", response_model=OutreachResponse)
 async def update_outreach(
     outreach_id: int,
@@ -430,16 +470,30 @@ async def update_outreach(
     db: AsyncSession = Depends(get_db),
     actor: Actor = Depends(require_write_access),
 ):
-    log = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id))).scalar_one_or_none()
+    """Text and date of a draft, and what became of an email that went out."""
+    # Locked, so an edit and a press on Send can't cross each other.
+    log = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id).with_for_update())).scalar_one_or_none()
     if log is None:
         raise HTTPException(status_code=404, detail="Outreach entry not found")
+
+    updates = payload.model_dump(exclude_unset=True)
+    for field in ("status", "subject", "body"):
+        if field in updates and updates[field] is None:
+            del updates[field]
+    if log.status != "draft" and {"subject", "body", "planned_at"} & updates.keys():
+        raise HTTPException(status_code=409, detail=f"Only a draft can be edited. This email is {STATUS_WORDS.get(log.status, log.status)}.")
+    status = updates.get("status", log.status)
+    if status != log.status and status not in NEXT_STATUSES.get(log.status, ()):
+        if log.status == "sending":
+            raise HTTPException(status_code=409, detail="This email is being sent right now.")
+        raise HTTPException(status_code=409, detail=f"This email is {STATUS_WORDS.get(log.status, log.status)}, so it can't be marked {STATUS_WORDS.get(status, status)}.")
 
     lead = (await db.execute(select(Lead).where(Lead.id == log.lead_id))).scalar_one_or_none()
     now = datetime.now(timezone.utc)
 
-    if payload.status == "sent" and log.status != "sent":
-        if log.status == "sending":
-            raise HTTPException(status_code=409, detail="This email is being sent right now.")
+    if status == "sent" and log.status == "bounced":
+        log.bounced_at = None  # marked by mistake; the address stays blocked until the owner allows it
+    elif status == "sent" and log.status != "sent":
         # Marking a draft sent records an email the user sent themselves: logged, not delivered, so not capped.
         log.sent_at = now
         log.provider = log.provider or MANUAL_PROVIDER
@@ -448,20 +502,20 @@ async def update_outreach(
         if lead is not None:
             _after_contact(lead, now, DEFAULT_FOLLOW_UP_DAYS)
 
-    elif payload.status in {"replied", "positive_reply"}:
-        log.replied_at = now
-        if log.sent_at is None:
-            log.sent_at = now
+    elif status in {"replied", "positive_reply"} and "status" in updates:
+        log.replied_at = log.replied_at or now
         if lead is not None and lead.status not in {"booked", "proposal", "won"}:
             lead.status = "replied"
         if lead is not None:
             lead.next_follow_up_at = None
 
-    elif payload.status == "bounced":
+    elif status == "bounced" and log.status != "bounced":
+        log.bounced_at = now
+        if lead is not None:
+            lead.next_follow_up_at = None
         target_email = log.recipient_email or (lead.contact_email if lead is not None else None)
         await _suppress_email_if_missing(db, target_email, reason="bounce", source="outreach_patch")
 
-    updates = payload.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(log, field, value)
 
@@ -483,7 +537,9 @@ async def send_outreach_entry(
     if log.channel != "email":
         raise HTTPException(status_code=400, detail="Only email outreach entries can be sent directly.")
     if log.status != "draft":
-        raise HTTPException(status_code=409, detail=f"Outreach entry is already '{log.status}'.")
+        raise HTTPException(status_code=409, detail=f"This email is already {STATUS_WORDS.get(log.status, log.status)}.")
+    if await has_newer_draft(db, log):
+        raise HTTPException(status_code=409, detail="There is a newer draft of this email. Send that one.")
 
     lead = (await db.execute(select(Lead).where(Lead.id == log.lead_id))).scalar_one_or_none()
     if lead is None:
@@ -495,14 +551,15 @@ async def send_outreach_entry(
     # The domain's MX is checked live below for every send, so an address the user added by hand can be sent to
     # without running research again; one that fails the check is refused there.
 
-    profile = await load_profile(db)
-    needs_address = is_american(lead) and not has_address(log.body)
-    postal_address = ((profile.postal_address if profile else "") or "").strip() if needs_address else ""
-    if needs_address and not postal_address:
+    email = await outgoing_email(db, log, lead, await load_profile(db), payload.provider if payload else None)
+    if email.address_missing:
         raise HTTPException(status_code=400, detail=NO_ADDRESS)
+    if payload and payload.version and payload.version != email.version:
+        raise HTTPException(status_code=409, detail="This email changed since you opened the page. Read it again, then send it.")
+    checked = (log.subject, log.body)
 
     now = datetime.now(timezone.utc)
-    recipient = lead.contact_email.strip().lower()
+    recipient = email.recipient
     domain = recipient.rsplit("@", 1)[-1].strip().lower() if "@" in recipient else ""
 
     await _ensure_not_suppressed(db, recipient)
@@ -524,29 +581,29 @@ async def send_outreach_entry(
 
     claim = await db.execute(
         update(OutreachLog)
-        .where(OutreachLog.id == outreach_id, OutreachLog.status == "draft")
+        .where(
+            OutreachLog.id == outreach_id, OutreachLog.status == "draft",
+            OutreachLog.subject == checked[0], OutreachLog.body == checked[1],
+        )
         .values(status="sending")
     )
     if claim.rowcount != 1:
         await db.rollback()
-        raise HTTPException(status_code=409, detail="Outreach entry is already sending or sent.")
+        raise HTTPException(status_code=409, detail="This email was just sent or changed. Load the page again.")
     await db.commit()
 
-    profile = await load_profile(db)
-    signature = build_signature(profile)
-    subject, thread, first_sender = await _follow_up_thread(db, log, lead.id, recipient)
-    chosen_from = (payload.from_email if payload else None) or first_sender
+    chosen_from = (payload.from_email if payload else None) or email.from_email
     try:
         result = await send_outreach_email(
             to_email=recipient,
-            subject=subject,
-            reply_to=thread,
+            subject=email.subject,
+            reply_to=email.thread,
             from_email=chosen_from,
-            **({"postal_address": postal_address} if postal_address else {}),
-            body=log.body,
+            **({"postal_address": email.postal_address} if email.postal_address else {}),
+            body=checked[1],
             provider=payload.provider if payload else None,
-            signature=signature,
-            from_name=(profile.from_name if profile is not None else "") or "",
+            signature=email.signature,
+            from_name=email.from_name,
         )
     except MailerConfigError as err:
         await db.execute(
@@ -586,7 +643,7 @@ async def send_outreach_entry(
             rfc_message_id=result.rfc_message_id,
             thread_id=result.thread_id,
             sender_email=result.from_email,
-            subject=subject,
+            subject=email.subject,
             error_message=None,
         )
     )
@@ -598,6 +655,42 @@ async def send_outreach_entry(
     await db.commit()
     refreshed = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id))).scalar_one()
     return refreshed
+
+
+class Outgoing(NamedTuple):
+    recipient: str
+    subject: str
+    signature: str
+    postal_address: str
+    address_missing: bool
+    text: str
+    thread: ThreadRef | None
+    from_email: str | None
+    from_name: str
+
+    @property
+    def version(self) -> str:
+        return text_version(self.recipient, self.subject, self.text)
+
+
+async def outgoing_email(
+    db: AsyncSession, log: OutreachLog, lead: Lead, profile: OutreachProfile | None, provider: str | None = None
+) -> Outgoing:
+    """A draft exactly as it goes out: what the Today page shows is what Send sends."""
+    recipient = (lead.contact_email or "").strip().lower()
+    needs_address = bool(is_american(lead)) and not has_address(log.body)
+    postal_address = ((profile.postal_address if profile else "") or "").strip() if needs_address else ""
+    signature = build_signature(profile)
+    subject, thread, first_sender = await _follow_up_thread(db, log, lead.id, recipient)
+    from_email = first_sender
+    if not from_email and profile is not None and profile.default_from in gmail_senders():
+        way = mail_readiness()["sends_with"] if provider is None else provider
+        from_email = profile.default_from if way in ("gmail", "auto") else None
+    return Outgoing(
+        recipient=recipient, subject=subject, signature=signature, postal_address=postal_address,
+        address_missing=needs_address and not postal_address, text=outgoing_text(log.body, signature, postal_address),
+        thread=thread, from_email=from_email, from_name=(profile.from_name if profile is not None else "") or "",
+    )
 
 
 async def _follow_up_thread(
@@ -615,7 +708,7 @@ async def _follow_up_thread(
             .where(
                 OutreachLog.lead_id == lead_id,
                 OutreachLog.channel == "email",
-                OutreachLog.status.in_(("sent", "replied")),
+                OutreachLog.status.in_(SENT_STATUSES),
                 func.lower(OutreachLog.recipient_email) == recipient,
                 OutreachLog.id != log.id,
             )
@@ -625,7 +718,9 @@ async def _follow_up_thread(
     ).scalar_one_or_none()
     if first is None:
         return log.subject, None, None
-    original = re.sub(r"^(?:re:\s*)+", "", (first.subject or "").strip(), flags=re.IGNORECASE)
+    original = without_re(first.subject)
+    if original == MANUAL_SUBJECT:  # logged by hand without its subject: that label is no subject
+        original = ""
     subject = f"Re: {original}"[:255] if original else log.subject
     return subject, ThreadRef(rfc_message_id=first.rfc_message_id, thread_id=first.thread_id), first.sender_email
 
@@ -662,7 +757,7 @@ async def list_lead_outreach(lead_id: int, db: AsyncSession = Depends(get_db)):
     return rows
 
 
-@router.post("/leads/{lead_id}/touches", response_model=OutreachResponse)
+@router.post("/leads/{lead_id}/touches", response_model=LoggedContactResponse)
 async def log_manual_outreach(
     lead_id: int,
     payload: ManualOutreachCreate,
@@ -672,7 +767,8 @@ async def log_manual_outreach(
     """Record contact made outside Beakon: an email from the user's own inbox, a DM, a call. Nothing is sent.
 
     Not capped and not blocked by the repeat-send guards: those protect what Beakon sends, and this is a record
-    of what the user already did. Suppression still applies to email, so a blocked address isn't logged as reached."""
+    of what the user already did. Suppression still applies to email, so a blocked address isn't logged as reached.
+    A logged email closes the waiting draft of its step, and one that is stored already is not stored twice."""
     lead = await _get_lead(db, lead_id)
     now = datetime.now(timezone.utc)
     when = payload.sent_at or now
@@ -697,12 +793,26 @@ async def log_manual_outreach(
         )
     ).scalar_one_or_none() or 0
 
+    step = payload.step_number or min(4, previous_steps + 1)
+
+    if payload.channel == "email":
+        known = await already_recorded(
+            db, lead.id, recipient=recipient, when=when, step_number=payload.step_number,
+            subject=payload.subject or "", body=payload.body or "",
+        )
+        await close_drafts(db, lead.id, known.step_number if known else step)
+        if known is not None:
+            await db.commit()
+            await db.refresh(known)
+            return LoggedContactResponse.model_validate(known).model_copy(update={"already_recorded": True})
+
     channel_label = CHANNEL_SUBJECTS.get(payload.channel, "Message")
     log = OutreachLog(
         lead_id=lead.id,
         member_id=lead.assigned_to_id,
-        step_number=min(4, previous_steps + 1),
+        step_number=step,
         channel=payload.channel,
+        sender_email=payload.from_email if payload.channel == "email" else None,
         subject=((payload.subject or "").strip() or channel_label)[:255],
         body=(payload.body or "").strip(),
         status="sent",
@@ -776,6 +886,8 @@ async def delete_outreach_entry(
     log = (await db.execute(select(OutreachLog).where(OutreachLog.id == outreach_id))).scalar_one_or_none()
     if log is None:
         raise HTTPException(status_code=404, detail="Outreach entry not found")
+    if log.status in ("replaced", "closed"):
+        raise HTTPException(status_code=409, detail="Older drafts stay in the history. They can't be sent.")
     if log.status != "draft" and log.provider != MANUAL_PROVIDER:
         raise HTTPException(status_code=409, detail="Emails Beakon sent can't be deleted from the history.")
     lead_id = log.lead_id
@@ -800,8 +912,21 @@ async def delete_outreach_entry(
 
 
 CONTACTED_STATUSES = ("contacted", "replied", "booked", "proposal", "won", "lost")
-BOOKED_STATUSES = ("booked", "proposal", "won")
-REACHED_LOG_STATUSES = ("sent", "replied")
+REACHED_LOG_STATUSES = SENT_STATUSES
+
+
+def has_replied():
+    """They answered: the lead's stage says so, or a message to it has an answer (a "not interested" is one too)."""
+    answered = select(OutreachLog.lead_id).where(OutreachLog.status.in_(("replied", "positive_reply")))
+    return Lead.status.in_(tuple(PROGRESSED_STATUSES)) | Lead.booked_at.is_not(None) | Lead.id.in_(answered)
+
+
+def has_booked():
+    return Lead.status.in_(BOOKED_STAGES) | Lead.booked_at.is_not(None)
+
+
+def has_won():
+    return (Lead.status == "won") | Lead.won_at.is_not(None)
 
 
 def _rate(part: int, whole: int) -> float | None:
@@ -814,7 +939,7 @@ async def outreach_conversion(db: AsyncSession = Depends(get_db)):
     the denominators shown. A lead counts as contacted once anything was sent or logged to it, or its stage says so."""
     reached = select(OutreachLog.lead_id).where(OutreachLog.status.in_(REACHED_LOG_STATUSES)).distinct()
     contacted = (Lead.status.in_(CONTACTED_STATUSES)) | (Lead.id.in_(reached))
-    replied = Lead.status.in_(tuple(PROGRESSED_STATUSES))
+    replied = has_replied()
     as_int = lambda cond: func.sum(case((cond, 1), else_=0))  # noqa: E731
     rows = (
         await db.execute(
@@ -823,8 +948,8 @@ async def outreach_conversion(db: AsyncSession = Depends(get_db)):
                 func.count(Lead.id),
                 as_int(contacted),
                 as_int(contacted & replied),
-                as_int(contacted & Lead.status.in_(BOOKED_STATUSES)),
-                as_int(Lead.status == "won"),
+                as_int(contacted & has_booked()),
+                as_int(has_won()),
             ).group_by(Lead.source)
         )
     ).all()
@@ -848,7 +973,7 @@ async def outreach_conversion(db: AsyncSession = Depends(get_db)):
             select(
                 OutreachLog.channel,
                 func.count(func.distinct(OutreachLog.lead_id)),
-                func.count(func.distinct(case((Lead.status.in_(tuple(PROGRESSED_STATUSES)), OutreachLog.lead_id)))),
+                func.count(func.distinct(case((has_replied(), OutreachLog.lead_id)))),
             )
             .join(Lead, Lead.id == OutreachLog.lead_id)
             .where(OutreachLog.status.in_(REACHED_LOG_STATUSES))
@@ -920,6 +1045,10 @@ async def save_outreach_profile(
         db.add(profile)
     data = payload.model_dump()
     data["work_samples"] = [dict(item) for item in data["work_samples"]]
+    if data["default_from"] is None:
+        del data["default_from"]
+    elif data["default_from"] and data["default_from"] not in gmail_senders():
+        raise HTTPException(status_code=400, detail=f"{data['default_from']} isn't one of your Gmail's send-as addresses.")
     for field, value in data.items():
         setattr(profile, field, value)
     await db.commit()

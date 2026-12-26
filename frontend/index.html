@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#0D0E11" media="(prefers-color-scheme: dark)">
     <meta name="color-scheme" content="light dark">
     <script src="./theme.js?v=a84f448dda"></script>
-    <link rel="stylesheet" href="./styles.css?v=25d872243b">
+    <link rel="stylesheet" href="./styles.css?v=f105db9ec0">
     <link rel="icon" type="image/svg+xml" href="./beakon.svg?v=3433347954">
     <title>Beakon</title>
 </head>
@@ -16,6 +16,7 @@
     <nav class="rail" aria-label="Primary">
         <div class="brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect class="tile-bg" width="24" height="24" rx="7"/><path d="M8 5.5v13M8 5.5h4a3 3 0 0 1 0 6H8M8 11.5h5a3.5 3.5 0 0 1 0 7H8"/><circle cx="12" cy="15" r="1.7"/></svg>Beakon</div>
         <button class="nav" type="button" data-go="leads"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Leads <span class="count" id="nav-leads-count"></span></button>
+        <button class="nav" type="button" data-go="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v13H5zM5 10h14M9 3.5V7M15 3.5V7"/></svg>Today <span class="count" id="nav-today-count"></span></button>
         <button class="nav" type="button" data-go="outreach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-7-6 16-3-7-7-2z"/></svg>Outreach <span class="count" id="nav-outreach-count"></span></button>
         <button class="nav" type="button" data-go="sources"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Sources</button>
         <button class="nav" type="button" data-go="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>Stats</button>
@@ -77,13 +78,20 @@
         <!-- DOSSIER -->
         <section class="screen" data-screen="dossier" aria-label="Lead dossier" id="dossier"></section>
 
+        <!-- TODAY -->
+        <section class="screen" data-screen="today" aria-labelledby="today-title">
+            <div class="head"><h1 id="today-title">Today</h1><p id="today-sub">Loading today's emails…</p></div>
+            <div class="note" id="today-note" hidden></div>
+            <ol class="mails" id="today-list" aria-label="Emails to send today"></ol>
+        </section>
+
         <!-- OUTREACH -->
         <section class="screen" data-screen="outreach" aria-labelledby="outreach-title">
             <div class="head"><h1 id="outreach-title">Outreach</h1><p>Plain-text emails from your own inbox, no tracking pixels. Reached someone on LinkedIn, by phone or from your own Gmail? Log it on their page and it's tracked here too.</p></div>
             <div class="kpis" id="outreach-kpis"></div>
             <div class="grid2">
                 <div class="stack">
-                    <div><div class="seg" id="outreach-tabs" role="group" aria-label="Outreach list"><span class="ind"></span><button type="button" aria-pressed="true" data-otab="due">Due<span class="n" id="o-due-n"></span></button><button type="button" aria-pressed="false" data-otab="follow">Follow up<span class="n" id="o-follow-n"></span></button><button type="button" aria-pressed="false" data-otab="ready">Ready<span class="n" id="o-ready-n"></span></button><button type="button" aria-pressed="false" data-otab="sent">Sent<span class="n" id="o-sent-n"></span></button><button type="button" aria-pressed="false" data-otab="replied">Replied<span class="n" id="o-replied-n"></span></button></div></div>
+                    <div><div class="seg" id="outreach-tabs" role="group" aria-label="Outreach list"><span class="ind"></span><button type="button" aria-pressed="true" data-otab="due">Drafts<span class="n" id="o-due-n"></span></button><button type="button" aria-pressed="false" data-otab="follow">Follow up<span class="n" id="o-follow-n"></span></button><button type="button" aria-pressed="false" data-otab="ready">Ready<span class="n" id="o-ready-n"></span></button><button type="button" aria-pressed="false" data-otab="sent">Sent<span class="n" id="o-sent-n"></span></button><button type="button" aria-pressed="false" data-otab="replied">Replied<span class="n" id="o-replied-n"></span></button></div></div>
                     <ul class="list" id="outreach-list" aria-label="Outreach"></ul>
                 </div>
                 <div class="stack">
@@ -142,6 +150,7 @@
             <div class="head"><h1 id="stats-title">Stats</h1><div class="right"><button class="btn quiet sm" type="button" data-export>Export CSV</button></div><p>Every number comes from your own leads.</p></div>
             <div class="kpis" id="stats-kpis"></div>
             <div class="grid2">
+                <div class="card"><h2>Emails and results</h2><p class="hint">Sent and bounced count messages on every channel. Replied, booked and won count leads. Days are in India time.</p><div class="table-wrap mt-s"><table class="tbl" id="status-table"></table></div></div>
                 <div class="card"><h2>Leads found, last 14 days</h2><svg class="chart" id="chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Leads found per day"></svg><div class="axis" id="chart-axis"></div></div>
                 <div class="card"><h2>Pipeline</h2><div class="funnel" id="funnel"></div></div>
                 <div class="card"><h2>Which sources work</h2><div class="table-wrap"><table class="tbl" id="source-table"></table></div><h2 class="mt">Which channels work</h2><div class="table-wrap"><table class="tbl" id="channel-table"></table></div></div>
@@ -181,6 +190,7 @@
                                 <label class="field">Your name<input id="pf-name" maxlength="80" autocomplete="name"></label>
                                 <label class="field">Title and studio<input id="pf-title" maxlength="120" placeholder="Founder, Studio Name"></label>
                                 <label class="field"><span>Sender name <small class="hint">what the inbox shows</small></span><input id="pf-from" maxlength="80" placeholder="Ashu from Monokle"></label>
+                                <label class="field"><span>Send first emails from <small class="hint">follow-ups keep the first email's address</small></span><select id="pf-default-from"><option value="">Main Gmail address</option></select></label>
                                 <span></span>
                                 <label class="field">Portfolio link<input id="pf-portfolio" type="url" maxlength="512" placeholder="https://"></label>
                                 <label class="field">Booking link<input id="pf-booking" type="url" maxlength="512" placeholder="https://cal.com/…"></label>
@@ -230,6 +240,7 @@
 
     <nav class="tabbar" aria-label="Primary">
         <button class="tab" type="button" data-go="leads"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Leads</button>
+        <button class="tab" type="button" data-go="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v13H5zM5 10h14M9 3.5V7M15 3.5V7"/></svg>Today<span class="badge" id="today-badge" hidden></span></button>
         <button class="tab" type="button" data-go="outreach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-7-6 16-3-7-7-2z"/></svg>Outreach<span class="badge" id="tab-badge" hidden></span></button>
         <button class="tab" type="button" data-go="sources"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Sources</button>
         <button class="tab" type="button" data-go="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>Stats</button>
@@ -263,6 +274,16 @@
         <label class="field" id="confirm-provider-wrap" hidden>Send from<select id="confirm-provider"><option value="auto">Whichever is set up</option><option value="gmail">My Gmail</option><option value="resend">Business address (Resend)</option><option value="smtp">Gmail by SMTP (not on Render's free plan)</option></select></label>
         <label class="field" id="confirm-from-wrap" hidden>From address<select id="confirm-from"></select></label>
         <div class="acts"><button class="btn quiet" value="cancel" type="submit">Cancel</button><button class="btn" value="ok" type="submit" id="confirm-ok">OK</button></div>
+    </form>
+</dialog>
+<dialog class="dialog wide" id="draft-dialog" aria-labelledby="draft-title">
+    <form method="dialog" id="draft-form">
+        <h2 id="draft-title">Edit draft</h2>
+        <p id="draft-sub"></p>
+        <label class="field">Subject<input id="draft-subject" maxlength="255" autocomplete="off"></label>
+        <label class="field">Message<textarea id="draft-body" rows="12" maxlength="2000"></textarea></label>
+        <label class="field"><span>Send on <small class="hint">India time. Beakon never sends it by itself.</small></span><input id="draft-planned" type="datetime-local"></label>
+        <div class="acts"><button class="btn quiet" value="cancel" type="submit" formnovalidate>Cancel</button><button class="btn" value="ok" type="submit">Save</button></div>
     </form>
 </dialog>
 <dialog class="dialog wide" id="log-dialog" aria-labelledby="log-title">
@@ -326,6 +347,6 @@
 <div class="cmd" id="cmd" role="dialog" aria-modal="true" aria-label="Quick navigation" hidden><div class="box"><input id="cmd-input" placeholder="Go to a screen or a lead" aria-label="Search screens and leads" autocomplete="off"><ul id="cmd-list"></ul></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=da1c605a3f"></script>
+<script src="./app.js?v=c3db807ebc"></script>
 </body>
 </html>
