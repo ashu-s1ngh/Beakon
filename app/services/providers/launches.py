@@ -138,9 +138,14 @@ INVESTOR_RE = re.compile(
 FUND_VEHICLE_RE = re.compile(r"\b(?:new |first |second |third |debut |\w+-only )?funds?\b(?!ing)", re.IGNORECASE)
 DESCRIPTOR_RE = re.compile(
     r"^(?:.*\b(?:startup|start-up|company|firm|platform|maker|provider|brand|unicorn|developer|scaleup|scale-up|"
-    r"spinout|spin-off|app|(?:ad|agri|bio|clean|climate|deep|ed|fin|food|health|insur|legal|med|prop)tech|marketplace|specialist|backed|based|led|founded|(?i:brand))\s+)(?=[A-Z0-9])")
+    r"spinout|spin-off|app|chain|(?i:startup|(?:ad|agri|bio|clean|climate|deep|ed|fin|food|health|insur|legal|med|prop)tech)|marketplace|specialist|backed|based|led|founded|(?i:brand))\s+)(?=[A-Z0-9])")
 # "Deeptech's Gravity Check, Traya Nets Rs 500 Cr & More" is a week in review, not a company.
 ROUNDUP_RE = re.compile(r"(?:&|\band)\s+more\b|\b(?:weekly|round-?up|this week|last week)\b", re.IGNORECASE)
+# "Pani puri startup raises Rs 2 crore": a headline that says what the company is, not what it is called.
+UNNAMED_RE = re.compile(
+    r"\b(?:startup|start-up|company|firm|platform|maker|provider|brand|unicorn|developer|scaleup|scale-up|spinout|spin-off|"
+    r"marketplace|chain|business|venture|\w+tech)$", re.IGNORECASE)
+SUMMARY_NAME_RE = re.compile(r"^(?P<name>[A-Z0-9][\w.&'-]*(?:\s[A-Z0-9][\w.&'-]*){0,3})(?=,|\s\(|\s(?:has|have|is|raised|raises|secured|closed|announced|today)\b)")
 CURRENCY_USD = {"\u20ac": 1.1, "\u00a3": 1.3, "\u20b9": 0.012, "eur": 1.1, "inr": 0.012, "rs": 0.012, "rs.": 0.012}
 UNIT = {"k": 1e3, "m": 1e6, "mn": 1e6, "mln": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9, "cr": 1e7, "crore": 1e7, "lakh": 1e5}
 # Past this a company has an in-house team and an agency of record.
@@ -174,6 +179,25 @@ def parse_funding_title(title: str) -> tuple[str, float] | None:
     except ValueError:
         return None
     return (company, amount) if 10_000 <= amount <= MAX_RAISE_USD else None
+
+
+def own_headline(title: str) -> str:
+    """The headline without the site's name behind it: "Acme raises $4M - Example News" is "Acme raises $4M"."""
+    parts = re.split(r"\s+[|\u2013\u2014-]\s+", title)
+    return next((part for part in parts if parse_funding_title(part)), title)
+
+
+def named_company(company: str, entry: dict) -> str | None:
+    """The company's name; from the summary when the headline gives none. That one has to be in the link too, or it
+    could be the investor's. None leaves the name to the AI, which reads the summary."""
+    if not UNNAMED_RE.search(company):
+        return company
+    summary = " ".join(strip_html(entry["summary"]).split())
+    match, raised = SUMMARY_NAME_RE.match(summary), parse_funding_title(summary)
+    name = raised[0] if raised else match.group("name") if match else ""
+    in_link = re.sub(r"[^a-z0-9]", "", entry["link"].lower())
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    return name if len(key) > 2 and key in in_link and not UNNAMED_RE.search(name) else None
 
 
 def _site_in_article(html_text: str, company: str) -> str | None:
@@ -215,16 +239,20 @@ class VCFundingProvider:
             entries = [e for feed in await asyncio.gather(*(read(f) for f in feeds), read_open_index()) for e in feed]
             if len(failures) == len(feeds) + 1:
                 raise next((f for f in failures if isinstance(f, RateLimitError)), failures[0])
-            raises: list[tuple[dict, str]] = []
+            raises: list[tuple[dict, str | None]] = []
             seen: set[str] = set()
             for entry in entries:
-                parsed = parse_funding_title(entry["title"])
-                if parsed and parsed[0].lower() not in seen:
-                    seen.add(parsed[0].lower())
-                    raises.append((entry, parsed[0]))
-
-            async def website(entry: dict, company: str) -> str | None:
                 if entry.get("open"):
+                    entry["title"] = own_headline(entry["title"])
+                parsed = parse_funding_title(entry["title"])
+                company = named_company(parsed[0], entry) if parsed else None
+                key = (company or entry["link"]).lower()
+                if parsed and key not in seen:
+                    seen.add(key)
+                    raises.append((entry, company))
+
+            async def website(entry: dict, company: str | None) -> str | None:
+                if entry.get("open") or not company:
                     return None  # GDELT's data is free to use, the article's page may not be: it stays closed
                 found = _site_in_article(entry["body"], company)
                 if found:
@@ -247,7 +275,7 @@ class VCFundingProvider:
                     title=clip_text(entry["title"]),
                     url=entry["link"],
                     source="VC Funding",
-                    company_name=clip_text(company),
+                    company_name=clip_text(company) if company else None,
                     tech_stack=["vc_funding", "funded", *(["gdelt"] if entry.get("open") else [])],
                     website_url=site,
                     raw_context=" ".join(strip_html(entry["summary"]).split())[:700] or None,
