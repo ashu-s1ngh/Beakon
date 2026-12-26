@@ -4,6 +4,15 @@ Newest entry first. Each entry says what was asked, what was done, what was foun
 
 ---
 
+## 2026-12-26: Funding news without a wrong name
+
+- A live scan stored a company as "Pani Puri Startup": the headline described it and did not name it. Now the name is
+  read from the summary, and only if it is also in the link. Otherwise the lead has no name and the AI reads it.
+- A site's name behind the headline ("... - Example News") is cut off. "UAE Fintech X" gives "X".
+- GDELT is read 48 hours back, not 24, because the app sleeps when idle and lost whole days.
+- Measured on the news of 22 to 26 December: 27 raises, 26 with the right name and 1 left to the AI.
+- Tests: 1,587 passed.
+
 ## 2026-12-25: a business profile, web searches by the owner's Claude, and the postal address
 
 - Decided: the owner's own Claude searches the web through the connector; a paid Claude API may do the same later from the same plan (`search_plan` in `business_profile.py`). No API is wired up.

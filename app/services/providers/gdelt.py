@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 # GDELT's own storage; its host name has no certificate of its own.
 FILES = "https://storage.googleapis.com/data.gdeltproject.org/gdeltv3/gal"
 MINUTES = (1, 2, 3, 16, 17, 18, 31, 32, 33, 46, 47, 48)  # when a file may be there
-BACK = timedelta(hours=24)
+BACK = timedelta(hours=48)  # a host that sleeps when idle can miss a whole day
 LATE = timedelta(minutes=30)  # a file missing for longer than this is not coming
 AT_ONCE = 4
 SECONDS = 45  # for one scan; what is left is read by the next one, from the newest on
@@ -80,14 +80,14 @@ def pick_articles(packed: bytes) -> list[dict]:
 
 
 def file_names(now: datetime) -> list[str]:
-    """The files that may exist for the last day and have not been read, newest first."""
+    """The files that may exist for the last two days and have not been read, newest first."""
     hour = now.replace(minute=0, second=0, microsecond=0)
     times = (hour - timedelta(hours=h) + timedelta(minutes=m) for h in range(int(BACK.total_seconds() // 3600) + 1) for m in reversed(MINUTES))
     return [name for t in times if now - BACK <= t <= now and (name := t.strftime("%Y%m%d%H%M%S")) not in _done]
 
 
 async def funding_articles(session: aiohttp.ClientSession, now: datetime | None = None) -> list[dict]:
-    """The last day's articles about funding rounds, those of files read before left out."""
+    """The last two days' articles about funding rounds, those of files read before left out."""
     now = now or datetime.now(timezone.utc)
     for name in [name for name, when in _done.items() if now - when > BACK * 2]:
         del _done[name]

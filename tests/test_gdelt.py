@@ -84,7 +84,7 @@ def test_other_languages_and_broken_lines_are_passed_over():
 def test_a_file_is_read_once_and_a_late_one_is_tried_again():
     session = Session({"20261222114700": packed(GOOD)})
     assert len(asyncio.run(gdelt.funding_articles(session, NOW))) == 1
-    assert len(session.asked) == 24 * 12  # the last day, two of three minutes without a file
+    assert len(session.asked) == 48 * 12  # the last two days, two of three minutes without a file
     session.asked.clear()
     assert asyncio.run(gdelt.funding_articles(session, NOW)) == []
     assert all(NOW - datetime.strptime(u.rsplit("/", 1)[-1][:14], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc) <= gdelt.LATE for u in session.asked)
@@ -129,6 +129,19 @@ def test_a_newspaper_is_never_taken_for_the_companys_site():
 ])
 def test_headlines_in_these_forms_give_the_company(title, company):
     assert launches.parse_funding_title(title)[0] == company
+
+
+@pytest.mark.parametrize(("title", "summary", "link", "company"), [
+    ("Garden Startup Raises Rs 2 Crore Seed Funding - Example News - Business", "Pune garden chain Fernhill raises Rs 2 crore to grow.", "fernhill-raises", "Fernhill"),
+    ("Leeds garden company raises $2M", "Fernhill, a maker of planters, has new money.", "fernhill-planters", "Fernhill"),
+    ("Leeds garden company raises $2M", "Oak Ventures has led the round.", "garden-company-raises", None),
+    ("UAE Fintech Fernhill Raises $2M | Example News", "", "x", "Fernhill"),
+])
+def test_a_headline_without_a_name_never_gives_a_wrong_one(title, summary, link, company):
+    headline = launches.own_headline(title)
+    assert "Example News" not in headline
+    entry = {"summary": summary, "link": f"https://paper.example.org/{link}"}
+    assert launches.named_company(launches.parse_funding_title(headline)[0], entry) == company
 
 
 def test_the_page_credits_gdelt_with_a_link():
